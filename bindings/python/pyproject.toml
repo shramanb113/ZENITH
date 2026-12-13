@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zenith-search"
+version = "0.1.0"
+description = "Embedded hybrid search: keyword, typo-tolerant, phonetic and semantic, with prompt-ready retrieval."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+keywords = ["search", "rag", "retrieval", "vector", "bm25", "mcp", "embeddings"]
+
+[project.urls]
+Homepage = "https://github.com/shramanb113/ZENITH"
+
+[tool.setuptools.packages.find]
+include = ["zenith*"]
+
+[tool.setuptools.package-data]
+zenith = ["_lib/*"]

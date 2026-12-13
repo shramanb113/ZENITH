@@ -1,0 +1,241 @@
+// Package capi is the language-neutral face of the library: every call takes
+// and returns strings and integers, so a thin C export (cmd/libzenith) can
+// carry it into Python, Node, Java, Rust, .NET and anything else with a C FFI.
+//
+// Structured input and output travel as JSON, which keeps the C surface a
+// dozen functions that never need to change when the library grows options.
+package capi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+
+	"github.com/shramanb113/ZENITH/pkg/zenith"
+)
+
+var (
+	mu     sync.RWMutex
+	dbs    = map[int64]*zenith.DB{}
+	nextID int64
+)
+
+func lookup(h int64) (*zenith.DB, error) {
+	mu.RLock()
+	defer mu.RUnlock()
+	db, ok := dbs[h]
+	if !ok {
+		return nil, fmt.Errorf("zenith: invalid or closed handle %d", h)
+	}
+	return db, nil
+}
+
+type openOpts struct {
+	BM25Only        bool   `json:"bm25_only"`
+	RequireSemantic bool   `json:"require_semantic"`
+	Limit           int    `json:"limit"`
+	Model           string `json:"model"`
+}
+
+// Open opens (or creates) the index at path (":memory:" for a temporary one)
+// and returns a handle. optsJSON may be empty.
+func Open(path, optsJSON string) (int64, error) {
+	var o openOpts
+	if err := decode(optsJSON, &o); err != nil {
+		return 0, err
+	}
+	var opts []zenith.Option
+	if o.BM25Only {
+		opts = append(opts, zenith.WithBM25Only())
+	}
+	if o.RequireSemantic {
+		opts = append(opts, zenith.WithRequireSemantic())
+	}
+	if o.Limit > 0 {
+		opts = append(opts, zenith.WithLimit(o.Limit))
+	}
+	if o.Model != "" {
+		opts = append(opts, zenith.WithModel(o.Model))
+	}
+	db, err := zenith.Open(path, opts...)
+	if err != nil {
+		return 0, err
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	nextID++
+	dbs[nextID] = db
+	return nextID, nil
+}
+
+// Close releases the handle. Closing an unknown or already closed handle is an
+// error.
+func Close(h int64) error {
+	mu.Lock()
+	db, ok := dbs[h]
+	delete(dbs, h)
+	mu.Unlock()
+	if !ok {
+		return fmt.Errorf("zenith: invalid or closed handle %d", h)
+	}
+	return db.Close()
+}
+
+// Add stores a document. attrsJSON is a flat JSON object or empty.
+func Add(h int64, id, text, attrsJSON string) error {
+	db, err := lookup(h)
+	if err != nil {
+		return err
+	}
+	var attrs zenith.Attrs
+	if err := decode(attrsJSON, &attrs); err != nil {
+		return err
+	}
+	return db.AddWithAttrs(context.Background(), id, text, attrs)
+}
+
+// Delete removes a document; an unknown id is not an error.
+func Delete(h int64, id string) error {
+	db, err := lookup(h)
+	if err != nil {
+		return err
+	}
+	return db.Delete(context.Background(), id)
+}
+
+// Get returns {"id","text","attrs"} for a document, or an error if absent.
+func Get(h int64, id string) (string, error) {
+	db, err := lookup(h)
+	if err != nil {
+		return "", err
+	}
+	text, found, err := db.Get(id)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", fmt.Errorf("zenith: document %q not found", id)
+	}
+	attrs, _ := db.GetAttrs(id)
+	return marshal(map[string]any{"id": id, "text": text, "attrs": attrs})
+}
+
+// Count returns the number of documents.
+func Count(h int64) (int, error) {
+	db, err := lookup(h)
+	if err != nil {
+		return 0, err
+	}
+	return db.Count(), nil
+}
+
+// Semantic reports whether meaning-based search is active.
+func Semantic(h int64) (bool, error) {
+	db, err := lookup(h)
+	if err != nil {
+		return false, err
+	}
+	return db.Semantic(), nil
+}
+
+type searchOpts struct {
+	Limit  int             `json:"limit"`
+	Filter json.RawMessage `json:"filter"`
+	Sort   string          `json:"sort"`
+	Desc   bool            `json:"desc"`
+}
+
+func (s searchOpts) options() ([]zenith.SearchOption, error) {
+	var opts []zenith.SearchOption
+	if s.Limit > 0 {
+		opts = append(opts, zenith.Limit(s.Limit))
+	}
+	if s.Sort != "" {
+		opts = append(opts, zenith.SortBy(s.Sort, s.Desc))
+	}
+	if len(s.Filter) > 0 && string(s.Filter) != "null" {
+		f, err := zenith.FilterFromJSON(s.Filter)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, zenith.WithFilter(f))
+	}
+	return opts, nil
+}
+
+// Search returns a JSON array of {"id","score","text","attrs"}, best first.
+func Search(h int64, query, optsJSON string) (string, error) {
+	db, err := lookup(h)
+	if err != nil {
+		return "", err
+	}
+	var so searchOpts
+	if err := decode(optsJSON, &so); err != nil {
+		return "", err
+	}
+	opts, err := so.options()
+	if err != nil {
+		return "", err
+	}
+	res, err := db.Search(context.Background(), query, opts...)
+	if err != nil {
+		return "", err
+	}
+	out := make([]map[string]any, len(res))
+	for i, r := range res {
+		text, _, _ := db.Get(r.ID)
+		out[i] = map[string]any{"id": r.ID, "score": r.Score, "text": text, "attrs": r.Attrs}
+	}
+	return marshal(out)
+}
+
+// Retrieve returns {"context","citations","tokens","truncated"}: prompt-ready,
+// numbered, de-duplicated passages within a token budget.
+func Retrieve(h int64, query, optsJSON string) (string, error) {
+	db, err := lookup(h)
+	if err != nil {
+		return "", err
+	}
+	var ro struct {
+		searchOpts
+		MaxTokens int     `json:"max_tokens"`
+		Diversity float64 `json:"diversity"`
+	}
+	if err := decode(optsJSON, &ro); err != nil {
+		return "", err
+	}
+	opts, err := ro.options()
+	if err != nil {
+		return "", err
+	}
+	pc, err := db.Retrieve(context.Background(), query,
+		zenith.RetrieveOptions{MaxTokens: ro.MaxTokens, Diversity: ro.Diversity}, opts...)
+	if err != nil {
+		return "", err
+	}
+	cites := make([]map[string]any, len(pc.Citations))
+	for i, c := range pc.Citations {
+		cites[i] = map[string]any{"n": c.N, "id": c.ID, "source": c.Source, "attrs": c.Attrs}
+	}
+	return marshal(map[string]any{"context": pc.Text, "citations": cites, "tokens": pc.Tokens, "truncated": pc.Truncated})
+}
+
+func decode(s string, into any) error {
+	if s == "" {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(s), into); err != nil {
+		return errors.New("zenith: invalid JSON argument: " + err.Error())
+	}
+	return nil
+}
+
+func marshal(v any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
