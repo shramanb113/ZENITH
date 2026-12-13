@@ -46,11 +46,15 @@ type OpType byte
 const (
 	OpTypePut OpType = iota + 1
 	OpTypeDelete
+	// OpTypeBatch carries several Put/Delete records in one Value, framed and
+	// checksummed as a single entry, so recovery sees all of them or none.
+	// Written by AppendAtomic; expanded by Record.Expand.
+	OpTypeBatch
 )
 
 func (op OpType) Valid() bool {
 	switch op {
-	case OpTypePut, OpTypeDelete:
+	case OpTypePut, OpTypeDelete, OpTypeBatch:
 		return true
 	default:
 		return false
@@ -70,6 +74,9 @@ func (r *Record) Validate() error {
 	}
 	if r.Op == OpTypeDelete && len(r.Value) != 0 {
 		return errors.New("delete should not have value")
+	}
+	if r.Op == OpTypeBatch && len(r.Key) != 0 {
+		return errors.New("batch should not have a key")
 	}
 	return nil
 }

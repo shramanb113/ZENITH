@@ -215,13 +215,22 @@ func Open(path string, opt ...Option) (*DB, error) {
 	// alongside the text (see encodeWALValue), so replay re-indexes without
 	// re-embedding every document — the previous behaviour made crash
 	// recovery cost scale with ONNX inference time, not just WAL size.
-	for _, r := range walRecords {
-		switch r.Op {
-		case wal.OpTypePut:
-			text, vec, attrs := decodeWALValue(r.Value)
-			_ = eng.AddWithVectorAttrs(context.Background(), string(r.Key), text, vec, attrs)
-		case wal.OpTypeDelete:
-			_ = eng.Remove(context.Background(), string(r.Key))
+	for _, entry := range walRecords {
+		// An atomic batch (AddTransaction/RemoveBatch) is one log entry that
+		// stands for several records; plain entries expand to themselves.
+		members, err := entry.Expand()
+		if err != nil {
+			slog.Warn("zenith: skipping unreadable wal entry", "error", err)
+			continue
+		}
+		for _, r := range members {
+			switch r.Op {
+			case wal.OpTypePut:
+				text, vec, attrs := decodeWALValue(r.Value)
+				_ = eng.AddWithVectorAttrs(context.Background(), string(r.Key), text, vec, attrs)
+			case wal.OpTypeDelete:
+				_ = eng.Remove(context.Background(), string(r.Key))
+			}
 		}
 	}
 
@@ -329,6 +338,12 @@ func (db *DB) AddBatchWithAttrs(ctx context.Context, docs map[string]string, att
 }
 
 func (db *DB) addBatch(ctx context.Context, docs map[string]string, attrs map[string]index.Attrs) (err error) {
+	return db.addDocs(ctx, docs, attrs, false)
+}
+
+// addDocs is addBatch with an atomic switch: atomic=true journals the whole
+// batch as one WAL entry so a crash leaves all of it or none of it.
+func (db *DB) addDocs(ctx context.Context, docs map[string]string, attrs map[string]index.Attrs, atomic bool) (err error) {
 	if db == nil {
 		return errors.New("zenith: AddBatch called on nil DB")
 	}
@@ -389,7 +404,12 @@ func (db *DB) addBatch(ctx context.Context, docs map[string]string, attrs map[st
 		for i, d := range batch {
 			walRecs[i] = &wal.Record{Op: wal.OpTypePut, Key: []byte(d.ID), Value: encodeWALValue(d.Text, d.Vector, d.Attrs)}
 		}
-		if _, err = db.docWAL.AppendBatch(ctx, walRecs); err != nil {
+		if atomic {
+			_, err = db.docWAL.AppendAtomic(ctx, walRecs)
+		} else {
+			_, err = db.docWAL.AppendBatch(ctx, walRecs)
+		}
+		if err != nil {
 			return fmt.Errorf("zenith: wal: %w", err)
 		}
 	}
