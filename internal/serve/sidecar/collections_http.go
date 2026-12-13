@@ -29,6 +29,7 @@ func (s *Server) registerCollections(mux *http.ServeMux) {
 	route(mux, "GET /v1/collections/{id}/docs/{doc...}", s.colGuard(s.getCollectionDoc))
 	route(mux, "DELETE /v1/collections/{id}/docs/{doc...}", s.colGuard(s.deleteCollectionDoc))
 	route(mux, "POST /v1/collections/{id}/search", s.colGuard(s.searchCollection))
+	route(mux, "POST /v1/collections/{id}/retrieve", s.colGuard(s.retrieveCollection))
 	route(mux, "GET /v1/collections/{id}/suggest", s.colGuard(s.suggestCollection))
 	route(mux, "GET /v1/collections/{id}/facets", s.colGuard(s.facetsCollection))
 	route(mux, "GET /v1/collections/{id}/stats", s.colGuard(s.statCollection))
@@ -438,4 +439,53 @@ func firstSpans(ana *analysis.StandardAnalyzer, text string) map[string]span {
 		}
 	}
 	return m
+}
+
+// retrieveCollection serves POST /v1/collections/{id}/retrieve: the best
+// passages for a question, de-duplicated, packed into a token budget and
+// numbered, ready to paste into a prompt. Body: {"query", "max_tokens",
+// "diversity", "filter"}.
+func (s *Server) retrieveCollection(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Query     string          `json:"query"`
+		MaxTokens int             `json:"max_tokens"`
+		Diversity float64         `json:"diversity"`
+		Filter    json.RawMessage `json:"filter"`
+	}
+	if !decodeCol(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Query) == "" {
+		writeColErr(w, http.StatusBadRequest, "invalid_request", "query is required")
+		return
+	}
+	var opts []zenith.SearchOption
+	if len(req.Filter) > 0 && string(req.Filter) != "null" {
+		f, err := zenith.FilterFromJSON(req.Filter)
+		if err != nil {
+			writeColErr(w, http.StatusBadRequest, "invalid_request", "invalid filter: "+strings.TrimPrefix(err.Error(), "zenith: "))
+			return
+		}
+		opts = append(opts, zenith.WithFilter(f))
+	}
+	pc, err := s.cfg.Collections.Retrieve(r.Context(), id, req.Query,
+		zenith.RetrieveOptions{MaxTokens: req.MaxTokens, Diversity: req.Diversity}, opts...)
+	if err != nil {
+		s.colErr(w, err)
+		return
+	}
+	type cite struct {
+		N      int            `json:"n"`
+		ID     string         `json:"id"`
+		Source string         `json:"source"`
+		Attrs  map[string]any `json:"attrs,omitempty"`
+	}
+	cites := make([]cite, len(pc.Citations))
+	for i, c := range pc.Citations {
+		cites[i] = cite{N: c.N, ID: c.ID, Source: c.Source, Attrs: c.Attrs}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"context": pc.Text, "citations": cites, "tokens": pc.Tokens, "truncated": pc.Truncated,
+	})
 }

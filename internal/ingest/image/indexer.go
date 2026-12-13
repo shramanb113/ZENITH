@@ -1,6 +1,7 @@
 package image
 
 import (
+	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -154,21 +155,13 @@ func (idx *Indexer) Index(ctx context.Context, docID, filePath string) (int, err
 // per-chunk embedding relevance as a multi-page PDF instead of one
 // embedding diluted across an entire page of text.
 func splitOCRChunks(text string) []string {
-	words := strings.Fields(text)
-	if len(words) == 0 {
+	spans := retrieval.Window(text, ocrChunkWords, ocrChunkOverlap)
+	if spans == nil {
 		return nil
 	}
-	var chunks []string
-	for i := 0; i < len(words); {
-		end := i + ocrChunkWords
-		if end > len(words) {
-			end = len(words)
-		}
-		chunks = append(chunks, strings.Join(words[i:end], " "))
-		if end == len(words) {
-			break
-		}
-		i += ocrChunkWords - ocrChunkOverlap
+	chunks := make([]string, len(spans))
+	for i, sp := range spans {
+		chunks[i] = sp.Text
 	}
 	return chunks
 }

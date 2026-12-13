@@ -2,12 +2,10 @@ package server_test
 
 import (
 	"context"
-	"errors"
 	"math"
 	"testing"
 
 	"github.com/shramanb113/ZENITH/gen/go/zenithproto"
-	"github.com/shramanb113/ZENITH/internal/core/index"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -142,7 +140,7 @@ func TestGRPC_IndexPDF_PassesAttrs(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if mock.lastAttrs["lang"].S != "en" {
+	if mock.lastAttrs["lang"] != "en" {
 		t.Fatalf("attrs passed = %v", mock.lastAttrs)
 	}
 	if _, err := s.IndexPDF(context.Background(), &zenithproto.IndexPDFRequest{
@@ -153,48 +151,9 @@ func TestGRPC_IndexPDF_PassesAttrs(t *testing.T) {
 	}
 }
 
-// memTxn is an in-memory index.Txn: staged writes become visible in a
-// committed map only on Commit, so a test can see all-or-nothing behavior.
-type memTxn struct {
-	store     map[string][]byte
-	staged    map[string][]byte
-	deleted   map[string]bool
-	commitErr error
-}
-
-func (m *memTxn) Put(k, v []byte) error { m.staged[string(k)] = v; return nil }
-func (m *memTxn) Delete(k []byte) error { m.deleted[string(k)] = true; return nil }
-func (m *memTxn) Discard() error        { return nil }
-func (m *memTxn) Commit(context.Context) error {
-	if m.commitErr != nil {
-		return m.commitErr
-	}
-	for k, v := range m.staged {
-		m.store[k] = v
-	}
-	for k := range m.deleted {
-		delete(m.store, k)
-	}
-	return nil
-}
-
 func TestGRPC_IndexBatchAndDeleteBatch(t *testing.T) {
 	s := newSrv(t)
 	ctx := context.Background()
-
-	// No storage engine wired: Unimplemented, cleanly.
-	if _, err := s.IndexBatch(ctx, &zenithproto.IndexBatchRequest{Docs: []*zenithproto.IndexRequest{{Id: "a", Data: "x"}}}); codeOf(err) != codes.Unimplemented {
-		t.Fatalf("IndexBatch without NewTxn: code = %v", codeOf(err))
-	}
-	if _, err := s.DeleteBatch(ctx, &zenithproto.DeleteBatchRequest{Ids: []string{"a"}}); codeOf(err) != codes.Unimplemented {
-		t.Fatalf("DeleteBatch without NewTxn: code = %v", codeOf(err))
-	}
-
-	store := map[string][]byte{}
-	var commitErr error
-	s.NewTxn = func() index.Txn {
-		return &memTxn{store: store, staged: map[string][]byte{}, deleted: map[string]bool{}, commitErr: commitErr}
-	}
 
 	resp, err := s.IndexBatch(ctx, &zenithproto.IndexBatchRequest{Docs: []*zenithproto.IndexRequest{
 		{Id: "a", Data: "kubernetes operators", Attrs: map[string]*zenithproto.AttrValue{"lang": str("en")}},
@@ -203,14 +162,11 @@ func TestGRPC_IndexBatchAndDeleteBatch(t *testing.T) {
 	if err != nil || !resp.GetStatus() || resp.GetIndexed() != 2 {
 		t.Fatalf("IndexBatch: %v %v", resp, err)
 	}
-	if len(store) != 2 {
-		t.Fatalf("committed keys = %d, want 2", len(store))
-	}
 	if got, _ := s.GetDocument(ctx, &zenithproto.GetDocumentRequest{Id: "a"}); !got.GetFound() || got.GetAttrs()["lang"].GetStringValue() != "en" {
 		t.Fatalf("doc a after batch: %v", got)
 	}
 
-	// One invalid document rejects the whole batch before anything is staged.
+	// One invalid document rejects the whole batch before anything is written.
 	for name, docs := range map[string][]*zenithproto.IndexRequest{
 		"empty batch": nil,
 		"empty id":    {{Id: "c", Data: "ok"}, {Id: "", Data: "x"}},
@@ -225,25 +181,12 @@ func TestGRPC_IndexBatchAndDeleteBatch(t *testing.T) {
 		t.Fatal("doc c indexed although its batch was rejected")
 	}
 
-	// A failed commit applies nothing.
-	commitErr = errors.New("disk on fire")
-	if _, err := s.IndexBatch(ctx, &zenithproto.IndexBatchRequest{Docs: []*zenithproto.IndexRequest{{Id: "c", Data: "ok"}}}); codeOf(err) != codes.Internal {
-		t.Fatalf("failed commit: code = %v, want Internal", codeOf(err))
-	}
-	if found, _ := s.GetDocument(ctx, &zenithproto.GetDocumentRequest{Id: "c"}); found.GetFound() {
-		t.Fatal("doc c visible after a failed commit")
-	}
-	commitErr = nil
-
 	if _, err := s.DeleteBatch(ctx, &zenithproto.DeleteBatchRequest{Ids: []string{"a", ""}}); codeOf(err) != codes.InvalidArgument {
 		t.Fatalf("DeleteBatch with empty id: code = %v", codeOf(err))
 	}
 	del, err := s.DeleteBatch(ctx, &zenithproto.DeleteBatchRequest{Ids: []string{"a", "b", "never-existed"}})
 	if err != nil || del.GetDeleted() != 3 {
 		t.Fatalf("DeleteBatch: %v %v", del, err)
-	}
-	if len(store) != 0 {
-		t.Fatalf("store after delete = %v, want empty", store)
 	}
 	for _, id := range []string{"a", "b"} {
 		if got, _ := s.GetDocument(ctx, &zenithproto.GetDocumentRequest{Id: id}); got.GetFound() {

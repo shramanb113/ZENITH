@@ -1,12 +1,15 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/shramanb113/ZENITH/gen/go/zenithproto"
 	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
 // attrsFromProto converts request metadata into engine attributes, rejecting
@@ -62,31 +65,35 @@ func attrValueFromProto(v *zenithproto.AttrValue) (index.AttrValue, error) {
 	return index.AttrValue{}, errors.New("value must be a string, number, bool or array")
 }
 
-func attrsToProto(a index.Attrs) map[string]*zenithproto.AttrValue {
+func attrsToProto(a zenith.Attrs) map[string]*zenithproto.AttrValue {
 	if len(a) == 0 {
 		return nil
 	}
 	out := make(map[string]*zenithproto.AttrValue, len(a))
 	for k, v := range a {
-		if pv := attrValueToProto(v); pv != nil {
+		if pv := anyToProto(v); pv != nil {
 			out[k] = pv
 		}
 	}
 	return out
 }
 
-func attrValueToProto(v index.AttrValue) *zenithproto.AttrValue {
-	switch v.Kind {
-	case index.AttrString:
-		return &zenithproto.AttrValue{Kind: &zenithproto.AttrValue_StringValue{StringValue: v.S}}
-	case index.AttrBool:
-		return &zenithproto.AttrValue{Kind: &zenithproto.AttrValue_BoolValue{BoolValue: v.N != 0}}
-	case index.AttrNumber:
-		return &zenithproto.AttrValue{Kind: &zenithproto.AttrValue_NumberValue{NumberValue: v.N}}
-	case index.AttrArray:
-		elems := make([]*zenithproto.AttrValue, 0, len(v.Arr))
-		for _, e := range v.Arr {
-			if pv := attrValueToProto(e); pv != nil {
+// anyToProto converts a value as the library returns it (string, float64,
+// bool, or a slice of those) to its wire form.
+func anyToProto(v any) *zenithproto.AttrValue {
+	switch x := v.(type) {
+	case string:
+		return &zenithproto.AttrValue{Kind: &zenithproto.AttrValue_StringValue{StringValue: x}}
+	case bool:
+		return &zenithproto.AttrValue{Kind: &zenithproto.AttrValue_BoolValue{BoolValue: x}}
+	case float64:
+		return &zenithproto.AttrValue{Kind: &zenithproto.AttrValue_NumberValue{NumberValue: x}}
+	case int:
+		return &zenithproto.AttrValue{Kind: &zenithproto.AttrValue_NumberValue{NumberValue: float64(x)}}
+	case []any:
+		elems := make([]*zenithproto.AttrValue, 0, len(x))
+		for _, e := range x {
+			if pv := anyToProto(e); pv != nil {
 				elems = append(elems, pv)
 			}
 		}
@@ -98,13 +105,17 @@ func attrValueToProto(v index.AttrValue) *zenithproto.AttrValue {
 // filterFromProto converts a request's filter tree into an engine filter. The
 // tree arrives from the network, so depth and size are bounded before anything
 // is compiled.
-func filterFromProto(n *zenithproto.FilterNode) (*index.Filter, error) {
+func filterFromProto(n *zenithproto.FilterNode) (zenith.Filter, error) {
 	nodes := 0
 	spec, err := specFromProto(n, 0, &nodes)
 	if err != nil {
-		return nil, err
+		return zenith.Filter{}, err
 	}
-	return spec.Compile()
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		return zenith.Filter{}, err
+	}
+	return zenith.FilterFromJSON(raw)
 }
 
 func specFromProto(n *zenithproto.FilterNode, depth int, nodes *int) (*index.FilterSpec, error) {
@@ -185,3 +196,30 @@ func specFromProto(n *zenithproto.FilterNode, depth int, nodes *int) (*index.Fil
 	}
 	return nil, errors.New("filter node is empty")
 }
+
+// chunkFields describes where a search hit sits inside its source file, for
+// ids of file chunks ("doc#p3#c1"). It returns nil for an ordinary document.
+func chunkFields(id string, attrs zenith.Attrs) map[string]string {
+	page, ok := attrs["_page"]
+	if !ok {
+		return nil
+	}
+	source := id
+	if i := strings.LastIndex(id, "#p"); i >= 0 {
+		source = id[:i]
+	}
+	f := map[string]string{"pdf_source": source, "page": fmt.Sprint(page)}
+	switch {
+	case attrs["_image"] != nil:
+		f["chunk"], f["source_type"] = fmt.Sprint(attrs["_image"]), "ocr"
+	default:
+		f["chunk"], f["source_type"] = fmt.Sprint(attrs["_chunk"]), "text"
+	}
+	if bb, ok := attrs["_bbox"].(string); ok {
+		f["bbox"] = bb
+	}
+	return f
+}
+
+// ChunkFieldsForTest exposes chunkFields to the external test package.
+var ChunkFieldsForTest = chunkFields

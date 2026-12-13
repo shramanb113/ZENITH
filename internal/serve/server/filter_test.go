@@ -6,12 +6,8 @@ import (
 	"testing"
 
 	"github.com/shramanb113/ZENITH/gen/go/zenithproto"
-	"github.com/shramanb113/ZENITH/internal/core/analysis"
-	"github.com/shramanb113/ZENITH/internal/core/config"
-	"github.com/shramanb113/ZENITH/internal/ai/embedding"
-	"github.com/shramanb113/ZENITH/internal/core/index"
-	"github.com/shramanb113/ZENITH/internal/core/ranking"
 	"github.com/shramanb113/ZENITH/internal/serve/server"
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -43,10 +39,12 @@ func not(n *zenithproto.FilterNode) *zenithproto.FilterNode {
 
 func newSrv(t *testing.T) *server.ZenithServer {
 	t.Helper()
-	cfg := config.DefaultConfig()
-	eng := index.NewEngine(cfg, embedding.NewDeterministicEmbedder(32), ranking.NewRRFRanker(0, 0), analysis.NewStandardAnalyzer())
-	t.Cleanup(func() { eng.Close() })
-	return &server.ZenithServer{Engine: eng}
+	db, err := zenith.Open(":memory:", zenith.WithBM25Only())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return &server.ZenithServer{DB: db}
 }
 
 func seed(t *testing.T, s *server.ZenithServer) {

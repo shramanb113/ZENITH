@@ -213,9 +213,9 @@ func TestResolveWithinRoot_AllowsFileInsideRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := resolveWithinRoot(resolvedRoot, target)
+	got, err := ResolveWithinRoot(resolvedRoot, target)
 	if err != nil {
-		t.Fatalf("resolveWithinRoot: unexpected error: %v", err)
+		t.Fatalf("ResolveWithinRoot: unexpected error: %v", err)
 	}
 	if filepath.Base(got) != "doc.pdf" {
 		t.Errorf("resolved path = %q, want basename doc.pdf", got)
@@ -234,8 +234,8 @@ func TestResolveWithinRoot_RejectsParentTraversal(t *testing.T) {
 	}
 
 	traversal := filepath.Join(pdfDir, "..", "secret.pdf")
-	if _, err := resolveWithinRoot(pdfDir, traversal); err == nil {
-		t.Fatalf("resolveWithinRoot: expected error for path escaping root via ..")
+	if _, err := ResolveWithinRoot(pdfDir, traversal); err == nil {
+		t.Fatalf("ResolveWithinRoot: expected error for path escaping root via ..")
 	}
 }
 
@@ -257,8 +257,8 @@ func TestResolveWithinRoot_RejectsSymlinkEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := resolveWithinRoot(pdfDir, link); err == nil {
-		t.Fatalf("resolveWithinRoot: expected error for symlink escaping root")
+	if _, err := ResolveWithinRoot(pdfDir, link); err == nil {
+		t.Fatalf("ResolveWithinRoot: expected error for symlink escaping root")
 	}
 }
 

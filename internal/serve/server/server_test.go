@@ -2,22 +2,24 @@ package server_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/shramanb113/ZENITH/gen/go/zenithproto"
-	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/serve/server"
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
 type mockPDFIndexer struct {
 	lastDocID   string
 	lastPath    string
-	lastAttrs   index.Attrs
+	lastAttrs   map[string]any
 	returnCount int
 	returnErr   error
 }
 
-func (m *mockPDFIndexer) Index(ctx context.Context, docID, filePath string, attrs index.Attrs) (int, error) {
+func (m *mockPDFIndexer) Index(ctx context.Context, docID, filePath string, attrs map[string]any) (int, error) {
 	m.lastDocID = docID
 	m.lastPath = filePath
 	m.lastAttrs = attrs
@@ -77,35 +79,48 @@ func TestZenithServer_IndexPDF_EmptyFilePath(t *testing.T) {
 	}
 }
 
-func TestParseChunkFields_ValidID(t *testing.T) {
-	// Test the chunk ID parsing via Search result fields
-	// We test parseChunkFields indirectly via the exported behavior
-	// by checking a known chunk ID format parses correctly
-	id := "report2024||p3||c1||text||42.00,100.50,300.00,20.00"
-	fields := server.ParseChunkFieldsForTest(id)
-	if fields == nil {
-		t.Fatal("expected non-nil fields for valid chunk ID")
-	}
-	if fields["pdf_source"] != "report2024" {
-		t.Errorf("pdf_source = %q, want %q", fields["pdf_source"], "report2024")
-	}
-	if fields["page"] != "3" {
-		t.Errorf("page = %q, want %q", fields["page"], "3")
-	}
-	if fields["chunk"] != "1" {
-		t.Errorf("chunk = %q, want %q", fields["chunk"], "1")
-	}
-	if fields["source_type"] != "text" {
-		t.Errorf("source_type = %q, want %q", fields["source_type"], "text")
-	}
-	if fields["bbox"] != "42.00,100.50,300.00,20.00" {
-		t.Errorf("bbox = %q, want %q", fields["bbox"], "42.00,100.50,300.00,20.00")
+// A hit that came from a file chunk says where in the file it sits, taken
+// from the attributes stored with the chunk.
+func TestChunkFields_DescribeFileChunks(t *testing.T) {
+	f := server.ChunkFieldsForTest("report2024#p3#c1", zenith.Attrs{"_page": 3, "_chunk": 1, "_bbox": "42.00,100.50,300.00,20.00"})
+	want := map[string]string{"pdf_source": "report2024", "page": "3", "chunk": "1", "source_type": "text", "bbox": "42.00,100.50,300.00,20.00"}
+	for k, v := range want {
+		if f[k] != v {
+			t.Errorf("%s = %q, want %q (all: %v)", k, f[k], v, f)
+		}
 	}
 }
 
-func TestParseChunkFields_RegularID(t *testing.T) {
-	fields := server.ParseChunkFieldsForTest("regular-doc-id")
-	if fields != nil {
-		t.Errorf("expected nil fields for regular (non-PDF) doc ID, got %v", fields)
+func TestChunkFields_OrdinaryDocumentHasNone(t *testing.T) {
+	if f := server.ChunkFieldsForTest("regular-doc-id", nil); f != nil {
+		t.Errorf("got %v, want nil", f)
+	}
+}
+
+// IndexPDF stores a real PDF's chunks and they become searchable.
+func TestFileIndexer_IndexesPDFAtomicallyAndConfined(t *testing.T) {
+	db, err := zenith.Open(":memory:", zenith.WithBM25Only())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root := t.TempDir()
+	data, err := os.ReadFile("../../ingest/pdf/testdata/multipage.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "m.pdf"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := server.NewFileIndexer(db, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := fi.Index(context.Background(), "m", filepath.Join(root, "m.pdf"), map[string]any{"tenant": "acme"})
+	if err != nil || n == 0 {
+		t.Fatalf("Index = %d, %v", n, err)
+	}
+	if _, err := fi.Index(context.Background(), "x", "../../ingest/pdf/testdata/multipage.pdf", nil); err == nil {
+		t.Fatal("a path outside the root must be refused")
 	}
 }

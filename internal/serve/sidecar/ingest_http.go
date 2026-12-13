@@ -3,7 +3,6 @@ package sidecar
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -11,8 +10,7 @@ import (
 	"strings"
 	"time"
 
-	imageindexer "github.com/shramanb113/ZENITH/internal/ingest/image"
-	"github.com/shramanb113/ZENITH/internal/ingest/pdf"
+	"github.com/shramanb113/ZENITH/internal/ingest/files"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -23,13 +21,6 @@ import (
 // on-disk split for that bounded total.
 const maxIngestMemory = 1 << 20
 
-func isIngestableImageExt(ext string) bool {
-	switch ext {
-	case ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".tif":
-		return true
-	}
-	return false
-}
 
 // ingestCollection serves POST /v1/collections/{id}/ingest: a multipart
 // file upload (field "file") is run through the existing PDF/image
@@ -95,60 +86,33 @@ func (s *Server) ingestCollection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	docs := make(map[string]string)
+	if ext != ".pdf" && !files.IsImageExt(ext) {
+		writeColErr(w, http.StatusBadRequest, "invalid_request", "unsupported file type: "+ext)
+		return
+	}
+	extracted, ocrErr, err := files.ExtractWithOCRStatus(tmpPath, ext, docID)
+	if err != nil {
+		writeColErr(w, http.StatusBadRequest, "invalid_request", "could not parse file: "+err.Error())
+		return
+	}
+	if ocrErr != nil {
+		s.cfg.Log.Warn("ingest: OCR failed, falling back to filename-only", "collection", id, "doc", docID, "err", ocrErr)
+	}
+	docs := make(map[string]string, len(extracted))
 	attrsMap := make(map[string]zenith.Attrs)
-	addChunk := func(chunkID, text string, extra zenith.Attrs) {
-		docs[chunkID] = text
-		if len(attrs) == 0 && len(extra) == 0 {
-			return
+	for _, d := range extracted {
+		docs[d.ID] = d.Text
+		if len(attrs) == 0 && len(d.Attrs) == 0 {
+			continue
 		}
-		merged := make(zenith.Attrs, len(attrs)+len(extra))
+		merged := make(zenith.Attrs, len(attrs)+len(d.Attrs))
 		for k, v := range attrs {
 			merged[k] = v
 		}
-		for k, v := range extra {
+		for k, v := range d.Attrs {
 			merged[k] = v
 		}
-		attrsMap[chunkID] = merged
-	}
-
-	switch {
-	case ext == ".pdf":
-		chunks, err := pdf.ExtractChunks(tmpPath)
-		if err != nil {
-			writeColErr(w, http.StatusBadRequest, "invalid_request", "could not parse PDF: "+err.Error())
-			return
-		}
-		for _, c := range chunks {
-			// "#" instead of pdf.Chunk.ID's "||" (zenith.DB rejects "||" in
-			// caller-supplied IDs — see Chunk's doc comment); page/chunk/bbox
-			// ride along as attrs instead of being baked into the ID string.
-			if c.Kind == "image" {
-				chunkID := fmt.Sprintf("%s#p%d#img%d", docID, c.Page, c.Index)
-				addChunk(chunkID, c.Text, zenith.Attrs{"_page": c.Page, "_image": c.Index, "_source": "ocr"})
-				continue
-			}
-			chunkID := fmt.Sprintf("%s#p%d#c%d", docID, c.Page, c.Index)
-			addChunk(chunkID, c.Text, zenith.Attrs{
-				"_page": c.Page, "_chunk": c.Index,
-				"_bbox": fmt.Sprintf("%.2f,%.2f,%.2f,%.2f", c.BBoxX, c.BBoxY, c.BBoxW, c.BBoxH),
-			})
-		}
-	case isIngestableImageExt(ext):
-		chunks, ocrErr := imageindexer.ExtractChunks(tmpPath)
-		if ocrErr != nil {
-			s.cfg.Log.Warn("ingest: OCR failed, falling back to filename-only", "collection", id, "doc", docID, "err", ocrErr)
-		}
-		for _, c := range chunks {
-			if c.Kind == "path" {
-				addChunk(docID, c.Text, nil)
-				continue
-			}
-			addChunk(fmt.Sprintf("%s#ocr#c%d", docID, c.Index), c.Text, zenith.Attrs{"_chunk": c.Index})
-		}
-	default:
-		writeColErr(w, http.StatusBadRequest, "invalid_request", "unsupported file type: "+ext)
-		return
+		attrsMap[d.ID] = merged
 	}
 	if len(docs) == 0 {
 		writeColErr(w, http.StatusBadRequest, "invalid_request", "no text could be extracted from the file")

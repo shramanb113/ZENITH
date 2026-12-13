@@ -106,3 +106,13 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	hits = retrieval.Diversify(hits, len(hits), ro.Diversity, nil)
 	return retrieval.Assemble(hits, retrieval.Budget{MaxTokens: ro.MaxTokens, Count: ro.CountTokens}), nil
 }
+
+// Count returns how many documents are currently indexed.
+func (db *DB) Count() int {
+	if db == nil || db.closed.Load() {
+		return 0
+	}
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	return db.engine.Count()
+}

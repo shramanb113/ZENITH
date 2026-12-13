@@ -5,12 +5,28 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/store/storage/wal"
 )
 
 // AddTransaction indexes every document in docs or none of them.
 func (db *DB) AddTransaction(ctx context.Context, docs map[string]string) error {
 	return db.addDocs(ctx, docs, nil, true)
+}
+
+// AddTransactionWithAttrs is AddTransaction plus per-document attributes keyed
+// by id. A document without an entry is indexed with no attributes. Invalid
+// attributes fail the whole transaction before anything is written.
+func (db *DB) AddTransactionWithAttrs(ctx context.Context, docs map[string]string, attrs map[string]Attrs) error {
+	converted := make(map[string]index.Attrs, len(attrs))
+	for id, a := range attrs {
+		ia, err := toIndexAttrs(a)
+		if err != nil {
+			return fmt.Errorf("attrs for %q: %w", id, err)
+		}
+		converted[id] = ia
+	}
+	return db.addDocs(ctx, docs, converted, true)
 }
 
 // RemoveBatch deletes every id in ids or none of them. Ids that do not exist

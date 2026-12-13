@@ -44,6 +44,8 @@ ZENITH is split into two independent engine layers that are wired together in `c
 
 ### 1. Storage Engine (`internal/store/storage/storage_engine.go`)
 
+> **Update (2026-12):** `cmd/server` and `zenith serve` (gRPC) no longer wire the engine and a Pebble journal by hand. They open `pkg/zenith` (`internal/serve/boot.OpenDB`), whose write-ahead log is the single durability path for those servers, and `internal/serve/server` depends on the narrow `server.Store` interface that `*zenith.DB` satisfies. Pebble's only job there is the embedding cache (`storage.EmbeddingCache`, a cache-only store). On first start `internal/store/legacyimport` drains an old `./data/pebble` journal into the DB once and renames it to `*.imported`. The Pebble document journal described below is still used by the CLI's raw-engine commands (`zenith index/search/txn/watch`, `--storage-dir`) and nowhere else.
+
 A thin wrapper around [`github.com/cockroachdb/pebble`](https://github.com/cockroachdb/pebble) (CockroachDB's embedded LSM key-value store) for `cmd/server`'s and `cmd/zenith`'s raw-engine path:
 
 - **`DocumentJournal`** — `Put`/`Delete` durably record every document mutation (one Pebble `Set`/tombstone-envelope write with `pebble.Sync`, forcing an fsync) before the caller applies it to the in-memory index. A one-byte envelope (`journalOpPut`/`journalOpDelete`) is prefixed onto every value because Pebble's public iterators silently skip real tombstones — relying on "absent from iteration means deleted" would lose delete-since-last-save information across a restart.

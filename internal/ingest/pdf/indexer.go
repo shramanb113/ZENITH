@@ -1,6 +1,7 @@
 package pdf
 
 import (
+	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 	"context"
 	"fmt"
 	"os"
@@ -77,12 +78,12 @@ func (p *PDFIndexer) SetAllowedRoot(root string) error {
 	return nil
 }
 
-// resolveWithinRoot returns filePath's real, absolute path if and only if it
+// ResolveWithinRoot returns filePath's real, absolute path if and only if it
 // falls inside root once symlinks are resolved. Resolving symlinks (rather
 // than just filepath.Clean-ing the ".." segments) matters because a symlink
 // placed inside an otherwise in-bounds directory could still point outside
 // root, and Clean alone would not catch that.
-func resolveWithinRoot(root, filePath string) (string, error) {
+func ResolveWithinRoot(root, filePath string) (string, error) {
 	abs, err := filepath.Abs(filePath)
 	if err != nil {
 		return "", fmt.Errorf("resolve path: %w", err)
@@ -175,7 +176,7 @@ func ExtractChunks(filePath string) ([]Chunk, error) {
 // concurrent requests (the gRPC IndexPDF handler) with different metadata.
 func (p *PDFIndexer) Index(ctx context.Context, docID, filePath string, attrs index.Attrs) (int, error) {
 	if p.allowedRoot != "" {
-		resolved, err := resolveWithinRoot(p.allowedRoot, filePath)
+		resolved, err := ResolveWithinRoot(p.allowedRoot, filePath)
 		if err != nil {
 			return 0, fmt.Errorf("pdf: %w", err)
 		}
@@ -214,21 +215,13 @@ type chunkRange struct {
 // splitChunkRanges implements the 300-word/50-overlap windowing and also
 // records, for each chunk, the word-index range it was built from.
 func splitChunkRanges(text string) []chunkRange {
-	words := strings.Fields(text)
-	if len(words) == 0 {
+	spans := retrieval.Window(text, chunkWords, chunkOverlap)
+	if spans == nil {
 		return nil
 	}
-	var ranges []chunkRange
-	for i := 0; i < len(words); {
-		end := i + chunkWords
-		if end > len(words) {
-			end = len(words)
-		}
-		ranges = append(ranges, chunkRange{text: strings.Join(words[i:end], " "), start: i, end: end})
-		if end == len(words) {
-			break
-		}
-		i += chunkWords - chunkOverlap
+	ranges := make([]chunkRange, len(spans))
+	for i, sp := range spans {
+		ranges[i] = chunkRange{text: sp.Text, start: sp.Start, end: sp.End}
 	}
 	return ranges
 }

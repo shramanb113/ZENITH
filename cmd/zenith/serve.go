@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"os/signal"
 	"syscall"
 	"time"
@@ -18,11 +19,12 @@ import (
 	"github.com/shramanb113/ZENITH/gen/go/zenithproto"
 	"github.com/shramanb113/ZENITH/internal/core/analysis"
 	"github.com/shramanb113/ZENITH/internal/serve/collections"
+	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
+	"github.com/shramanb113/ZENITH/internal/serve/boot"
+	"github.com/shramanb113/ZENITH/internal/store/storage"
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
-	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
 	"github.com/shramanb113/ZENITH/internal/serve/metrics"
-	"github.com/shramanb113/ZENITH/internal/ingest/pdf"
 	"github.com/shramanb113/ZENITH/internal/serve/server"
 	"github.com/shramanb113/ZENITH/internal/serve/sidecar"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
@@ -87,29 +89,58 @@ moment of a kill are still lost, same as any other crash-safe system.`,
 
 		printHeader("serve", addr)
 
-		engine, storageEng, alog, teardown, err := buildEngine(true, true)
+		if cliFlags.model == "" {
+			cliFlags.model = modelFromIndex(cliFlags.dbPath)
+		}
+		alog := activitylog.Open()
+		emb, _ := resolveEmbedder(nil, alog)
+
+		// Pebble's only job here is the embedding cache; documents are made
+		// durable by the library's own write-ahead log.
+		cacheDir := filepath.Join(filepath.Dir(effectiveStorageDir()), "embcache")
+		cache, cerr := storage.OpenEmbeddingCache(cacheDir)
+		if cerr != nil {
+			slog.Warn("embedding cache unavailable; continuing without it", "error", cerr)
+		} else if pc, ok := emb.(embedding.PersistentCacheSetter); ok {
+			pc.SetPersistentCache(cache)
+		}
+
+		db, _, err := boot.OpenDB(context.Background(), boot.Paths{
+			DB: cliFlags.dbPath, LegacyJournal: effectiveStorageDir(),
+		}, zenith.WithEmbedder(emb), zenith.WithQueryCacheObserver(metrics.NewQueryCacheObserver()))
 		if err != nil {
+			alog.Close()
+			if cache != nil {
+				_ = cache.Close()
+			}
 			return fmt.Errorf("engine init: %w", err)
+		}
+		if !db.Semantic() {
+			slog.Warn("semantic search is OFF: no embedding model is available, results are keyword-only")
+		}
+		teardown := func() {
+			if err := db.Close(); err != nil {
+				slog.Error("failed to close the index", "error", err)
+			} else {
+				alog.Log("SAVED", cliFlags.dbPath)
+			}
+			if cache != nil {
+				_ = cache.Close()
+			}
+			alog.Close()
 		}
 
 		// pdfIndexer stays a nil interface (not a non-nil interface holding a
-		// nil *pdf.PDFIndexer) on failure, so server.go's s.PDFIndexer == nil
-		// guard actually works.
+		// nil pointer) on failure, so IndexPDF's nil guard actually works.
 		var pdfIndexer server.PDFIndexer
-		pdfRoot := zenithDataPath("pdfs")
-		if err := os.MkdirAll(pdfRoot, 0o755); err != nil {
-			slog.Warn("could not create PDF allowed-root directory; PDF indexing disabled", "dir", pdfRoot, "error", err)
+		if fi, err := server.NewFileIndexer(db, zenithDataPath("pdfs")); err != nil {
+			slog.Warn("could not set up the PDF directory; PDF indexing disabled", "error", err)
 		} else {
-			pi := pdf.NewIndexer(engine, alog)
-			if err := pi.SetAllowedRoot(pdfRoot); err != nil {
-				slog.Warn("could not set PDF allowed root; PDF indexing disabled", "dir", pdfRoot, "error", err)
-			} else {
-				pdfIndexer = pi
-			}
+			pdfIndexer = fi
 		}
 
 		metrics.BuildInfo.WithLabelValues(version, cliFlags.model).Set(1)
-		metrics.RegisterIndexDocuments(func() float64 { return float64(engine.Count()) })
+		metrics.RegisterIndexDocuments(func() float64 { return float64(db.Count()) })
 		metricsSrv, err := startMetrics(serveFlags.metricsAddr, serveFlags.key, serveFlags.allowUnauthed)
 		if err != nil {
 			return err
@@ -120,16 +151,7 @@ moment of a kill are still lost, same as any other crash-safe system.`,
 			grpc.ChainUnaryInterceptor(metrics.UnaryServerInterceptor(), server.KeyAuthUnary(serveFlags.key)),
 			grpc.ChainStreamInterceptor(metrics.StreamServerInterceptor(), server.KeyAuthStream(serveFlags.key)),
 		)
-		srv := &server.ZenithServer{
-			Engine:     engine,
-			PDFIndexer: pdfIndexer,
-			Logger:     alog,
-		}
-		// IndexBatch/DeleteBatch commit through the same Pebble storage
-		// engine that journals single-document writes.
-		if storageEng != nil {
-			srv.NewTxn = func() index.Txn { return storageEng.NewTxn() }
-		}
+		srv := &server.ZenithServer{DB: db, PDFIndexer: pdfIndexer, Logger: alog}
 		zenithproto.RegisterSearchServiceServer(grpcServer, srv)
 
 		stop := make(chan os.Signal, 1)

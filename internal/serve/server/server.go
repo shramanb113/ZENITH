@@ -2,34 +2,47 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/shramanb113/ZENITH/gen/go/zenithproto"
-	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
 	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-// PDFIndexer is satisfied by pdf.PDFIndexer.
-// Defined here to avoid an import cycle (server → pdf → nerve).
+// Store is what the gRPC service needs from an index. *zenith.DB satisfies
+// it, so durability, recovery and atomic batches are the library's, not this
+// package's.
+type Store interface {
+	AddWithAttrs(ctx context.Context, id, text string, attrs zenith.Attrs) error
+	AddTransactionWithAttrs(ctx context.Context, docs map[string]string, attrs map[string]zenith.Attrs) error
+	RemoveBatch(ctx context.Context, ids []string) error
+	Delete(ctx context.Context, id string) error
+	Get(id string) (text string, found bool, err error)
+	GetAttrs(id string) (zenith.Attrs, error)
+	SearchWithFacets(ctx context.Context, query string, facetFields []string, topK int, opts ...zenith.SearchOption) ([]zenith.Result, zenith.Facets, error)
+	Facets(fields []string, topK int) (zenith.Facets, error)
+	Suggest(prefix string, n int) ([]string, error)
+}
+
+var _ Store = (*zenith.DB)(nil)
+
+// PDFIndexer serves IndexPDF. FileIndexer is the real one.
 type PDFIndexer interface {
-	Index(ctx context.Context, docID, filePath string, attrs index.Attrs) (int, error)
+	Index(ctx context.Context, docID, filePath string, attrs map[string]any) (int, error)
 }
 
 // ZenithServer implements zenithproto.SearchServiceServer.
 type ZenithServer struct {
 	zenithproto.UnimplementedSearchServiceServer
-	Engine *index.Engine
+	DB Store
 	// PDFIndexer serves IndexPDF; nil makes IndexPDF return UNIMPLEMENTED.
 	PDFIndexer PDFIndexer
-	// NewTxn starts an atomic multi-document transaction against the
-	// durable storage engine (storage.Engine.NewTxn) for IndexBatch and
-	// DeleteBatch; nil makes both return UNIMPLEMENTED.
-	NewTxn func() index.Txn
-	Logger *activitylog.Logger
+	Logger     *activitylog.Logger
 }
 
 func (s *ZenithServer) logger() *activitylog.Logger {
@@ -60,12 +73,10 @@ func (s *ZenithServer) IndexDocuments(
 	if err != nil {
 		return &zenithproto.IndexResponse{Status: false, Message: err.Error()}, status.Error(codes.InvalidArgument, err.Error())
 	}
-	if len(attrs) > 0 {
-		err = s.Engine.AddWithVectorAttrs(ctx, req.GetId(), req.GetData(), s.Engine.EmbedText(ctx, req.GetData()), attrs)
-	} else {
-		err = s.Engine.Add(ctx, req.GetId(), req.GetData())
-	}
-	if err != nil {
+	if err = s.DB.AddWithAttrs(ctx, req.GetId(), req.GetData(), zenith.Attrs(index.AttrsToAny(attrs))); err != nil {
+		if isInvalidInput(err) {
+			return &zenithproto.IndexResponse{Status: false, Message: err.Error()}, status.Error(codes.InvalidArgument, err.Error())
+		}
 		slog.Error("Failed to index document", "id", req.GetId(), "error", err)
 		msg := fmt.Sprintf("indexing failed: %v", err)
 		return &zenithproto.IndexResponse{
@@ -106,7 +117,7 @@ func (s *ZenithServer) Search(
 		if req.GetFilter() != nil {
 			return nil, status.Error(codes.InvalidArgument, "filter needs a query: corpus-wide facets (empty query) count every live document")
 		}
-		facets, err := s.Engine.CorpusFacetCounts(req.GetFacetFields(), facetTopK)
+		facets, err := s.DB.Facets(req.GetFacetFields(), facetTopK)
 		if err != nil {
 			return nil, status.Errorf(codes.InvalidArgument, "facets: %v", err)
 		}
@@ -122,52 +133,60 @@ func (s *ZenithServer) Search(
 		return nil, status.Errorf(codes.InvalidArgument, "invalid ranking weights: %v", err)
 	}
 
-	var filter *index.Filter
+	limit := int(req.GetLimit())
+	if limit <= 0 {
+		limit = defaultSearchLimit
+	}
+	offset := int(req.GetOffset())
+	if offset < 0 {
+		offset = 0
+	}
+	opts := []zenith.SearchOption{
+		zenith.Limit(offset + limit),
+		zenith.WithWeights(weights.Vector, weights.Phonetic, weights.RRF),
+	}
+	if req.GetSortField() != "" {
+		opts = append(opts, zenith.SortBy(req.GetSortField(), req.GetSortDesc()))
+	}
 	if req.GetFilter() != nil {
-		var ferr error
-		if filter, ferr = filterFromProto(req.GetFilter()); ferr != nil {
+		f, ferr := filterFromProto(req.GetFilter())
+		if ferr != nil {
 			return nil, status.Errorf(codes.InvalidArgument, "invalid filter: %v", ferr)
 		}
+		opts = append(opts, zenith.WithFilter(f))
 	}
-	results, err := s.Engine.SearchFilteredWeighted(ctx, req.GetQuery(), filter, weights)
+	// Facets describe the whole fused candidate list, not just the page.
+	results, facets, err := s.DB.SearchWithFacets(ctx, req.GetQuery(), req.GetFacetFields(), facetTopK, opts...)
 	if err != nil {
+		if isInvalidInput(err) {
+			return nil, status.Errorf(codes.InvalidArgument, "%v", err)
+		}
 		slog.Error("Search failed", "query", req.GetQuery(), "error", err)
 		return nil, status.Errorf(codes.Internal, "search failed: %v", err)
 	}
-
-	// Facets describe the whole fused candidate list, not just the page.
 	var protoFacets []*zenithproto.FacetResult
 	if len(req.GetFacetFields()) > 0 {
-		ids := make([]string, len(results))
-		for i, r := range results {
-			ids[i] = r.ID
-		}
-		facets, err := s.Engine.FacetCounts(ids, req.GetFacetFields(), facetTopK)
-		if err != nil {
-			return nil, status.Errorf(codes.InvalidArgument, "facets: %v", err)
-		}
 		protoFacets = facetsToProto(req.GetFacetFields(), facets)
 	}
 
-	// sort_field replaces score ordering entirely, so it must run on the
-	// full candidate list before paginate truncates it.
-	s.Engine.SortByAttribute(results, req.GetSortField(), req.GetSortDesc())
-
-	results = paginate(results, int(req.GetOffset()), int(req.GetLimit()))
-
+	if offset >= len(results) {
+		results = nil
+	} else {
+		results = results[offset:]
+	}
 	protoResults := make([]*zenithproto.SearchResult, 0, len(results))
 	for _, r := range results {
-		text, _ := s.Engine.GetText(r.ID)
+		text, _, _ := s.DB.Get(r.ID)
 		protoResults = append(protoResults, &zenithproto.SearchResult{
 			Id:           r.ID,
 			Score:        r.Score,
-			Fields:       parseChunkFields(r.ID),
+			Fields:       chunkFields(r.ID, r.Attrs),
 			OriginalText: text,
-			Attrs:        attrsToProto(s.Engine.GetAttrs(r.ID)),
+			Attrs:        attrsToProto(r.Attrs),
 		})
 	}
 
-	s.logger().Log("SEARCH", fmt.Sprintf("%q → %d results", req.GetQuery(), len(protoResults)))
+	s.logger().Log("SEARCH", fmt.Sprintf("%q -> %d results", req.GetQuery(), len(protoResults)))
 
 	slog.Info("Search complete", "query", req.GetQuery(), "hits", len(protoResults))
 	return &zenithproto.SearchResponse{Results: protoResults, Facets: protoFacets}, nil
@@ -178,7 +197,7 @@ const defaultFacetTopK = 10
 
 // facetsToProto flattens facets into one FacetResult per (field, value),
 // grouped by field in the order fields lists them (each field once).
-func facetsToProto(fields []string, f index.Facets) []*zenithproto.FacetResult {
+func facetsToProto(fields []string, f zenith.Facets) []*zenithproto.FacetResult {
 	var out []*zenithproto.FacetResult
 	done := make(map[string]bool, len(fields))
 	for _, field := range fields {
@@ -187,11 +206,9 @@ func facetsToProto(fields []string, f index.Facets) []*zenithproto.FacetResult {
 		}
 		done[field] = true
 		for _, c := range f[field] {
-			out = append(out, &zenithproto.FacetResult{
-				Field: field,
-				Value: attrValueToProto(c.Value),
-				Count: int64(c.Count),
-			})
+			if pv := anyToProto(c.Value); pv != nil {
+				out = append(out, &zenithproto.FacetResult{Field: field, Value: pv, Count: int64(c.Count)})
+			}
 		}
 	}
 	return out
@@ -218,7 +235,7 @@ func (s *ZenithServer) IndexPDF(
 		return &zenithproto.IndexPDFResponse{Status: false, Message: err.Error()}, status.Error(codes.InvalidArgument, err.Error())
 	}
 
-	count, err := s.PDFIndexer.Index(ctx, req.GetDocumentId(), req.GetFilePath(), attrs)
+	count, err := s.PDFIndexer.Index(ctx, req.GetDocumentId(), req.GetFilePath(), index.AttrsToAny(attrs))
 	if err != nil {
 		slog.Error("PDF indexing failed", "id", req.GetDocumentId(), "path", req.GetFilePath(), "error", err)
 		msg := fmt.Sprintf("pdf indexing failed: %v", err)
@@ -242,13 +259,16 @@ func (s *ZenithServer) GetDocument(
 		return nil, status.Error(codes.InvalidArgument, "id must not be empty")
 	}
 
-	text, found := s.Engine.GetText(req.GetId())
+	text, found, err := s.DB.Get(req.GetId())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get failed: %v", err)
+	}
 	if !found {
 		return &zenithproto.GetDocumentResponse{Found: false, Id: req.GetId()}, nil
 	}
+	attrs, _ := s.DB.GetAttrs(req.GetId())
 	return &zenithproto.GetDocumentResponse{
-		Found: true, Id: req.GetId(), Text: text,
-		Attrs: attrsToProto(s.Engine.GetAttrs(req.GetId())),
+		Found: true, Id: req.GetId(), Text: text, Attrs: attrsToProto(attrs),
 	}, nil
 }
 
@@ -261,7 +281,7 @@ func (s *ZenithServer) DeleteDocument(
 			status.Error(codes.InvalidArgument, "id must not be empty")
 	}
 
-	if err := s.Engine.Remove(ctx, req.GetId()); err != nil {
+	if err := s.DB.Delete(ctx, req.GetId()); err != nil {
 		msg := fmt.Sprintf("delete failed: %v", err)
 		return &zenithproto.DeleteDocumentResponse{Status: false, Message: msg}, status.Error(codes.Internal, msg)
 	}
@@ -275,9 +295,6 @@ func (s *ZenithServer) DeleteDocument(
 	}, nil
 }
 
-// errNoTxn is returned by the batch RPCs when no storage engine is wired.
-var errNoTxn = status.Error(codes.Unimplemented, "atomic batch operations need a transactional storage engine, which this server was started without")
-
 // IndexBatch indexes every document atomically: each one is validated
 // exactly as IndexDocuments validates a single document, then all of them are
 // staged into one storage transaction and committed together — either every
@@ -289,13 +306,11 @@ func (s *ZenithServer) IndexBatch(
 	fail := func(code codes.Code, msg string) (*zenithproto.IndexBatchResponse, error) {
 		return &zenithproto.IndexBatchResponse{Status: false, Message: msg}, status.Error(code, msg)
 	}
-	if s.NewTxn == nil {
-		return &zenithproto.IndexBatchResponse{Status: false, Message: "atomic batches are not enabled on this server"}, errNoTxn
-	}
 	if len(req.GetDocs()) == 0 {
 		return fail(codes.InvalidArgument, "docs must not be empty")
 	}
-	docs := make([]index.BatchDoc, 0, len(req.GetDocs()))
+	docs := make(map[string]string, len(req.GetDocs()))
+	docAttrs := make(map[string]zenith.Attrs)
 	for i, d := range req.GetDocs() {
 		if d.GetId() == "" {
 			return fail(codes.InvalidArgument, fmt.Sprintf("docs[%d]: document id must not be empty", i))
@@ -307,10 +322,13 @@ func (s *ZenithServer) IndexBatch(
 		if err != nil {
 			return fail(codes.InvalidArgument, fmt.Sprintf("docs[%d] (%q): %v", i, d.GetId(), err))
 		}
-		docs = append(docs, index.BatchDoc{ID: d.GetId(), Text: d.GetData(), Attrs: attrs})
+		docs[d.GetId()] = d.GetData()
+		if len(attrs) > 0 {
+			docAttrs[d.GetId()] = zenith.Attrs(index.AttrsToAny(attrs))
+		}
 	}
 
-	if err := s.Engine.AddTransaction(ctx, docs, s.NewTxn()); err != nil {
+	if err := s.DB.AddTransactionWithAttrs(ctx, docs, docAttrs); err != nil {
 		slog.Error("Atomic batch index failed", "docs", len(docs), "error", err)
 		return fail(codes.Internal, fmt.Sprintf("batch indexing failed: %v", err))
 	}
@@ -333,9 +351,6 @@ func (s *ZenithServer) DeleteBatch(
 	fail := func(code codes.Code, msg string) (*zenithproto.DeleteBatchResponse, error) {
 		return &zenithproto.DeleteBatchResponse{Status: false, Message: msg}, status.Error(code, msg)
 	}
-	if s.NewTxn == nil {
-		return &zenithproto.DeleteBatchResponse{Status: false, Message: "atomic batches are not enabled on this server"}, errNoTxn
-	}
 	if len(req.GetIds()) == 0 {
 		return fail(codes.InvalidArgument, "ids must not be empty")
 	}
@@ -345,7 +360,7 @@ func (s *ZenithServer) DeleteBatch(
 		}
 	}
 
-	if err := s.Engine.RemoveBatch(ctx, req.GetIds(), s.NewTxn()); err != nil {
+	if err := s.DB.RemoveBatch(ctx, req.GetIds()); err != nil {
 		slog.Error("Atomic batch delete failed", "ids", len(req.GetIds()), "error", err)
 		return fail(codes.Internal, fmt.Sprintf("batch delete failed: %v", err))
 	}
@@ -372,7 +387,7 @@ func (s *ZenithServer) Suggest(
 	if req.GetLimit() < 0 {
 		return nil, status.Error(codes.InvalidArgument, "limit must not be negative")
 	}
-	terms, err := s.Engine.Suggest(req.GetPrefix(), int(req.GetLimit()))
+	terms, err := s.DB.Suggest(req.GetPrefix(), int(req.GetLimit()))
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "suggest failed: %v", err)
 	}
@@ -383,38 +398,9 @@ func (s *ZenithServer) Suggest(
 // embedded-library surfaces behave the same way when no limit is given.
 const defaultSearchLimit = 10
 
-// paginate applies offset then limit to a ranked result slice. A limit <= 0
-// falls back to defaultSearchLimit; a negative offset is treated as 0.
-func paginate(results []index.SearchResponse, offset, limit int) []index.SearchResponse {
-	if offset < 0 {
-		offset = 0
-	}
-	if limit <= 0 {
-		limit = defaultSearchLimit
-	}
-	if offset >= len(results) {
-		return nil
-	}
-	end := offset + limit
-	if end > len(results) {
-		end = len(results)
-	}
-	return results[offset:end]
-}
-
-// parseChunkFields parses the structured chunk ID format
-// "{docID}||p{page}||c{chunk}||{type}||{bbox}" into a fields map.
-// Returns nil for regular (non-PDF) document IDs.
-func parseChunkFields(id string) map[string]string {
-	parts := strings.SplitN(id, "||", 5)
-	if len(parts) != 5 {
-		return nil
-	}
-	return map[string]string{
-		"pdf_source":  parts[0],
-		"page":        strings.TrimPrefix(parts[1], "p"),
-		"chunk":       strings.TrimPrefix(parts[2], "c"),
-		"source_type": parts[3],
-		"bbox":        parts[4],
-	}
+// isInvalidInput reports whether err is the caller's fault (a bad id, text or
+// attribute) rather than the server's.
+func isInvalidInput(err error) bool {
+	return errors.Is(err, zenith.ErrInvalidID) || errors.Is(err, zenith.ErrIDTooLong) ||
+		errors.Is(err, zenith.ErrEmptyDocument) || errors.Is(err, zenith.ErrInvalidAttrs)
 }
