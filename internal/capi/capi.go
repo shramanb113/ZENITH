@@ -145,12 +145,17 @@ type searchOpts struct {
 	Filter json.RawMessage `json:"filter"`
 	Sort   string          `json:"sort"`
 	Desc   bool            `json:"desc"`
+	// MinRelevance hides results less relevant than this (0 keeps all).
+	MinRelevance float64 `json:"min_relevance"`
 }
 
 func (s searchOpts) options() ([]zenith.SearchOption, error) {
 	var opts []zenith.SearchOption
 	if s.Limit > 0 {
 		opts = append(opts, zenith.Limit(s.Limit))
+	}
+	if s.MinRelevance != 0 {
+		opts = append(opts, zenith.MinRelevance(s.MinRelevance))
 	}
 	if s.Sort != "" {
 		opts = append(opts, zenith.SortBy(s.Sort, s.Desc))
@@ -186,7 +191,7 @@ func Search(h int64, query, optsJSON string) (string, error) {
 	out := make([]map[string]any, len(res))
 	for i, r := range res {
 		text, _, _ := db.Get(r.ID)
-		out[i] = map[string]any{"id": r.ID, "score": r.Score, "text": text, "attrs": r.Attrs}
+		out[i] = map[string]any{"id": r.ID, "score": r.Score, "relevance": r.Relevance, "text": text, "attrs": r.Attrs}
 	}
 	return marshal(out)
 }

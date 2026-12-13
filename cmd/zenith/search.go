@@ -31,6 +31,9 @@ var searchFlags struct {
 
 	facets    []string
 	facetTopK int
+
+	minRelevance float64 // hide results less relevant than this
+	showAll      bool    // show every candidate, however weak
 }
 
 var searchCmd = &cobra.Command{
@@ -123,6 +126,9 @@ With --facets and no query, it counts over every document in the index.`,
 		if searchFlags.explain {
 			opts = append(opts, zenith.Explain())
 		}
+		if !searchFlags.showAll && searchFlags.minRelevance > 0 {
+			opts = append(opts, zenith.MinRelevance(searchFlags.minRelevance))
+		}
 		results, facets, err := db.SearchWithFacets(ctx, query, facetFields, searchFlags.facetTopK, opts...)
 		if err != nil {
 			return fmt.Errorf("search: %w", err)
@@ -133,7 +139,10 @@ With --facets and no query, it counts over every document in the index.`,
 		total := len(results)
 		page := pageOf(results, searchFlags.offset, searchFlags.maxResults)
 		if len(page) == 0 {
-			if total == 0 {
+			if total == 0 && !searchFlags.showAll && searchFlags.minRelevance > 0 {
+				fmt.Println(dim("  nothing relevant found"))
+				fmt.Println(dim("  (--all shows the closest weak matches)"))
+			} else if total == 0 {
 				fmt.Println(dim("  no results"))
 			} else {
 				fmt.Println(dim(fmt.Sprintf("  no results past offset %d (%d total)", searchFlags.offset, total)))
@@ -143,15 +152,9 @@ With --facets and no query, it counts over every document in the index.`,
 			return nil
 		}
 
-		topScore := 0.0
-		for _, r := range results {
-			if r.Score > topScore {
-				topScore = r.Score
-			}
-		}
 		printDivider()
 		for i, r := range page {
-			printResult(searchFlags.offset+i+1, r.ID, r.Score, topScore)
+			printResult(searchFlags.offset+i+1, r.ID, r.Relevance, 1)
 			if r.Signals != nil {
 				printExplain(r.Signals)
 			}
@@ -254,6 +257,8 @@ func formatAttrValue(v any) string {
 func init() {
 	addEngineFlags(searchCmd)
 	searchCmd.Flags().IntVarP(&searchFlags.maxResults, "max", "n", 10, "Maximum results to display")
+	searchCmd.Flags().Float64Var(&searchFlags.minRelevance, "min-relevance", 0.5, "Hide results whose relevance (0-1) is below this; the figure shown is how likely the result actually answers the query")
+	searchCmd.Flags().BoolVar(&searchFlags.showAll, "all", false, "Show every candidate, including weak matches (same as --min-relevance 0)")
 	searchCmd.Flags().IntVar(&searchFlags.offset, "offset", 0, "Skip this many results from the top (pagination; applied after --sort)")
 	searchCmd.Flags().StringArrayVar(&searchFlags.where, "where", nil,
 		"Only documents whose attribute matches: key=value, key!=value, key>=n, key<=n (repeatable; all must hold)")

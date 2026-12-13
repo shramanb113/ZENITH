@@ -128,11 +128,21 @@ class Database:
         """Return ``{"id", "text", "attrs"}``; raises NotFoundError if absent."""
         return _native.call("get", handle=self._handle(), id=_text("id", id))
 
-    def search(self, query: str, limit: int = 10, filter: Optional[dict] = None) -> List[Dict[str, Any]]:
-        """Best matches first: ``[{"id", "score", "text", "attrs"}]``."""
+    def search(self, query: str, limit: int = 10, filter: Optional[dict] = None,
+               min_relevance: float = 0.0) -> List[Dict[str, Any]]:
+        """Best matches first: ``[{"id", "score", "relevance", "text", "attrs"}]``.
+
+        ``relevance`` (0-1) is how likely the result truly answers the query, unlike
+        ``score``, which only ranks results against each other. ``min_relevance=0.5``
+        hides results that do not actually match.
+        """
         if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
             raise InvalidArgumentError("limit must be a positive integer")
+        if isinstance(min_relevance, bool) or not isinstance(min_relevance, (int, float)) or not 0 <= min_relevance <= 1:
+            raise InvalidArgumentError("min_relevance must be a number between 0 and 1")
         opts: Dict[str, Any] = {"limit": limit}
+        if min_relevance:
+            opts["min_relevance"] = min_relevance
         if filter:
             opts["filter"] = filter
         return _native.call("search", handle=self._handle(), query=_text("query", query), options=opts)

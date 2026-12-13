@@ -128,3 +128,36 @@ func TestSemantic_ReportsMode(t *testing.T) {
 		t.Error("bm25-only reported semantic")
 	}
 }
+
+// Callers in every language get the same absolute confidence and the same
+// floor as Go callers.
+func TestSearch_ReportsRelevanceAndHonoursAFloor(t *testing.T) {
+	h := open(t)
+	capi.Add(h, "k8s", "Kubernetes orchestrates containers across a cluster", "")
+	capi.Add(h, "tomato", "Slow roasting tomatoes concentrates their sweetness", "")
+	out, err := capi.Search(h, "kubernetes cluster", `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hits []struct {
+		ID        string  `json:"id"`
+		Relevance float64 `json:"relevance"`
+	}
+	if err := json.Unmarshal([]byte(out), &hits); err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) == 0 || hits[0].ID != "k8s" || hits[0].Relevance < 0.5 {
+		t.Fatalf("hits = %+v", hits)
+	}
+	out, err = capi.Search(h, "kubernetes cluster", `{"min_relevance":0.5}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	json.Unmarshal([]byte(out), &hits)
+	if len(hits) != 1 || hits[0].ID != "k8s" {
+		t.Fatalf("with a floor: %+v", hits)
+	}
+	if _, err := capi.Search(h, "x", `{"min_relevance":2}`); err == nil {
+		t.Fatal("a floor above 1 must be an error")
+	}
+}

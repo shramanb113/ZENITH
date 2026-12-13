@@ -11,8 +11,9 @@ export interface OpenOptions {
   model?: string;
 }
 
-export interface Hit { id: string; score: number; text: string; attrs: Attrs | null }
-export interface SearchOptions { limit?: number; filter?: object }
+/** `relevance` (0-1) is how likely the hit truly answers the query; `score` only ranks hits against each other. */
+export interface Hit { id: string; score: number; relevance: number; text: string; attrs: Attrs | null }
+export interface SearchOptions { limit?: number; filter?: object; /** hide hits less relevant than this (0-1) */ minRelevance?: number }
 export interface RetrieveOptions { maxTokens?: number; diversity?: number; filter?: object }
 export interface Citation { n: number; id: string; source: string; attrs: Attrs | null }
 export interface Context { context: string; citations: Citation[]; tokens: number; truncated: boolean }

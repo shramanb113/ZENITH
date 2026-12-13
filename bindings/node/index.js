@@ -88,6 +88,10 @@ class Database {
   _searchArgs(query, o = {}) {
     const limit = o.limit === undefined ? 10 : positiveInt('limit', o.limit);
     const options = { limit };
+    if (o.minRelevance !== undefined) {
+      if (typeof o.minRelevance !== 'number' || !(o.minRelevance >= 0 && o.minRelevance <= 1)) throw new InvalidArgumentError('minRelevance must be a number between 0 and 1');
+      if (o.minRelevance > 0) options.min_relevance = o.minRelevance;
+    }
     if (o.filter) options.filter = o.filter;
     return { handle: this._handle(), query: text('query', query), options };
   }

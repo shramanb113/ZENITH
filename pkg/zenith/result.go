@@ -10,6 +10,13 @@ type Result struct {
 	// has none). Values come back as string, float64 (every number), bool,
 	// or []any of those for an array attribute.
 	Attrs Attrs
+	// Relevance is the confidence, from 0 to 1, that this result actually
+	// answers the query. Unlike Score, which only says how it ranks against the
+	// other results (the best of a poor list still scores 1.0), Relevance is
+	// absolute: a keyword match, a typo or sound-alike match, or a meaning match
+	// well above the embedding model's background similarity raises it. Filled
+	// for the results Search returns.
+	Relevance float64
 }
 
 // FacetCount is how many matching documents carry one value of a faceted

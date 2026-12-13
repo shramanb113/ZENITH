@@ -37,6 +37,7 @@ import (
 	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
 	"github.com/shramanb113/ZENITH/internal/core/ranking"
+	"github.com/shramanb113/ZENITH/internal/core/relevance"
 	"github.com/shramanb113/ZENITH/internal/ai/reranker"
 	"github.com/shramanb113/ZENITH/internal/store/storage/wal"
 )
@@ -64,6 +65,11 @@ type DB struct {
 
 	engine   *index.Engine
 	semantic bool // a working embedding model is active (see Semantic)
+
+	// noise is the embedder's background similarity, measured on first use so
+	// Relevance can tell a real match from the model's usual floor.
+	noiseOnce sync.Once
+	noise     relevance.Noise
 	reranker *reranker.Reranker // nil unless WithReranker(true)
 	path     string             // absolute path; empty for :memory:
 	lock     *fileLock          // nil for :memory:
@@ -536,6 +542,28 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 		out = buildResults(raw, 0)
 	}
 	db.sortResultsByAttribute(out, so.sortField, so.sortDesc)
+	// Relevance is judged for the page that will be returned; with a floor it
+	// is judged for enough candidates that dropping weak ones can still fill
+	// the page.
+	n := so.limit
+	if so.minRelevance > 0 {
+		n = max(so.limit*4, 50)
+	}
+	if so.limit <= 0 {
+		n = len(out)
+	}
+	if err := db.annotateRelevance(ctx, query, so.indexFilter(), raw, out, n); err != nil {
+		return nil, nil, err
+	}
+	if so.minRelevance > 0 {
+		kept := out[:0]
+		for i, r := range out {
+			if i < n && r.Relevance >= so.minRelevance {
+				kept = append(kept, r)
+			}
+		}
+		out = kept
+	}
 	out = truncate(out, so.limit)
 	// Attributes are looked up for the returned page only, not for every
 	// candidate buildResults/buildExplained saw.

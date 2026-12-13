@@ -57,6 +57,8 @@ type searchOptions struct {
 	weights   index.Weights
 	sortField string
 	sortDesc  bool
+	// minRelevance drops results less relevant than this (0 keeps all).
+	minRelevance float64
 	// err is the first invalid SearchOption argument seen; Search returns it
 	// instead of running the query (SearchOption itself cannot return one).
 	err error
