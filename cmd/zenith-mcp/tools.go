@@ -251,6 +251,8 @@ func describeErr(err error) string {
 		return "document text is empty"
 	case errors.Is(err, zenith.ErrInvalidAttrs):
 		return "invalid attrs: keys must be non-empty and values string, bool, or number"
+	case errors.Is(err, zenith.ErrInvalidOption), errors.Is(err, zenith.ErrInvalidFilter):
+		return "invalid option: " + strings.TrimPrefix(err.Error(), "zenith: ")
 	default:
 		return "error: " + err.Error()
 	}

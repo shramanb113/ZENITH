@@ -59,6 +59,8 @@ type searchOptions struct {
 	sortDesc  bool
 	// minRelevance drops results less relevant than this (0 keeps all).
 	minRelevance float64
+	// noRelevance skips the relevance judgement (see WithoutRelevance).
+	noRelevance bool
 	// err is the first invalid SearchOption argument seen; Search returns it
 	// instead of running the query (SearchOption itself cannot return one).
 	err error

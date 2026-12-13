@@ -80,7 +80,7 @@ func (x *searchExtras) options() (opts []zenith.SearchOption, facetFields []stri
 		}
 		facetTopK = x.Facets.TopK
 		if facetTopK == 0 {
-			facetTopK = 10
+			facetTopK = zenith.DefaultFacetTopK
 		}
 		facetFields = x.Facets.Fields
 	}
@@ -148,7 +148,7 @@ func facetParams(r *http.Request) (fields []string, topK int, err error) {
 		}
 	}
 	if topK == 0 {
-		topK = 10 // same default as a search body's facets.top_k
+		topK = zenith.DefaultFacetTopK
 	}
 	return fields, topK, nil
 }

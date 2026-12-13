@@ -213,8 +213,7 @@ func (s *Server) chromaErr(w http.ResponseWriter, err error) {
 		writeChromaErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, collections.ErrShuttingDown), errors.Is(err, zenith.ErrLocked), errors.Is(err, zenith.ErrClosed):
 		writeChromaErr(w, http.StatusServiceUnavailable, err.Error())
-	case errors.Is(err, zenith.ErrInvalidID), errors.Is(err, zenith.ErrIDTooLong),
-		errors.Is(err, zenith.ErrEmptyDocument), errors.Is(err, zenith.ErrInvalidAttrs):
+	case zenith.IsInvalidInput(err):
 		writeChromaErr(w, http.StatusBadRequest, err.Error())
 	default:
 		s.cfg.Log.Error("chroma shim: request failed", "error", err)

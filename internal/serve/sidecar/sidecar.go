@@ -456,7 +456,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusNotFound, "namespace closed")
 				return
 			}
-			if errors.Is(err, zenith.ErrInvalidOption) {
+			if zenith.IsInvalidInput(err) {
 				writeErr(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), "zenith: "))
 				return
 			}

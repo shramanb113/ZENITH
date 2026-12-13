@@ -87,6 +87,21 @@ func Sweep(ctx context.Context, st Store, root string, exists func(string) bool)
 		candidates = append(candidates, st.IDs(alt)...)
 	}
 
+	seen := map[string]bool{}
+	ids := candidates[:0:0]
+	for _, id := range candidates {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return removeVanished(ctx, st, ids, exists)
+}
+
+// removeVanished checks the source file of every id and removes, as one batch,
+// the documents whose file is gone.
+func removeVanished(ctx context.Context, st Store, ids []string, exists func(string) bool) (Result, error) {
+	var res Result
 	cache := map[string]bool{}
 	cached := func(p string) bool {
 		if v, ok := cache[p]; ok {
@@ -96,15 +111,9 @@ func Sweep(ctx context.Context, st Store, root string, exists func(string) bool)
 		cache[p] = v
 		return v
 	}
-
 	gone := map[string]bool{}
 	var remove []string
-	seen := map[string]bool{}
-	for _, id := range candidates {
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
+	for _, id := range ids {
 		res.Checked++
 		if src, found := SourceOf(id, cached); !found {
 			gone[src] = true
@@ -158,40 +167,13 @@ func isPathID(id string) bool {
 // path and whose file no longer exists is removed. Ids that are not paths are
 // never touched.
 func SweepAll(ctx context.Context, st Store, exists func(string) bool) (Result, error) {
-	var res Result
-	cache := map[string]bool{}
-	cached := func(p string) bool {
-		if v, ok := cache[p]; ok {
-			return v
-		}
-		v := exists(p)
-		cache[p] = v
-		return v
-	}
-	gone := map[string]bool{}
-	var remove []string
+	var ids []string
 	for _, id := range st.IDs("") {
-		if !isPathID(id) {
-			continue
-		}
-		res.Checked++
-		if src, found := SourceOf(id, cached); !found {
-			gone[src] = true
-			remove = append(remove, id)
+		if isPathID(id) {
+			ids = append(ids, id)
 		}
 	}
-	for s := range gone {
-		res.GoneSources = append(res.GoneSources, s)
-	}
-	sort.Strings(res.GoneSources)
-	if len(remove) == 0 {
-		return res, nil
-	}
-	if err := st.RemoveBatch(ctx, remove); err != nil {
-		return res, fmt.Errorf("reconcile: remove documents of vanished files: %w", err)
-	}
-	res.RemovedDocs = len(remove)
-	return res, nil
+	return removeVanished(ctx, st, ids, exists)
 }
 
 // Source is one file the index holds documents for.

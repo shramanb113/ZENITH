@@ -39,3 +39,7 @@ func IsInvalidInput(err error) bool {
 	}
 	return false
 }
+
+// DefaultFacetTopK is how many values per field a facet request returns when
+// the caller does not say.
+const DefaultFacetTopK = 10

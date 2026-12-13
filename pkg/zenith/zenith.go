@@ -495,6 +495,9 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 	for _, fn := range opts {
 		fn(so)
 	}
+	if so.err == nil && so.noRelevance && so.minRelevance > 0 {
+		so.setErr(fmt.Errorf("%w: MinRelevance cannot be combined with WithoutRelevance", ErrInvalidOption))
+	}
 	if so.err != nil {
 		return nil, nil, so.err
 	}
@@ -552,8 +555,10 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 	if so.limit <= 0 {
 		n = len(out)
 	}
-	if err := db.annotateRelevance(ctx, query, so.indexFilter(), raw, out, n); err != nil {
-		return nil, nil, err
+	if !so.noRelevance {
+		if err := db.annotateRelevance(ctx, query, so.indexFilter(), raw, out, n); err != nil {
+			return nil, nil, err
+		}
 	}
 	if so.minRelevance > 0 {
 		kept := out[:0]

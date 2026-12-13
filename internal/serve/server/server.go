@@ -107,7 +107,7 @@ func (s *ZenithServer) Search(
 	}
 	facetTopK := int(req.GetFacetTopK())
 	if facetTopK == 0 {
-		facetTopK = defaultFacetTopK
+		facetTopK = zenith.DefaultFacetTopK
 	}
 
 	if req.GetQuery() == "" {
@@ -203,8 +203,6 @@ func (s *ZenithServer) Search(
 	return &zenithproto.SearchResponse{Results: protoResults, Facets: protoFacets}, nil
 }
 
-// defaultFacetTopK is the per-field value cap when facet_top_k is unset.
-const defaultFacetTopK = 10
 
 // facetsToProto flattens facets into one FacetResult per (field, value),
 // grouped by field in the order fields lists them (each field once).

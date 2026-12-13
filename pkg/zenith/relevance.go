@@ -9,6 +9,14 @@ import (
 	"github.com/shramanb113/ZENITH/internal/core/relevance"
 )
 
+// WithoutRelevance skips the relevance judgement: every Result.Relevance is 0.
+// It is for callers that only need the ranking (bulk scans, their own scoring),
+// since judging relevance is most of the cost of a plain keyword search. It
+// cannot be combined with MinRelevance.
+func WithoutRelevance() SearchOption {
+	return func(o *searchOptions) { o.noRelevance = true }
+}
+
 // MinRelevance drops results whose Relevance is below min (0 to 1) and lets
 // the next best results fill the page, so a question the index cannot answer
 // returns nothing rather than its least-bad guesses. 0.5 is a good default for

@@ -1,6 +1,7 @@
 package zenith_test
 
 import (
+	"errors"
 	"context"
 	"hash/fnv"
 	"math"
@@ -137,5 +138,27 @@ func TestMinRelevance_DropsWeakResultsAndStillFillsTheLimit(t *testing.T) {
 	}
 	if _, err := db.Search(ctx, "x", zenith.MinRelevance(1.5)); err == nil {
 		t.Fatal("a floor outside 0..1 must be rejected")
+	}
+}
+
+func TestWithoutRelevance_SkipsTheJudgement(t *testing.T) {
+	db, err := zenith.Open(":memory:", zenith.WithBM25Only())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	db.Add(ctx, "a", "refund policy for returned items")
+
+	with, _ := db.Search(ctx, "refund policy")
+	if len(with) != 1 || with[0].Relevance <= 0 {
+		t.Fatalf("default search must report relevance, got %+v", with)
+	}
+	without, err := db.Search(ctx, "refund policy", zenith.WithoutRelevance())
+	if err != nil || len(without) != 1 || without[0].ID != "a" || without[0].Relevance != 0 {
+		t.Fatalf("WithoutRelevance = %+v, %v; want the hit with relevance 0", without, err)
+	}
+	if _, err := db.Search(ctx, "refund", zenith.WithoutRelevance(), zenith.MinRelevance(0.5)); !errors.Is(err, zenith.ErrInvalidOption) {
+		t.Fatalf("MinRelevance without relevance: err = %v, want ErrInvalidOption", err)
 	}
 }
