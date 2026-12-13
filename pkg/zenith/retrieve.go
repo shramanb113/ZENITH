@@ -1,0 +1,108 @@
+package zenith
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/core/retrieval"
+)
+
+// PromptContext is retrieved material ready to put in an LLM prompt: numbered
+// passages in Text, and Citations whose N match the bracketed numbers.
+type PromptContext = retrieval.Context
+
+// Citation ties a passage number in a PromptContext back to what was stored.
+// ID is the stored passage id (a chunk id for chunked documents), Source the
+// parent document id, Attrs that passage's metadata.
+type Citation = retrieval.Citation
+
+// RetrieveOptions tunes Retrieve. The zero value is usable.
+type RetrieveOptions struct {
+	// MaxTokens bounds the returned text. Default 2000.
+	MaxTokens int
+	// CountTokens measures text in your model's tokens. Default: characters/4.
+	CountTokens func(string) int
+	// Candidates is how many search hits are considered before diversification
+	// and packing. Default 30.
+	Candidates int
+	// Diversity is the MMR lambda in [0,1]: 1 keeps pure relevance order, lower
+	// values penalise passages that repeat ones already chosen. 0 means the
+	// default, 0.5. Use a tiny positive value (not 0) for maximum variety.
+	Diversity float64
+}
+
+// Retrieve searches like Search, then turns the hits into prompt material:
+// it drops near-duplicate passages (maximal marginal relevance) and packs the
+// rest, best first, into MaxTokens with numbered citations. It works at
+// passage level: for a chunked document each chunk is its own passage, with the
+// parent document as the citation's Source. SearchOptions (filters, weights)
+// apply as for Search; Limit does not (Candidates and the budget bound the
+// output). Finding nothing is an empty context, not an error.
+func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, opts ...SearchOption) (pc PromptContext, err error) {
+	if db == nil {
+		return PromptContext{}, errors.New("zenith: Retrieve called on nil DB")
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			db.closed.Store(true)
+			pc = PromptContext{}
+			err = fmt.Errorf("zenith: internal error: %v", r)
+		}
+	}()
+
+	if ro.MaxTokens <= 0 {
+		ro.MaxTokens = 2000
+	}
+	if ro.Candidates <= 0 {
+		ro.Candidates = 30
+	}
+	if ro.Diversity <= 0 {
+		ro.Diversity = 0.5
+	}
+
+	so := &searchOptions{limit: db.opts.limit}
+	for _, fn := range opts {
+		fn(so)
+	}
+	if so.err != nil {
+		return PromptContext{}, so.err
+	}
+
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	if db.closed.Load() {
+		return PromptContext{}, ErrClosed
+	}
+
+	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), so.weights)
+	if err != nil {
+		return PromptContext{}, fmt.Errorf("zenith: %w", err)
+	}
+	if db.reranker != nil {
+		raw = db.reranker.Rerank(ctx, query, raw, db.engine.GetText)
+	}
+	if len(raw) > ro.Candidates {
+		raw = raw[:ro.Candidates]
+	}
+
+	hits := make([]retrieval.Hit, 0, len(raw))
+	for _, r := range raw {
+		text, ok := db.engine.GetText(r.ID)
+		if !ok {
+			continue
+		}
+		parent, _ := parseChunkID(r.ID)
+		hits = append(hits, retrieval.Hit{
+			ID:     r.ID,
+			Text:   text,
+			Source: parent,
+			Score:  r.Score,
+			Attrs:  index.AttrsToAny(db.engine.GetAttrs(r.ID)),
+		})
+	}
+
+	hits = retrieval.Diversify(hits, len(hits), ro.Diversity, nil)
+	return retrieval.Assemble(hits, retrieval.Budget{MaxTokens: ro.MaxTokens, Count: ro.CountTokens}), nil
+}
