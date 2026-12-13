@@ -153,6 +153,31 @@ func TestSearchCollectionFindsUpsertedDocument(t *testing.T) {
 	}
 }
 
+// An agent must be able to tell a real match from a weak one: hits carry their
+// relevance, and min_relevance hides the weak ones.
+func TestSearchCollectionReportsRelevanceAndHonoursMinRelevance(t *testing.T) {
+	s := newTestMCPServer(t)
+	call(t, s, "tools/call", 1, map[string]any{
+		"name":      "upsert_document",
+		"arguments": map[string]any{"collection": "kb", "id": "d1", "text": "the quick brown fox jumps over the lazy dog"},
+	})
+	search := func(args map[string]any) string {
+		args["collection"], args["query"] = "kb", "quick fox"
+		resp := call(t, s, "tools/call", 2, map[string]any{"name": "search_collection", "arguments": args})
+		text, isErr := toolCallResult(t, resp)
+		if isErr {
+			t.Fatal(text)
+		}
+		return text
+	}
+	if got := search(map[string]any{}); !strings.Contains(got, "relevance=") {
+		t.Fatalf("hits should report relevance, got %q", got)
+	}
+	if got := search(map[string]any{"min_relevance": 0.99}); !strings.Contains(got, "No matches") {
+		t.Fatalf("a 0.99 bar should hide a half-explained match, got %q", got)
+	}
+}
+
 func TestGetDocumentNotFoundIsToolError(t *testing.T) {
 	s := newTestMCPServer(t)
 	call(t, s, "tools/call", 1, map[string]any{

@@ -35,9 +35,10 @@ func buildTools(mgr *collections.Manager) ([]toolDef, map[string]toolHandler) {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"collection": map[string]any{"type": "string", "description": "Collection ID to search."},
-					"query":      map[string]any{"type": "string", "description": "Natural-language search query."},
-					"limit":      map[string]any{"type": "integer", "description": "Maximum number of hits to return (default 10)."},
+					"collection":    map[string]any{"type": "string", "description": "Collection ID to search."},
+					"query":         map[string]any{"type": "string", "description": "Natural-language search query."},
+					"limit":         map[string]any{"type": "integer", "description": "Maximum number of hits to return (default 10)."},
+					"min_relevance": map[string]any{"type": "number", "description": "0-1: hide hits less likely than this to truly answer the query (0.5 is a good bar). Each hit shows its relevance."},
 					"filter": map[string]any{
 						"type":        "object",
 						"description": "Optional ZENITH FilterSpec restricting results to documents whose attrs match, e.g. {\"op\":\"eq\",\"field\":\"tenant\",\"value\":\"acme\"}.",
@@ -55,10 +56,11 @@ func buildTools(mgr *collections.Manager) ([]toolDef, map[string]toolHandler) {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"collection": map[string]any{"type": "string", "description": "Collection ID to retrieve from."},
-					"query":      map[string]any{"type": "string", "description": "Natural-language question or search query."},
-					"max_tokens": map[string]any{"type": "integer", "description": "Upper bound on the returned context size (default 2000)."},
-					"diversity":  map[string]any{"type": "number", "description": "0-1: 1 = pure relevance order, lower = fewer repeated passages (default 0.5)."},
+					"collection":    map[string]any{"type": "string", "description": "Collection ID to retrieve from."},
+					"query":         map[string]any{"type": "string", "description": "Natural-language question or search query."},
+					"max_tokens":    map[string]any{"type": "integer", "description": "Upper bound on the returned context size (default 2000)."},
+					"diversity":     map[string]any{"type": "number", "description": "0-1: 1 = pure relevance order, lower = fewer repeated passages (default 0.5)."},
+					"min_relevance": map[string]any{"type": "number", "description": "Leave out passages less likely than this to answer the question (default 0.3; -1 keeps every candidate)."},
 					"filter": map[string]any{
 						"type":        "object",
 						"description": "Optional ZENITH FilterSpec restricting results to documents whose attrs match.",
@@ -135,6 +137,7 @@ func handleSearchCollection(mgr *collections.Manager) toolHandler {
 			Collection string          `json:"collection"`
 			Query      string          `json:"query"`
 			Limit      int             `json:"limit"`
+			MinRel     float64         `json:"min_relevance"`
 			Filter     json.RawMessage `json:"filter"`
 		}
 		if err := json.Unmarshal(args, &req); err != nil {
@@ -148,6 +151,9 @@ func handleSearchCollection(mgr *collections.Manager) toolHandler {
 			limit = 10
 		}
 		opts := []zenith.SearchOption{zenith.Limit(limit)}
+		if req.MinRel > 0 {
+			opts = append(opts, zenith.MinRelevance(req.MinRel))
+		}
 		if len(req.Filter) > 0 && string(req.Filter) != "null" {
 			f, err := zenith.FilterFromJSON(req.Filter)
 			if err != nil {
@@ -165,7 +171,7 @@ func handleSearchCollection(mgr *collections.Manager) toolHandler {
 		var b strings.Builder
 		fmt.Fprintf(&b, "%d result(s):\n", len(results))
 		for i, r := range results {
-			fmt.Fprintf(&b, "%d. %s (score=%.4f)\n", i+1, r.ID, r.Score)
+			fmt.Fprintf(&b, "%d. %s (relevance=%.2f, score=%.4f)\n", i+1, r.ID, r.Relevance, r.Score)
 		}
 		return b.String(), false
 	}
@@ -257,6 +263,7 @@ func handleRetrieve(mgr *collections.Manager) toolHandler {
 			Query      string          `json:"query"`
 			MaxTokens  int             `json:"max_tokens"`
 			Diversity  float64         `json:"diversity"`
+			MinRel     float64         `json:"min_relevance"`
 			Filter     json.RawMessage `json:"filter"`
 		}
 		if err := json.Unmarshal(args, &req); err != nil {
@@ -273,7 +280,7 @@ func handleRetrieve(mgr *collections.Manager) toolHandler {
 			}
 			opts = append(opts, zenith.WithFilter(f))
 		}
-		pc, err := mgr.Retrieve(ctx, req.Collection, req.Query, zenith.RetrieveOptions{MaxTokens: req.MaxTokens, Diversity: req.Diversity}, opts...)
+		pc, err := mgr.Retrieve(ctx, req.Collection, req.Query, zenith.RetrieveOptions{MaxTokens: req.MaxTokens, Diversity: req.Diversity, MinRelevance: req.MinRel}, opts...)
 		if err != nil {
 			return describeErr(err), true
 		}
