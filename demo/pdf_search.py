@@ -25,10 +25,11 @@ B, DIM, CY, GR, RD, YL, RS = "\033[1m", "\033[2m", "\033[36m", "\033[32m", "\033
 
 def open_index(pdf_path):
     model = os.environ.get("ZENITH_MODEL", "")  # e.g. bge-small-en-v1.5; empty = the bundled model
-    stamp = hashlib.sha1(f"{pdf_path}{os.path.getsize(pdf_path)}{model}".encode()).hexdigest()[:10]
+    stamp = hashlib.sha1(f"{pdf_path}{os.path.getsize(pdf_path)}{model}{os.environ.get("ZENITH_BM25", "")}".encode()).hexdigest()[:10]
     cache = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".pdf_cache")
     os.makedirs(cache, exist_ok=True)
-    db = zenith.open(os.path.join(cache, f"{stamp}.zdb"), **({"model": model} if model else {}))
+    db = zenith.open(os.path.join(cache, f"{stamp}.zdb"), **({"model": model} if model else {}),
+                    **({"bm25_only": True} if os.environ.get("ZENITH_BM25") else {}))
     if len(db) == 0:
         t = time.time()
         print(f"{DIM}reading and indexing {os.path.basename(pdf_path)} (first run only)...{RS}")

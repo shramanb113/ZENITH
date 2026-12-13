@@ -1,0 +1,32 @@
+# Relevance experiments that did not help
+
+Measured on two labelled documents (`demo/eval/`): a 590-page database book and a
+276-slide Linux deck, with the bundled `gte-small`. Each idea was judged by how
+well it separates a correct top result from a wrong one (91 correct, 89 wrong,
+including 60 unanswerable questions), as AUC, and by the end-to-end numbers the
+evaluator prints.
+
+The failures that remain look like lexical coincidences ("make a big file take
+less space" returns the slide about the `less` pager, "become the administrator
+for one command" returns "Basic Linux Commands"). They are not lexical: the
+embedding itself gives those passages a cosine of 0.84 to 0.86, which is 3.5 to
+4.4 standard deviations above this index's noise, so the semantic term alone
+puts relevance at 0.9 or more.
+
+| Idea | Result |
+|---|---|
+| Corpus-calibrated cosine (what ships) | AUC 0.945 |
+| The same, judged against this query's own cosine spread over the corpus | AUC 0.835 |
+| Lead of the best passage over the fifth best | AUC 0.768 |
+| Corpus calibration plus either of the two above | AUC 0.953 (+0.01) |
+| Cross-encoder (`ms-marco-MiniLM-L-6-v2`) logit on the top result | AUC 0.923; combined with the cosine 0.940 (no gain) |
+| Weigh each matched query word by how rare it is in the index (IDF), so "command" and "file" count for little | No change with embeddings; with keyword-only search it rejected more unanswerable questions (83% to 93%) but answered fewer answerable ones (94% to 89%, 70% to 63%). Not kept. |
+| Pseudo-relevance feedback (re-search with the query nudged toward its own top results) | Right page first fell by 1 to 2 on both documents. Not kept. |
+| Cross-encoder reranking of the whole shortlist | Better on the book, much worse on the deck (37 to 29 right first). Off by default. |
+| Raising `min_relevance` to 0.85 | Deck rejects 90% to 97% but hard paraphrases fall from 5 to 2. No free lunch. |
+
+What did move the numbers: calibrating against the index itself, discounting
+partial keyword matches the meaning model does not back, and weighting meaning
+more for questions of three or more words. A larger embedding model helps most
+on slide text (`gte-base`: first-result rate 78% to 85%), at three times the
+indexing time.
