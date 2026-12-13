@@ -25,6 +25,10 @@ class Errors(unittest.TestCase):
         self.assertTrue(issubclass(zenith.InvalidArgumentError, ValueError))
         self.assertTrue(issubclass(zenith.ClosedError, zenith.ZenithError))
 
+    def test_misspelt_option_is_an_error_not_silently_ignored(self):
+        with self.assertRaises(zenith.InvalidArgumentError):
+            zenith.open(bm25only=True)
+
     def test_double_close_is_harmless(self):
         db = zenith.open(bm25_only=True)
         db.close()

@@ -1,0 +1,14 @@
+{
+  "name": "zenith-search",
+  "version": "0.1.0",
+  "description": "Embedded hybrid search for Node: keyword, typo-tolerant, phonetic and semantic, with prompt-ready retrieval.",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "license": "MIT",
+  "engines": { "node": ">=18" },
+  "files": ["index.js", "index.d.ts", "errors.js", "native.js", "prebuilds/", "README.md"],
+  "keywords": ["search", "rag", "retrieval", "vector", "bm25", "mcp", "embeddings"],
+  "repository": { "type": "git", "url": "https://github.com/shramanb113/ZENITH" },
+  "dependencies": { "koffi": "^2.9.0" },
+  "scripts": { "test": "node --expose-gc --test test/zenith.test.js" }
+}

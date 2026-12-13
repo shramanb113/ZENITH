@@ -1,0 +1,72 @@
+name: bindings
+
+# Builds libzenith on each platform, wraps it in a Python wheel and an npm
+# tarball, and installs each into a clean environment before uploading. A
+# package that fails to install and run never becomes an artifact.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: ["bindings/**", "cmd/libzenith/**", "internal/capi/**", ".github/workflows/bindings.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, lib: libzenith.so,    pyplat: manylinux_2_35_x86_64, nodeplat: linux-x64 }
+          - { os: windows-2022, lib: libzenith.dll,   pyplat: win_amd64,             nodeplat: win32-x64 }
+          - { os: macos-14,     lib: libzenith.dylib, pyplat: macosx_11_0_arm64,     nodeplat: darwin-arm64 }
+          - { os: macos-13,     lib: libzenith.dylib, pyplat: macosx_10_15_x86_64,   nodeplat: darwin-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+
+      - name: Fetch model and ONNX runtime assets
+        run: go run scripts/download_assets.go
+
+      - name: Go tests for the C boundary
+        run: go test ./internal/capi/... ./internal/ai/localembedder/... -run "Call|Extract|Quiet|Version|RoundTrip|Errors" 
+        env: { CGO_ENABLED: "1" }
+
+      - name: Build libzenith
+        run: go build -buildmode=c-shared -o ${{ runner.temp }}/${{ matrix.lib }} ./cmd/libzenith
+        env: { CGO_ENABLED: "1" }
+
+      - name: Python tests against the built library
+        shell: bash
+        run: |
+          python -m pip install --quiet build wheel setuptools
+          cd bindings/python
+          ZENITH_LIB="${{ runner.temp }}/${{ matrix.lib }}" python -I -m unittest discover -s tests -t .
+
+      - name: Python wheel (installed into a clean venv and smoke-tested)
+        shell: bash
+        run: python bindings/python/build_wheel.py --lib "${{ runner.temp }}/${{ matrix.lib }}" --plat ${{ matrix.pyplat }}
+
+      - name: Node tests against the built library
+        shell: bash
+        run: |
+          cd bindings/node
+          npm install --no-audit --no-fund
+          ZENITH_LIB="${{ runner.temp }}/${{ matrix.lib }}" npm test
+
+      - name: Node package (installed into a clean project and smoke-tested)
+        shell: bash
+        run: cd bindings/node && node build_package.js --lib "${{ runner.temp }}/${{ matrix.lib }}" --plat ${{ matrix.nodeplat }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libzenith-${{ matrix.nodeplat }}
+          path: |
+            ${{ runner.temp }}/${{ matrix.lib }}
+            bindings/python/dist/*.whl

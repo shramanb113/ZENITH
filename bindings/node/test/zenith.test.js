@@ -1,0 +1,120 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const zenith = require('..');
+
+const open = (p, o) => zenith.open(p, { bm25_only: true, ...o });
+
+test('add, search, get, delete round trip', () => {
+  const db = open();
+  db.add('a', 'kubernetes operators guide', { lang: 'en', year: 2024 });
+  db.add('b', 'cooking with tomatoes');
+  assert.equal(db.size, 2);
+  const hits = db.search('kubernetes');
+  assert.deepEqual(hits.map((h) => h.id), ['a']);
+  assert.equal(hits[0].attrs.lang, 'en');
+  assert.equal(db.get('a').text, 'kubernetes operators guide');
+  db.delete('a');
+  assert.deepEqual(db.search('kubernetes'), []);
+  db.close();
+});
+
+test('filter and retrieve', () => {
+  const db = open();
+  db.add('en', 'kubernetes guide', { lang: 'en' });
+  db.add('fr', 'kubernetes guide', { lang: 'fr' });
+  assert.deepEqual(db.search('kubernetes', { filter: { op: 'eq', field: 'lang', value: 'fr' } }).map((h) => h.id), ['fr']);
+  db.add('go', 'Go channels let goroutines communicate safely');
+  const r = db.retrieve('goroutines channels', { maxTokens: 200 });
+  assert.ok(r.context.startsWith('[1] Go channels'));
+  assert.equal(r.citations[0].id, 'go');
+  db.close();
+});
+
+test('errors are typed', () => {
+  const db = open();
+  assert.throws(() => db.add('', 'x'), zenith.InvalidArgumentError);
+  assert.throws(() => db.add('a||b', 'x'), zenith.InvalidArgumentError);
+  assert.throws(() => db.get('missing'), zenith.NotFoundError);
+  db.close();
+  assert.throws(() => db.search('x'), zenith.ClosedError);
+  assert.ok(new zenith.NotFoundError('x') instanceof zenith.ZenithError);
+  db.close(); // twice is harmless
+});
+
+test('bad values are rejected before reaching the library', () => {
+  const db = open();
+  for (const bad of [{ x: NaN }, { x: Infinity }, { x: { nested: 1 } }, { x: undefined === 1 ? 1 : () => 1 }, { '': 1 }]) {
+    assert.throws(() => db.add('a', 'text', bad), zenith.InvalidArgumentError, JSON.stringify(Object.keys(bad)));
+  }
+  assert.throws(() => db.add(123, 'text'), zenith.InvalidArgumentError);
+  assert.throws(() => db.add('a', 'lone surrogate \ud800'), zenith.InvalidArgumentError);
+  assert.throws(() => db.search('q', { limit: 0 }), zenith.InvalidArgumentError);
+  assert.throws(() => zenith.open(':memory:', { bm25only: true }), zenith.InvalidArgumentError);
+  db.close();
+});
+
+test('unicode and large documents', () => {
+  const db = open();
+  const text = 'naïve café 東京 😀 Привет';
+  db.add('é-1', text, { tag: '日本語' });
+  assert.equal(db.get('é-1').text, text);
+  assert.equal(db.get('é-1').attrs.tag, '日本語');
+  db.add('big', 'word '.repeat(400000));
+  assert.equal(db.size, 2);
+  db.close();
+});
+
+test('persistence, relative paths and the file lock', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zen-'));
+  const p = path.join(dir, 'p.zdb');
+  let db = open(p);
+  db.add('a', 'durable words here');
+  assert.throws(() => open(p), zenith.LockedError);
+  db.close();
+  db = open(p);
+  assert.deepEqual(db.search('durable').map((h) => h.id), ['a']);
+  db.close();
+  const old = process.cwd();
+  process.chdir(dir);
+  try {
+    const rel = open('rel.zdb');
+    rel.add('a', 'relative path works');
+    rel.close();
+    assert.ok(fs.readdirSync(dir).some((f) => f.startsWith('rel.zdb')));
+  } finally {
+    process.chdir(old);
+  }
+});
+
+test('async variants run off the event loop and agree with sync', async () => {
+  const db = open();
+  db.add('a', 'asynchronous kubernetes search');
+  const [x, y] = await Promise.all([db.searchAsync('kubernetes'), db.searchAsync('asynchronous')]);
+  assert.deepEqual(x.map((h) => h.id), ['a']);
+  assert.deepEqual(y.map((h) => h.id), ['a']);
+  const r = await db.retrieveAsync('kubernetes', { maxTokens: 100 });
+  assert.equal(r.citations[0].id, 'a');
+  db.close();
+});
+
+test('a handle dropped without close releases the file', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zen-gc-'));
+  const p = path.join(dir, 'g.zdb');
+  (() => { const d = open(p); d.add('a', 'kept'); })();
+  for (let i = 0; i < 20; i++) {
+    if (global.gc) global.gc();
+    await new Promise((r) => setTimeout(r, 25));
+    try { const d = open(p); assert.equal(d.size, 1); d.close(); return; } catch (e) { if (!(e instanceof zenith.LockedError)) throw e; }
+  }
+  assert.fail('the file stayed locked after the handle was garbage collected');
+});
+
+test('version handshake', () => {
+  const info = zenith.libraryInfo();
+  assert.equal(info.abi, zenith.ABI_VERSION);
+  assert.ok(info.version);
+});

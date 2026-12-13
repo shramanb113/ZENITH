@@ -1,0 +1,49 @@
+export type Attrs = Record<string, string | number | boolean | Array<string | number | boolean>>;
+
+export interface OpenOptions {
+  /** Keyword search only: never load an embedding model. */
+  bm25Only?: boolean;
+  /** Fail with SemanticUnavailableError instead of silently going keyword-only. */
+  requireSemantic?: boolean;
+  /** Default page size for search. */
+  limit?: number;
+  /** Registered embedding model id. */
+  model?: string;
+}
+
+export interface Hit { id: string; score: number; text: string; attrs: Attrs | null }
+export interface SearchOptions { limit?: number; filter?: object }
+export interface RetrieveOptions { maxTokens?: number; diversity?: number; filter?: object }
+export interface Citation { n: number; id: string; source: string; attrs: Attrs | null }
+export interface Context { context: string; citations: Citation[]; tokens: number; truncated: boolean }
+
+export class Database {
+  constructor(file?: string | URL, options?: OpenOptions);
+  add(id: string, text: string, attrs?: Attrs): void;
+  delete(id: string): void;
+  get(id: string): { id: string; text: string; attrs: Attrs | null };
+  search(query: string, options?: SearchOptions): Hit[];
+  searchAsync(query: string, options?: SearchOptions): Promise<Hit[]>;
+  retrieve(query: string, options?: RetrieveOptions): Context;
+  retrieveAsync(query: string, options?: RetrieveOptions): Promise<Context>;
+  readonly size: number;
+  /** True when meaning-based search is active (an embedding model loaded). */
+  readonly semantic: boolean;
+  readonly closed: boolean;
+  close(): void;
+}
+
+export function open(file?: string | URL, options?: OpenOptions): Database;
+export function libraryInfo(): { abi: number; version: string };
+export const ABI_VERSION: number;
+
+export class ZenithError extends Error { code: string }
+export class InvalidArgumentError extends ZenithError {}
+export class NotFoundError extends ZenithError {}
+export class ClosedError extends ZenithError {}
+export class LockedError extends ZenithError {}
+export class SemanticUnavailableError extends ZenithError {}
+export class EmbedderMismatchError extends ZenithError {}
+export class IncompatibleVersionError extends ZenithError {}
+export class IndexFullError extends ZenithError {}
+export class LibraryError extends ZenithError {}
