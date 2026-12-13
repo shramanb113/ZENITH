@@ -1,6 +1,7 @@
 package zenith
 
 import (
+	"math"
 	"context"
 	"errors"
 	"fmt"
@@ -35,18 +36,35 @@ func MinRelevance(min float64) SearchOption {
 // enough that a CLI listing of 1000 results is annotated in full.
 const maxRelevanceIDs = 5000
 
-// noiseFloor measures, once per DB, how similar this embedder says unrelated
-// texts are. It is zero (uncalibrated) without an embedding model, in which
-// case only keyword evidence counts.
+const (
+	// minCorpusDocs is the index size from which the noise is measured against
+	// the index itself; a handful of documents says nothing about "unrelated".
+	minCorpusDocs = 50
+	// maxCorpusSample bounds how many passages the probes are compared with.
+	maxCorpusSample = 3000
+)
+
+// noiseFloor says how similar this index's embedder finds unrelated text. It is
+// first measured on generic probe sentences. Once the index holds enough
+// documents it is measured again as the best cosine unrelated probes reach
+// against the indexed passages themselves, because a corpus on one subject is
+// closer to everything than generic sentences are to each other (a database
+// book gives "capital city of Australia" a cosine far above the generic floor).
+// The corpus figure is redone when the index grows or shrinks by half. It is
+// zero (uncalibrated) without an embedding model, in which case only keyword
+// evidence counts.
 func (db *DB) noiseFloor(ctx context.Context) relevance.Noise {
-	db.noiseOnce.Do(func() {
-		if !db.semantic {
-			return
-		}
-		// Calibration is for the whole DB's lifetime, so it must not be tied to
-		// whichever search happened to run first: a cancelled or short-lived
-		// context there would leave relevance uncalibrated for good.
-		ctx = context.WithoutCancel(ctx)
+	if !db.semantic {
+		return relevance.Noise{}
+	}
+	db.noiseMu.Lock()
+	defer db.noiseMu.Unlock()
+	// Calibration is for the whole DB's lifetime, so it must not be tied to
+	// whichever search happened to run first: a cancelled or short-lived
+	// context there would leave relevance uncalibrated for good.
+	ctx = context.WithoutCancel(ctx)
+	if !db.noiseDone {
+		db.noiseDone = true
 		n, err := relevance.Calibrate(func(texts []string) ([][]float32, error) {
 			vecs := db.engine.EmbedTexts(ctx, texts)
 			for _, v := range vecs {
@@ -59,8 +77,53 @@ func (db *DB) noiseFloor(ctx context.Context) relevance.Noise {
 		if err == nil {
 			db.noise = n
 		}
-	})
+	}
+	docs := db.engine.Count()
+	if docs < minCorpusDocs {
+		db.corpus, db.corpusDocs = relevance.Noise{}, 0
+		return db.noise
+	}
+	if db.corpusDocs == 0 || docs*2 > db.corpusDocs*3 || docs*3 < db.corpusDocs*2 {
+		db.corpusDocs = docs
+		db.corpus = db.measureCorpusNoise(ctx)
+	}
+	if db.corpus.Valid() {
+		return db.corpus
+	}
 	return db.noise
+}
+
+// measureCorpusNoise finds the best cosine each probe sentence reaches against
+// a sample of the indexed passages. A zero Noise means it could not.
+func (db *DB) measureCorpusNoise(ctx context.Context) relevance.Noise {
+	ids := db.engine.IDsWithPrefix("")
+	if len(ids) > maxCorpusSample {
+		step := float64(len(ids)) / maxCorpusSample
+		sample := make([]string, 0, maxCorpusSample)
+		for i := 0; i < maxCorpusSample; i++ {
+			sample = append(sample, ids[int(float64(i)*step)])
+		}
+		ids = sample
+	}
+	best := make([]float64, 0, len(relevance.Probes))
+	for _, probe := range relevance.Probes {
+		_, hits, err := db.engine.ExplainIDs(ctx, probe, ids, nil)
+		if err != nil {
+			return relevance.Noise{}
+		}
+		top := math.Inf(-1)
+		for _, h := range hits {
+			top = math.Max(top, h.Semantic)
+		}
+		if !math.IsInf(top, -1) {
+			best = append(best, top)
+		}
+	}
+	n, err := relevance.CorpusNoise(best)
+	if err != nil {
+		return relevance.Noise{}
+	}
+	return n
 }
 
 // annotateRelevance sets Result.Relevance for the first n results, from the

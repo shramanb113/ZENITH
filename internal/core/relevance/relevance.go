@@ -92,6 +92,33 @@ func Calibrate(embed func([]string) ([][]float32, error)) (Noise, error) {
 	return Noise{Mean: med, Std: std}, nil
 }
 
+// CorpusNoise turns the best cosine each unrelated probe query reached
+// against an index's own documents into that index's noise. A technical
+// corpus is closer to everything technical than generic sentences are to each
+// other, so "unrelated" has to be measured against what is actually indexed.
+func CorpusNoise(bestCosines []float64) (Noise, error) {
+	if len(bestCosines) < 2 {
+		return Noise{}, errors.New("relevance: need at least two probes to calibrate")
+	}
+	var sum float64
+	for _, c := range bestCosines {
+		sum += c
+	}
+	mean := sum / float64(len(bestCosines))
+	var v float64
+	for _, c := range bestCosines {
+		v += (c - mean) * (c - mean)
+	}
+	std := math.Sqrt(v / float64(len(bestCosines)))
+	if std < minCorpusStd {
+		std = minCorpusStd
+	}
+	return Noise{Mean: mean, Std: std}, nil
+}
+
+// minCorpusStd keeps one lucky set of probes from making the scale hair-thin.
+const minCorpusStd = 0.01
+
 // Match says how one query term was found in a document.
 type Match struct {
 	Dist    int  // edit distance of a typo match; 0 for an exact or synonym match
@@ -126,7 +153,13 @@ func Confidence(n Noise, cosine float64, lex Lexical) float64 {
 		z := (cosine - n.Mean) / n.Std
 		sem = 1 / (1 + math.Exp(-(z-midpointZ)/curveWidth))
 	}
-	l := lexicalStrength(lex)
+	l, found := lexicalStrength(lex)
+	// Some of the query's words turning up is cheap: common words recur in
+	// unrelated passages. Unless every query word is found, the keyword
+	// evidence only counts as far as the meaning model agrees.
+	if n.Valid() && found < 1 {
+		l *= 1 - partialGate*(1-math.Min(1, 2*sem))
+	}
 	c := 1 - (1-sem)*(1-l)
 	switch {
 	case math.IsNaN(c) || c < 0:
@@ -141,32 +174,39 @@ const (
 	midpointZ  = 2.6  // standard deviations above noise where meaning support reaches 50%
 	curveWidth = 0.45 // steepness of that curve
 	bm25Scale  = 4.0  // BM25 at which rarity support reaches 63% of its cap
-	bm25Cap    = 0.6  // most that rarity alone can contribute
+	bm25Cap    = 0.1  // most that rarity alone can contribute (raw BM25 grows with passage length, so it is weak evidence)
+	partialGate = 0.7 // how much a partial keyword match is discounted when the meaning model sees nothing
 	coverCap   = 0.9  // support when the whole query is explained exactly
 )
 
-func lexicalStrength(l Lexical) float64 {
+// lexicalStrength is the keyword support in [0, 0.95] and the fraction of the
+// query's words found in the document as written or as a typo (a synonym does not count).
+func lexicalStrength(l Lexical) (strength, found float64) {
 	total := l.QueryTerms
 	if total < len(l.Matches) {
 		total = len(l.Matches)
 	}
 	if total == 0 {
-		return 0
+		return 0, 0
 	}
 	var covered float64
 	allSynonyms := len(l.Matches) > 0
+	literal := 0 // words found as written or as a typo, not through a synonym
 	for _, m := range l.Matches {
 		switch {
 		case m.Synonym:
 			covered += 0.4
 		case m.Dist == 0:
 			covered += 1
+			literal++
 			allSynonyms = false
 		case m.Dist == 1:
 			covered += 0.7
+			literal++
 			allSynonyms = false
 		default:
 			covered += 0.35
+			literal++
 			allSynonyms = false
 		}
 	}
@@ -187,7 +227,7 @@ func lexicalStrength(l Lexical) float64 {
 	if s > 0.95 {
 		s = 0.95
 	}
-	return s
+	return s, math.Min(1, float64(literal)/float64(total))
 }
 
 func unit(v []float32) []float32 {

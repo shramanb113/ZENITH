@@ -87,8 +87,11 @@ func TestConfidence_KeywordEvidenceIsJudgedByHowMuchOfTheQueryItExplains(t *test
 	if v := c(lex(1, 2.5, ex)); v < 0.5 {
 		t.Errorf("a one-word query matched exactly = %.2f, want a hit", v)
 	}
-	if v := c(lex(2, 3.5, ex)); v < 0.5 {
-		t.Errorf("one rare term of two = %.2f, want it to count", v)
+	if v := c(lex(2, 3.5, ex)); v >= 0.5 {
+		t.Errorf("one term of two with no support from meaning = %.2f, must not look relevant alone", v)
+	}
+	if v := relevance.Confidence(n, 0.85, lex(2, 3.5, ex)); v < 0.5 {
+		t.Errorf("one term of two in a passage the model also finds similar = %.2f, want it to count", v)
 	}
 	if v := c(lex(3, 1.2, ex)); v >= 0.5 {
 		t.Errorf("one common word of three = %.2f, must not look relevant alone", v)
@@ -125,5 +128,38 @@ func TestConfidence_WithoutACalibrationOnlyKeywordEvidenceCounts(t *testing.T) {
 	}
 	if c := relevance.Confidence(none, 0, lex(2, 8, ex, ex)); c < 0.8 {
 		t.Errorf("strong keyword evidence must still count, got %v", c)
+	}
+}
+
+func TestCorpusNoise_IsTheTypicalBestCosineOfUnrelatedQueries(t *testing.T) {
+	n, err := relevance.CorpusNoise([]float64{0.80, 0.82, 0.78, 0.81, 0.79})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(n.Mean-0.80) > 1e-9 || n.Std < 0.01 {
+		t.Fatalf("noise = %+v, want mean 0.80 and a spread of at least 0.01", n)
+	}
+	if _, err := relevance.CorpusNoise([]float64{0.8}); err == nil {
+		t.Fatal("a single probe cannot calibrate")
+	}
+}
+
+// A document that holds only some of the query's words, with the meaning
+// model unconvinced, is a coincidence of vocabulary, not an answer.
+func TestConfidence_PartialKeywordMatchNeedsTheMeaningToAgree(t *testing.T) {
+	noise := relevance.Noise{Mean: 0.80, Std: 0.02}
+	partial := relevance.Lexical{BM25: 15, QueryTerms: 3,
+		Matches: []relevance.Match{{}, {Synonym: true}, {}}}
+	weak := relevance.Confidence(noise, 0.81, partial)   // barely above the noise
+	strong := relevance.Confidence(noise, 0.93, partial) // clearly the same subject
+	if weak >= 0.5 {
+		t.Fatalf("shared vocabulary alone scored %.2f, want < 0.5", weak)
+	}
+	if strong < 0.9 {
+		t.Fatalf("shared vocabulary plus meaning scored %.2f, want >= 0.9", strong)
+	}
+	full := relevance.Lexical{BM25: 6, QueryTerms: 2, Matches: []relevance.Match{{}, {}}}
+	if got := relevance.Confidence(noise, 0.81, full); got < 0.5 {
+		t.Fatalf("every query word present scored %.2f, want >= 0.5 regardless of meaning", got)
 	}
 }

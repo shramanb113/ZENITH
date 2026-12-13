@@ -67,9 +67,14 @@ type DB struct {
 	semantic bool // a working embedding model is active (see Semantic)
 
 	// noise is the embedder's background similarity, measured on first use so
-	// Relevance can tell a real match from the model's usual floor.
-	noiseOnce sync.Once
-	noise     relevance.Noise
+	// Relevance can tell a real match from the model's usual floor. corpus is
+	// the same measured against this index's own documents, redone when the
+	// index has grown or shrunk by half (see noiseFloor).
+	noiseMu    sync.Mutex
+	noiseDone  bool
+	noise      relevance.Noise
+	corpus     relevance.Noise
+	corpusDocs int
 	reranker *reranker.Reranker // nil unless WithReranker(true)
 	path     string             // absolute path; empty for :memory:
 	lock     *fileLock          // nil for :memory:

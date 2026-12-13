@@ -1,0 +1,102 @@
+"""Score ZENITH's relevance on the labelled "Database Internals" question set.
+
+    python demo/eval/run_eval.py "path/to/Database Internals.pdf" [threshold]
+
+Reports, at the threshold (default 0.5):
+  answered     positive questions where at least one result clears the bar
+  top-1 right  positive questions whose best result is on a correct page
+  precision    of the results shown for positive questions, how many are on a correct page
+  rejected     negative questions where nothing clears the bar (higher is better)
+"""
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, ".."))
+from database_internals import NEGATIVE, POSITIVE  # noqa: E402
+import pdf_search  # noqa: E402
+from pypdf import PdfReader  # noqa: E402
+
+
+def section_ranges(pdf):
+    r = PdfReader(pdf)
+    flat = []
+
+    def walk(o, d):
+        for x in o:
+            if isinstance(x, list):
+                walk(x, d + 1)
+            else:
+                flat.append((d, x.title.strip(), r.get_destination_page_number(x) + 1))
+
+    walk(r.outline, 0)
+    ranges = {}
+    for i, (d, title, start) in enumerate(flat):
+        end = len(r.pages)
+        for d2, _, s2 in flat[i + 1:]:
+            if d2 <= d:
+                end = s2
+                break
+        ranges.setdefault(title, []).append((start, end))
+    return ranges
+
+
+def pages_for(ranges, titles):
+    out = []
+    for t in titles:
+        exact = [rs for name, rs in ranges.items() if name == t or re.fullmatch(r"\d+\. " + re.escape(t), name)]
+        hit = exact or [rs for name, rs in ranges.items() if name.startswith(t)]
+        if not hit:
+            raise SystemExit(f"section not found in the book's outline: {t!r}")
+        for rs in hit:
+            out += rs
+    return out
+
+
+def main():
+    pdf = sys.argv[1]
+    bar = float(sys.argv[2]) if len(sys.argv) > 2 else 0.5
+    ranges = section_ranges(pdf)
+    with pdf_search.open_index(pdf) as db:
+        answered = top1 = shown = shown_ok = 0
+        misses, wrong_top = [], []
+        for q, titles in POSITIVE:
+            truth = pages_for(ranges, titles)
+            ok = lambda p: any(a <= p <= b for a, b in truth)
+            hits = db.search(q, limit=10)
+            good = [h for h in hits if h["relevance"] >= bar]
+            if good:
+                answered += 1
+            else:
+                misses.append((q, hits[0]["relevance"] if hits else 0))
+            if hits and ok(hits[0]["attrs"]["page"]) and hits[0]["relevance"] >= bar:
+                top1 += 1
+            elif good:
+                wrong_top.append((q, good[0]["attrs"]["page"], round(good[0]["relevance"], 2)))
+            for h in good:
+                shown += 1
+                shown_ok += ok(h["attrs"]["page"])
+        rejected, leaks = 0, []
+        for q in NEGATIVE:
+            hits = db.search(q, limit=10)
+            top = hits[0]["relevance"] if hits else 0
+            if top < bar:
+                rejected += 1
+            else:
+                leaks.append((q, round(top, 2), hits[0]["attrs"]["page"]))
+    n, m = len(POSITIVE), len(NEGATIVE)
+    print(f"threshold {bar}")
+    print(f"  answered     {answered}/{n}   ({answered / n:.0%})")
+    print(f"  top-1 right  {top1}/{n}   ({top1 / n:.0%})")
+    print(f"  precision    {shown_ok}/{shown}   ({shown_ok / max(shown, 1):.0%} of shown results are on a correct page)")
+    print(f"  rejected     {rejected}/{m}   ({rejected / m:.0%} of unanswerable questions correctly return nothing)")
+    if "-v" in sys.argv:
+        print("\nmissed (nothing >= bar):", *[f"\n   {q!r} best={r:.2f}" for q, r in misses])
+        print("\nconfident but wrong top:", *[f"\n   {q!r} page {p} rel {r}" for q, p, r in wrong_top])
+        print("\nunanswerable but shown:", *[f"\n   {q!r} rel {r} page {p}" for q, r, p in leaks])
+
+
+if __name__ == "__main__":
+    main()
