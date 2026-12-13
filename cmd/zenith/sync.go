@@ -4,8 +4,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -18,12 +20,14 @@ import (
 
 // indexSummary says what a run did, in files.
 type indexSummary struct {
-	Indexed     int      // files read and added or updated
-	Unchanged   int      // files skipped because neither they nor the index changed
-	Removed     int      // documents dropped because their file is gone
-	GoneSources []string // the vanished files
-	Failed      int      // files that could not be indexed
-	Failures    []string // "path: reason" for each
+	Indexed      int      // files read and added or updated
+	Unchanged    int      // files skipped because neither they nor the index changed
+	Removed      int      // documents dropped because their file is gone
+	GoneSources  []string // the vanished files
+	Skipped      int      // files with nothing to search (empty, binary, too large)
+	SkippedNotes []string // "name: reason" for each
+	Failed       int      // files that could not be indexed
+	Failures     []string // "path: reason" for each
 }
 
 func pathExists(p string) bool {
@@ -67,6 +71,12 @@ func indexDirectory(ctx context.Context, db *zenith.DB, alog *activitylog.Logger
 	})
 	w.SetOnFileError(func(path string, err error) {
 		mu.Lock()
+		if errors.Is(err, crawler.ErrNotIndexable) {
+			sum.Skipped++
+			sum.SkippedNotes = append(sum.SkippedNotes, filepath.Base(path)+": "+strings.TrimPrefix(err.Error(), crawler.ErrNotIndexable.Error()+": "))
+			mu.Unlock()
+			return
+		}
 		sum.Failed++
 		sum.Failures = append(sum.Failures, path+": "+err.Error())
 		mu.Unlock()

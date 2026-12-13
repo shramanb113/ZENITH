@@ -2,10 +2,12 @@ package crawler
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,12 +69,46 @@ func SupportedExt(ext string) bool {
 // extractRaw reads the entire file as UTF-8 text.
 // Used for .txt, .md, .log, .csv, .json, .yaml, .yml, .py, .ts, .js, and any
 // unknown extension. The analysis pipeline tokenises the result.
+// ErrNotIndexable marks a file that is fine as a file but holds nothing worth
+// searching: it is empty, binary, or too large. It is a skip, not a failure,
+// and its message says which.
+var ErrNotIndexable = errors.New("not indexable")
+
+// maxPlainBytes bounds a plain-text file read into memory. Larger files are
+// almost always logs or dumps that would swamp the index.
+const maxPlainBytes = 32 << 20
+
 func extractRaw(path string) (string, error) {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("extractor: read %s: %w", path, err)
 	}
+	defer f.Close()
+	if st, err := f.Stat(); err == nil && st.Size() > maxPlainBytes {
+		return "", fmt.Errorf("%w: file is larger than %d MB", ErrNotIndexable, maxPlainBytes>>20)
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return "", fmt.Errorf("extractor: read %s: %w", path, err)
+	}
+	if looksBinary(data) {
+		return "", fmt.Errorf("%w: looks like a binary file", ErrNotIndexable)
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return "", fmt.Errorf("%w: file is empty", ErrNotIndexable)
+	}
 	return string(data), nil
+}
+
+// looksBinary reports whether data is not text: a NUL byte in its first 8 KB
+// (text never has one; UTF-16 text is the rare exception and would be mangled
+// by this reader anyway).
+func looksBinary(data []byte) bool {
+	head := data
+	if len(head) > 8192 {
+		head = head[:8192]
+	}
+	return bytes.IndexByte(head, 0) >= 0
 }
 
 // extractGo uses the Go AST to extract the most search-relevant parts of a

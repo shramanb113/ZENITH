@@ -1,6 +1,8 @@
 package main
 
 import (
+	"github.com/shramanb113/ZENITH/internal/core/retrieval"
+
 	"fmt"
 	"math"
 	"os"
@@ -192,7 +194,6 @@ func scoreColor(ratio float64) string {
 	return cLo
 }
 
-
 // ─── live index progress ─────────────────────────────────────────────────────
 
 // printProgress overwrites the current line with a live file counter.
@@ -229,4 +230,14 @@ func shortenPath(p string) string {
 		}
 	}
 	return filepath.ToSlash(p)
+}
+
+// snippet returns the stretch of text that best matches query as one short
+// line: the part of a document that explains why it was found.
+func snippet(text, query string, words, maxRunes int) string {
+	one := strings.Join(strings.Fields(retrieval.BestPassage(text, query, words)), " ")
+	if r := []rune(one); len(r) > maxRunes {
+		one = string(r[:maxRunes-1]) + "…"
+	}
+	return one
 }

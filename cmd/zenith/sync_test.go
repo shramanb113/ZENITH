@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"context"
 	"os"
 	"path/filepath"
@@ -140,5 +141,25 @@ func TestIndexDirectory_AFailingFileIsCountedNotFatal(t *testing.T) {
 	s := runIndex(t, docs)
 	if s.Indexed != 1 || s.Failed != 1 || len(s.Failures) != 1 {
 		t.Fatalf("summary = %+v", s)
+	}
+}
+
+// An empty file or a binary file with a text extension is skipped with a
+// reason, not reported as a failure: the run is still a clean one.
+func TestIndex_SkipsUnindexableFilesInsteadOfFailingThem(t *testing.T) {
+	withTestCLIFlags(t)
+	docs := t.TempDir()
+	writeFile(t, filepath.Join(docs, "good.txt"), "kubernetes operators")
+	writeFile(t, filepath.Join(docs, "empty.txt"), "")
+	writeFile(t, filepath.Join(docs, "blob.md"), "\x00\x01\x02 not text")
+
+	sum := runIndex(t, docs)
+	if sum.Indexed != 1 || sum.Failed != 0 || sum.Skipped != 2 {
+		t.Fatalf("summary = %+v, want 1 indexed, 2 skipped, 0 failed", sum)
+	}
+	for _, s := range sum.SkippedNotes {
+		if !strings.Contains(s, "empty") && !strings.Contains(s, "binary") {
+			t.Errorf("a skip must say why, got %q", s)
+		}
 	}
 }

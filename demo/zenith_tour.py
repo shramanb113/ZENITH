@@ -119,6 +119,8 @@ try:
         print(f"    [{c['n']}] {c['id']}")
     check("retrieve returns the refund policy with a citation",
           r["citations"] and r["citations"][0]["id"] == "refunds")
+    check("and leaves out passages that do not answer the question",
+          all(c["id"] == "refunds" for c in r["citations"]), f"({len(r['citations'])} cited)")
     check("respects the token budget", r["tokens"] <= 120, f"({r['tokens']} tokens)")
 
     section("8. Read, replace and delete")
@@ -155,17 +157,17 @@ try:
         except exc as e:
             check(label, True, f"→ {type(e).__name__}")
 
-    section("11. Scale check: 5,000 documents")
+    section("11. Scale check: 5,000 documents, loaded in one batch")
     big = zenith.open(":memory:", bm25_only=True)
     t = time.time()
-    for i in range(5000):
-        big.add(f"d{i}", f"document number {i} about topic{i % 50} and widget{i % 997}")
+    big.add_many((f"d{i}", f"document number {i} about topic{i % 50} and widget{i % 997}") for i in range(5000))
     add_s = time.time() - t
     t = time.time()
     for _ in range(100):
         big.search("widget42 topic7")
     q_ms = (time.time() - t) * 10
-    print(f"  indexed 5,000 docs in {add_s:.1f}s, search averages {q_ms:.1f} ms")
+    print(f"  indexed 5,000 docs in {add_s:.2f}s, search averages {q_ms:.1f} ms")
+    check("a batch load of 5,000 documents is quick", add_s < 5, f"({add_s:.2f}s)")
     check("a search over 5,000 docs is fast", q_ms < 100, f"({q_ms:.1f} ms)")
     big.close()
 finally:

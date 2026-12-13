@@ -155,6 +155,11 @@ With --facets and no query, it counts over every document in the index.`,
 		printDivider()
 		for i, r := range page {
 			printResult(searchFlags.offset+i+1, r.ID, r.Relevance, 1)
+			if text, found, _ := db.Get(r.ID); found {
+				if sn := snippet(text, query, 14, 96); sn != "" {
+					fmt.Println("     ", dim(sn))
+				}
+			}
 			if r.Signals != nil {
 				printExplain(r.Signals)
 			}

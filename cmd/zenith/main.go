@@ -15,12 +15,12 @@ var rootCmd = &cobra.Command{
 	Long: `ZENITH — local-first hybrid search engine written from scratch in Go.
 
 Engine architecture:
-  [Crawler] → [Analyzer] → [Embedder] → [LSM Storage]
-  (fsnotify)   (FST+BKTree) (ONNX/local) (WAL→MemTable→SSTable)
+  [Crawler] → [Analyzer] → [Embedder] → [Index + write-ahead log]
+  (fsnotify)   (FST fuzzy)  (ONNX/local) (segments, crash-safe)
 
 Hybrid ranking:
   Lexical  BM25 + TF-IDF + Porter stemming + edge n-grams
-  Fuzzy    BK-tree Levenshtein (O(log n))
+  Fuzzy    Levenshtein automaton over an FST, plus phonetic matching
   Semantic vector cosine via embedded ONNX model
   Fusion   Reciprocal Rank Fusion (RRF)`,
 }

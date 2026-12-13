@@ -161,3 +161,39 @@ func writeTempFile(t *testing.T, name, content string) string {
 	}
 	return path
 }
+
+// Files that cannot be searched are not errors in the file: an empty file, a
+// binary file with a text extension and an enormous file are all "not
+// indexable", and say why.
+func TestExtractText_NotIndexableFilesSayWhy(t *testing.T) {
+	dir := t.TempDir()
+	cases := map[string][]byte{
+		"empty.txt":  {},
+		"spaces.md":  []byte("  \n\t \n"),
+		"binary.md":  append([]byte{0x00, 0x01, 0x02}, []byte("looks like text after")...),
+		"binary.txt": bytesRepeat(0x00, 100),
+	}
+	for name, data := range cases {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := ExtractText(p)
+		if !errors.Is(err, ErrNotIndexable) {
+			t.Errorf("%s: err = %v, want ErrNotIndexable", name, err)
+		}
+	}
+	ok := filepath.Join(dir, "fine.txt")
+	os.WriteFile(ok, []byte("plain words"), 0o644)
+	if txt, err := ExtractText(ok); err != nil || txt != "plain words" {
+		t.Errorf("a normal file must still extract, got %q, %v", txt, err)
+	}
+}
+
+func bytesRepeat(b byte, n int) []byte {
+	out := make([]byte, n)
+	for i := range out {
+		out[i] = b
+	}
+	return out
+}
