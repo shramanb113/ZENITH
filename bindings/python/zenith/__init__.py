@@ -1,114 +1,170 @@
-"""ZENITH: embedded hybrid search (keyword + typo-tolerant + phonetic + semantic).
+"""ZENITH: embedded hybrid search (keyword, typo-tolerant, phonetic and semantic).
 
     import zenith
-    db = zenith.open("notes.zdb")
-    db.add("a", "Kubernetes operators guide", lang="en")
-    db.search("kubernetes")
-    db.retrieve("how do operators work?", max_tokens=1500)["context"]
+    with zenith.open("notes.zdb") as db:
+        db.add("a", "Kubernetes operators guide", lang="en")
+        db.search("kubernetse")                  # typo-tolerant
+        print(db.retrieve("how do operators work?")["context"])
+
+Open a database after forking, not before. One Database may be shared by threads.
 """
 from __future__ import annotations
 
-import ctypes
-import json
+import math
 import os
-import sys
-from pathlib import Path
-from typing import Any, Optional
+import weakref
+from typing import Any, Dict, List, Optional
 
-__all__ = ["open", "Database", "ZenithError", "__version__"]
+from . import _native
+from .errors import (
+    ClosedError,
+    EmbedderMismatchError,
+    ForkError,
+    IncompatibleVersionError,
+    IndexFullError,
+    InvalidArgumentError,
+    LibraryError,
+    LockedError,
+    NotFoundError,
+    SemanticUnavailableError,
+    ZenithError,
+)
+
 __version__ = "0.1.0"
+ABI_VERSION = _native.ABI_VERSION
+
+__all__ = [
+    "open", "Database", "library_info", "ABI_VERSION", "__version__",
+    "ZenithError", "InvalidArgumentError", "NotFoundError", "ClosedError", "LockedError",
+    "SemanticUnavailableError", "EmbedderMismatchError", "IncompatibleVersionError",
+    "IndexFullError", "LibraryError", "ForkError",
+]
 
 
-class ZenithError(Exception):
-    """Raised when the library reports an error."""
+def library_info() -> Dict[str, Any]:
+    """The loaded native library's ``{"abi": int, "version": str}``."""
+    return _native.info()
 
 
-def _find_library() -> str:
-    env = os.environ.get("ZENITH_LIB")
-    if env:
-        return env
-    name = {"win32": "libzenith.dll", "darwin": "libzenith.dylib"}.get(sys.platform, "libzenith.so")
-    here = Path(__file__).resolve().parent
-    for cand in (here / "_lib" / name, here / name):
-        if cand.exists():
-            return str(cand)
-    raise ZenithError(
-        f"{name} not found. Set ZENITH_LIB to its path or install a wheel that bundles it."
+def _text(name: str, value: Any, *, allow_empty: bool = False) -> str:
+    if not isinstance(value, str):
+        raise InvalidArgumentError(f"{name} must be a str, not {type(value).__name__}")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise InvalidArgumentError(f"{name} contains an unpaired surrogate and cannot be stored") from None
+    if not allow_empty and not value.strip():
+        raise InvalidArgumentError(f"{name} must not be empty")
+    return value
+
+
+def _attr_value(key: str, v: Any) -> Any:
+    if isinstance(v, (str, bool)):
+        return _text(f"attribute {key!r}", v, allow_empty=True) if isinstance(v, str) else v
+    if isinstance(v, (int, float)):
+        if isinstance(v, float) and not math.isfinite(v):
+            raise InvalidArgumentError(f"attribute {key!r} must be a finite number")
+        return v
+    if isinstance(v, (list, tuple)):
+        out = []
+        for e in v:
+            if isinstance(e, (list, tuple, dict)):
+                raise InvalidArgumentError(f"attribute {key!r}: arrays may not be nested")
+            out.append(_attr_value(key, e))
+        return out
+    raise InvalidArgumentError(
+        f"attribute {key!r} must be a str, number, bool or a flat list of those, not {type(v).__name__}"
     )
 
 
-_lib: Optional[ctypes.CDLL] = None
+def _attrs(attrs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if not attrs:
+        return None
+    for k in attrs:
+        if not isinstance(k, str) or not k:
+            raise InvalidArgumentError("attribute names must be non-empty strings")
+    return {k: _attr_value(k, v) for k, v in attrs.items()}
 
 
-def _load() -> ctypes.CDLL:
-    global _lib
-    if _lib is None:
-        lib = ctypes.CDLL(_find_library())
-        lib.zenith_call.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
-        lib.zenith_call.restype = ctypes.c_void_p
-        lib.zenith_free.argtypes = [ctypes.c_void_p]
-        lib.zenith_free.restype = None
-        _lib = lib
-    return _lib
-
-
-def _call(method: str, **args: Any) -> Any:
-    lib = _load()
-    ptr = lib.zenith_call(method.encode(), json.dumps(args).encode())
+def _close_handle(handle: int) -> None:
     try:
-        reply = json.loads(ctypes.string_at(ptr).decode())
-    finally:
-        lib.zenith_free(ptr)
-    if not reply.get("ok"):
-        raise ZenithError(reply.get("error", "unknown error"))
-    return reply.get("result")
+        _native.call("close", handle=handle)
+    except Exception:  # noqa: BLE001  - finalizers must never raise
+        pass
 
 
 class Database:
-    """An open ZENITH index. Use as a context manager or call close()."""
+    """An open ZENITH index. Thread-safe. Use as a context manager, or call close().
 
-    def __init__(self, path: str = ":memory:", **options: Any):
-        self._h: Optional[int] = _call("open", path=path, options=options)["handle"]
+    Dropping the last reference also closes it, so the file lock is never left behind.
+    """
+
+    def __init__(self, path: Any = ":memory:", **options: Any):
+        self._h: Optional[int] = None
+        spath = os.fspath(path)
+        if not isinstance(spath, str):
+            raise InvalidArgumentError("path must be a str or os.PathLike")
+        if spath != ":memory:":
+            spath = os.path.abspath(os.path.expanduser(spath))
+        handle = _native.call("open", path=spath, options=options)["handle"]
+        self._h = handle
+        self._finalizer = weakref.finalize(self, _close_handle, handle)
 
     def _handle(self) -> int:
         if self._h is None:
-            raise ZenithError("database is closed")
+            raise ClosedError("database is closed")
         return self._h
 
     def add(self, id: str, text: str, **attrs: Any) -> None:
-        _call("add", handle=self._handle(), id=id, text=text, attrs=attrs or None)
+        """Store (or replace) a document. Keyword arguments become filterable attributes."""
+        _native.call("add", handle=self._handle(), id=_text("id", id), text=_text("text", text),
+                     attrs=_attrs(attrs))
 
     def delete(self, id: str) -> None:
-        _call("delete", handle=self._handle(), id=id)
+        """Remove a document; a missing id is not an error."""
+        _native.call("delete", handle=self._handle(), id=_text("id", id))
 
-    def get(self, id: str) -> dict:
-        return _call("get", handle=self._handle(), id=id)
+    def get(self, id: str) -> Dict[str, Any]:
+        """Return ``{"id", "text", "attrs"}``; raises NotFoundError if absent."""
+        return _native.call("get", handle=self._handle(), id=_text("id", id))
 
-    def search(self, query: str, limit: int = 10, filter: Optional[dict] = None) -> list:
-        opts: dict = {"limit": limit}
+    def search(self, query: str, limit: int = 10, filter: Optional[dict] = None) -> List[Dict[str, Any]]:
+        """Best matches first: ``[{"id", "score", "text", "attrs"}]``."""
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            raise InvalidArgumentError("limit must be a positive integer")
+        opts: Dict[str, Any] = {"limit": limit}
         if filter:
             opts["filter"] = filter
-        return _call("search", handle=self._handle(), query=query, options=opts)
+        return _native.call("search", handle=self._handle(), query=_text("query", query), options=opts)
 
     def retrieve(self, query: str, max_tokens: int = 2000, diversity: float = 0.5,
-                 filter: Optional[dict] = None) -> dict:
-        opts: dict = {"max_tokens": max_tokens, "diversity": diversity}
+                 filter: Optional[dict] = None) -> Dict[str, Any]:
+        """Prompt-ready context: ``{"context", "citations", "tokens", "truncated"}``."""
+        if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1:
+            raise InvalidArgumentError("max_tokens must be a positive integer")
+        opts: Dict[str, Any] = {"max_tokens": max_tokens, "diversity": float(diversity)}
         if filter:
             opts["filter"] = filter
-        return _call("retrieve", handle=self._handle(), query=query, options=opts)
+        return _native.call("retrieve", handle=self._handle(), query=_text("query", query), options=opts)
 
     def __len__(self) -> int:
-        return _call("count", handle=self._handle())
+        return _native.call("count", handle=self._handle())
 
     @property
     def semantic(self) -> bool:
         """True when meaning-based search is active (an embedding model loaded)."""
-        return _call("semantic", handle=self._handle())
+        return _native.call("semantic", handle=self._handle())
+
+    @property
+    def closed(self) -> bool:
+        return self._h is None
 
     def close(self) -> None:
-        if self._h is not None:
-            _call("close", handle=self._h)
-            self._h = None
+        """Flush and release the file. Closing twice is harmless."""
+        h, self._h = self._h, None
+        if h is not None:
+            self._finalizer.detach()
+            _native.call("close", handle=h)
 
     def __enter__(self) -> "Database":
         return self
@@ -116,7 +172,10 @@ class Database:
     def __exit__(self, *exc: Any) -> None:
         self.close()
 
+    def __repr__(self) -> str:
+        return f"<zenith.Database {'closed' if self._h is None else 'open'}>"
 
-def open(path: str = ":memory:", **options: Any) -> Database:  # noqa: A001
+
+def open(path: Any = ":memory:", **options: Any) -> Database:  # noqa: A001
     """Open (or create) an index. Options: bm25_only, require_semantic, limit, model."""
     return Database(path, **options)

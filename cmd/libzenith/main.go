@@ -17,10 +17,15 @@ package main
 import "C"
 
 import (
+	"os"
 	"unsafe"
 
 	"github.com/shramanb113/ZENITH/internal/capi"
 )
+
+// The library runs inside someone else's process: silent unless ZENITH_LOG is
+// set to debug, info, warn or error.
+func init() { capi.QuietLogs(os.Getenv("ZENITH_LOG")) }
 
 //export zenith_call
 func zenith_call(method, argsJSON *C.char) *C.char {

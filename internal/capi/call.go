@@ -37,6 +37,8 @@ func Call(method, argsJSON string) (reply string) {
 	}
 
 	switch method {
+	case "version":
+		return reply2(map[string]any{"abi": ABIVersion, "version": Version}, nil)
 	case "open":
 		h, err := Open(a.Path, opts)
 		return reply2(map[string]any{"handle": h}, err)
@@ -62,7 +64,7 @@ func Call(method, argsJSON string) (reply string) {
 		s, err := Retrieve(a.Handle, a.Query, opts)
 		return rawReply(s, err)
 	}
-	return errReply(fmt.Errorf("zenith: unknown method %q", method))
+	return errReply(badArg("unknown method %q", method))
 }
 
 func reply2(v any, err error) string {
@@ -84,6 +86,6 @@ func rawReply(result string, err error) string {
 }
 
 func errReply(err error) string {
-	b, _ := json.Marshal(map[string]any{"ok": false, "error": err.Error()})
+	b, _ := json.Marshal(map[string]any{"ok": false, "code": codeOf(err), "error": err.Error()})
 	return string(b)
 }

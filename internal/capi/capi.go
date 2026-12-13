@@ -9,8 +9,8 @@ package capi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/shramanb113/ZENITH/pkg/zenith"
@@ -27,7 +27,7 @@ func lookup(h int64) (*zenith.DB, error) {
 	defer mu.RUnlock()
 	db, ok := dbs[h]
 	if !ok {
-		return nil, fmt.Errorf("zenith: invalid or closed handle %d", h)
+		return nil, fmt.Errorf("zenith: %w %d", errClosed, h)
 	}
 	return db, nil
 }
@@ -78,7 +78,7 @@ func Close(h int64) error {
 	delete(dbs, h)
 	mu.Unlock()
 	if !ok {
-		return fmt.Errorf("zenith: invalid or closed handle %d", h)
+		return fmt.Errorf("zenith: %w %d", errClosed, h)
 	}
 	return db.Close()
 }
@@ -116,7 +116,7 @@ func Get(h int64, id string) (string, error) {
 		return "", err
 	}
 	if !found {
-		return "", fmt.Errorf("zenith: document %q not found", id)
+		return "", fmt.Errorf("zenith: document %q: %w", id, errNotFound)
 	}
 	attrs, _ := db.GetAttrs(id)
 	return marshal(map[string]any{"id": id, "text": text, "attrs": attrs})
@@ -226,8 +226,10 @@ func decode(s string, into any) error {
 	if s == "" {
 		return nil
 	}
-	if err := json.Unmarshal([]byte(s), into); err != nil {
-		return errors.New("zenith: invalid JSON argument: " + err.Error())
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(into); err != nil {
+		return fmt.Errorf("zenith: %w: JSON: %v", errBadArg, err)
 	}
 	return nil
 }
