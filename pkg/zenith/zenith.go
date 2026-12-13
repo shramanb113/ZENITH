@@ -63,6 +63,7 @@ type DB struct {
 	closeOnce sync.Once
 
 	engine   *index.Engine
+	semantic bool // a working embedding model is active (see Semantic)
 	reranker *reranker.Reranker // nil unless WithReranker(true)
 	path     string             // absolute path; empty for :memory:
 	lock     *fileLock          // nil for :memory:
@@ -100,6 +101,16 @@ func Open(path string, opt ...Option) (*DB, error) {
 		return nil, err
 	}
 
+	semantic := embedderIsSemantic(emb)
+	if o.requireSemantic && !semantic {
+		return nil, ErrSemanticUnavailable
+	}
+	if !semantic && !o.bm25Only {
+		// One clear line at Open instead of a warning per document later:
+		// search still works, but only on keywords, typos and phonetics.
+		slog.Warn("zenith: no embedding model available; running keyword-only (build with CGO_ENABLED=1 or pass WithEmbedder). Use WithRequireSemantic() to make this an error.")
+	}
+
 	cfg := config.DefaultConfig()
 	cfg.FuzzyMaxDist = o.fuzzyDistance
 	cfg.WordVectors = !o.noWordVectors
@@ -129,8 +140,9 @@ func Open(path string, opt ...Option) (*DB, error) {
 	}
 
 	db := &DB{
-		engine: eng,
-		opts:   o,
+		engine:   eng,
+		opts:     o,
+		semantic: semantic,
 	}
 
 	if o.rerank {
@@ -1126,3 +1138,17 @@ func (n *nullEmbedder) Dimensions() int { return 0 }
 // embedding.Named). BM25-only mode never touches vectors, so it's recorded
 // distinctly rather than as an absent/unknown identity.
 func (n *nullEmbedder) Name() string { return "none:bm25-only" }
+
+// Semantic reports whether meaning-based (vector) search is active. It is false
+// when the DB was opened WithBM25Only, or when no embedding model could be
+// loaded and Open fell back to keyword-only search.
+func (db *DB) Semantic() bool { return db != nil && db.semantic }
+
+// embedderIsSemantic reports whether e can actually produce vectors.
+func embedderIsSemantic(e embedding.Embedder) bool {
+	switch e.(type) {
+	case *embedding.DeterministicEmbedder, *nullEmbedder:
+		return false
+	}
+	return e != nil && e.Dimensions() > 0
+}

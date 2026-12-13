@@ -11,6 +11,7 @@ import (
 type options struct {
 	embedder           Embedder
 	bm25Only           bool
+	requireSemantic    bool
 	cacheSize          int
 	fuzzyDistance      int
 	limit              int
@@ -106,6 +107,17 @@ func WithModelsDir(dir string) Option {
 			return ErrInvalidOption
 		}
 		o.modelsDir = dir
+		return nil
+	}
+}
+
+// WithRequireSemantic makes Open fail with ErrSemanticUnavailable instead of
+// quietly running keyword-only when no working embedding model is available.
+// Use it when a missing model should be a deployment error, not a silent drop
+// in result quality.
+func WithRequireSemantic() Option {
+	return func(o *options) error {
+		o.requireSemantic = true
 		return nil
 	}
 }

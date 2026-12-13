@@ -4,6 +4,10 @@ import "errors"
 
 var (
 	ErrClosed              = errors.New("zenith: DB is closed")
+	// ErrSemanticUnavailable is returned by Open when WithRequireSemantic was
+	// given but no working embedding model is available (a build without CGo,
+	// a model that failed to load, or WithBM25Only).
+	ErrSemanticUnavailable = errors.New("zenith: semantic search required but no embedding model is available")
 	ErrLocked              = errors.New("zenith: database is locked by another process or instance")
 	ErrInvalidID           = errors.New("zenith: invalid document ID")
 	ErrEmptyDocument       = errors.New("zenith: document text is empty")
