@@ -92,12 +92,23 @@ def main():
                 rejected += 1
             else:
                 leaks.append((q, round(top, 2), hits[0]["attrs"]["page"]))
+        hard = getattr(spec, "HARD", [])
+        h_ans = h_top1 = h_top3 = 0
+        for q, titles in hard:
+            truth = pages_for(ranges, titles)
+            ok = lambda p: any(a <= p <= b for a, b in truth)
+            hits = db.search(q, limit=10)
+            h_ans += any(h["relevance"] >= bar and ok(h["attrs"]["page"]) for h in hits)
+            h_top1 += bool(hits) and ok(hits[0]["attrs"]["page"]) and hits[0]["relevance"] >= bar
+            h_top3 += any(ok(h["attrs"]["page"]) and h["relevance"] >= bar for h in hits[:3])
     n, m = len(POSITIVE), len(NEGATIVE)
     print(f"threshold {bar}")
     print(f"  answered     {answered}/{n}   ({answered / n:.0%})")
     print(f"  top-1 right  {top1}/{n}   ({top1 / n:.0%})")
     print(f"  precision@3  {shown_ok}/{shown}   ({shown_ok / max(shown, 1):.0%} of the top three shown are on a correct page)")
     print(f"  rejected     {rejected}/{m}   ({rejected / m:.0%} of unanswerable questions correctly return nothing)")
+    if hard:
+        print(f"  hard paraphrases ({len(hard)}): right page shown {h_ans}, first {h_top1}, in top three {h_top3}")
     if "-v" in sys.argv:
         print("\nmissed (nothing >= bar):", *[f"\n   {q!r} best={r:.2f}" for q, r in misses])
         print("\nconfident but wrong top:", *[f"\n   {q!r} page {p} rel {r}" for q, p, r in wrong_top])

@@ -101,3 +101,17 @@ NEGATIVE = [
     "Paxos island Greek holiday",
     "cloud server pricing comparison",
 ]
+
+# Hard paraphrases: they share (almost) no words with the passage that answers them.
+HARD = [
+    ("what happens when the machine loses power in the middle of a write", ["Recovery", "Log Semantics"]),
+    ("how do I stop two copies of the same data from disagreeing", ["Replication and Consistency", "Anti-Entropy and Dissemination"]),
+    ("how do servers agree on which one is in charge", ["Leader Election", "Consensus"]),
+    ("what to do when a machine in the cluster stops answering", ["Failure Detection"]),
+    ("storing data in sorted files that get merged later in the background", ["LSM Trees", "Maintenance in LSM Trees"]),
+    ("how to avoid hitting the disk when the key is surely absent", ["Bloom Filters"]),
+    ("ordering events when the clocks of different machines do not agree", ["Clocks and Time", "Ordering", "Causal Consistency"]),
+    ("how to undo a half finished transaction after a crash", ["Recovery", "ARIES", "Log Semantics"]),
+    ("keeping the most used pages in memory", ["Buffer Management", "Cache Eviction", "Page Replacement"]),
+    ("why writing in big sequential chunks beats small random writes", ["Hard Disk Drives", "Solid State Drives", "LSM Trees"]),
+]

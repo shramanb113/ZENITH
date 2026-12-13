@@ -89,3 +89,17 @@ NEGATIVE = [
     "replacement windows for a house",
     "group dinner reservation for twelve",
 ]
+
+# Hard paraphrases: they share (almost) no words with the slide that answers them.
+HARD = [
+    ("how do I find out how much free space I have", [(83, 83), (112, 112), (218, 219)]),
+    ("make a script run automatically when the computer starts", [(261, 267), (74, 77)]),
+    ("stop other people from reading my file", [(157, 163)]),
+    ("connect to another computer securely", [(166, 171)]),
+    ("why can't my computer reach the website by its name", [(175, 195), (206, 214)]),
+    ("make a big file take less space", [(112, 115)]),
+    ("find a word inside many files", [(117, 119)]),
+    ("become the administrator for one command", [(145, 147)]),
+    ("leave the editor without keeping my changes", [(134, 134)]),
+    ("which computer does my traffic go through to reach the internet", [(198, 204)]),
+]
