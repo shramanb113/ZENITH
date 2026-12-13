@@ -628,7 +628,10 @@ type SearchRequest struct {
 	FacetFields []string `protobuf:"bytes,10,rep,name=facet_fields,json=facetFields,proto3" json:"facet_fields,omitempty"`
 	// facet_top_k caps the values returned per field (highest count first).
 	// 0 or unset defaults to 10.
-	FacetTopK     int32 `protobuf:"varint,11,opt,name=facet_top_k,json=facetTopK,proto3" json:"facet_top_k,omitempty"`
+	FacetTopK int32 `protobuf:"varint,11,opt,name=facet_top_k,json=facetTopK,proto3" json:"facet_top_k,omitempty"`
+	// min_relevance (0-1), when set, hides results whose relevance is lower.
+	// 0.5 is a good bar. Values outside 0-1 and NaN are INVALID_ARGUMENT.
+	MinRelevance  *float64 `protobuf:"fixed64,12,opt,name=min_relevance,json=minRelevance,proto3,oneof" json:"min_relevance,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -740,6 +743,13 @@ func (x *SearchRequest) GetFacetTopK() int32 {
 	return 0
 }
 
+func (x *SearchRequest) GetMinRelevance() float64 {
+	if x != nil && x.MinRelevance != nil {
+		return *x.MinRelevance
+	}
+	return 0
+}
+
 type SearchResult struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -747,7 +757,10 @@ type SearchResult struct {
 	Fields       map[string]string      `protobuf:"bytes,3,rep,name=fields,proto3" json:"fields,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	OriginalText string                 `protobuf:"bytes,4,opt,name=original_text,json=originalText,proto3" json:"original_text,omitempty"`
 	// attrs are the document's metadata (empty if it has none).
-	Attrs         map[string]*AttrValue `protobuf:"bytes,5,rep,name=attrs,proto3" json:"attrs,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Attrs map[string]*AttrValue `protobuf:"bytes,5,rep,name=attrs,proto3" json:"attrs,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// relevance (0-1) is how likely this result truly answers the query;
+	// unlike score, it is comparable across queries.
+	Relevance     float64 `protobuf:"fixed64,6,opt,name=relevance,proto3" json:"relevance,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -815,6 +828,13 @@ func (x *SearchResult) GetAttrs() map[string]*AttrValue {
 		return x.Attrs
 	}
 	return nil
+}
+
+func (x *SearchResult) GetRelevance() float64 {
+	if x != nil {
+		return x.Relevance
+	}
+	return 0
 }
 
 type SearchResponse struct {
@@ -1750,7 +1770,7 @@ const file_document_proto_rawDesc = "" +
 	"\x04_max\"A\n" +
 	"\rIndexResponse\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\bR\x06status\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\xa0\x03\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\xdc\x03\n" +
 	"\rSearchRequest\x12\x14\n" +
 	"\x05query\x18\x01 \x01(\tR\x05query\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x16\n" +
@@ -1764,16 +1784,19 @@ const file_document_proto_rawDesc = "" +
 	"\x05rrf_k\x18\t \x01(\x01H\x02R\x04rrfK\x88\x01\x01\x12!\n" +
 	"\ffacet_fields\x18\n" +
 	" \x03(\tR\vfacetFields\x12\x1e\n" +
-	"\vfacet_top_k\x18\v \x01(\x05R\tfacetTopKB\x10\n" +
+	"\vfacet_top_k\x18\v \x01(\x05R\tfacetTopK\x12(\n" +
+	"\rmin_relevance\x18\f \x01(\x01H\x03R\fminRelevance\x88\x01\x01B\x10\n" +
 	"\x0e_vector_weightB\x12\n" +
 	"\x10_phonetic_weightB\b\n" +
-	"\x06_rrf_k\"\xd2\x02\n" +
+	"\x06_rrf_kB\x10\n" +
+	"\x0e_min_relevance\"\xf0\x02\n" +
 	"\fSearchResult\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05score\x18\x02 \x01(\x01R\x05score\x128\n" +
 	"\x06fields\x18\x03 \x03(\v2 .zenith.SearchResult.FieldsEntryR\x06fields\x12#\n" +
 	"\roriginal_text\x18\x04 \x01(\tR\foriginalText\x125\n" +
-	"\x05attrs\x18\x05 \x03(\v2\x1f.zenith.SearchResult.AttrsEntryR\x05attrs\x1a9\n" +
+	"\x05attrs\x18\x05 \x03(\v2\x1f.zenith.SearchResult.AttrsEntryR\x05attrs\x12\x1c\n" +
+	"\trelevance\x18\x06 \x01(\x01R\trelevance\x1a9\n" +
 	"\vFieldsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aK\n" +

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"math"
 	"context"
 	"errors"
 	"fmt"
@@ -146,6 +147,15 @@ func (s *ZenithServer) Search(
 		zenith.Limit(offset + limit),
 		zenith.WithWeights(weights.Vector, weights.Phonetic, weights.RRF),
 	}
+	if req.MinRelevance != nil {
+		mr := req.GetMinRelevance()
+		if math.IsNaN(mr) || mr < 0 || mr > 1 {
+			return nil, status.Error(codes.InvalidArgument, "min_relevance must be between 0 and 1")
+		}
+		if mr > 0 {
+			opts = append(opts, zenith.MinRelevance(mr))
+		}
+	}
 	if req.GetSortField() != "" {
 		opts = append(opts, zenith.SortBy(req.GetSortField(), req.GetSortDesc()))
 	}
@@ -181,6 +191,7 @@ func (s *ZenithServer) Search(
 		protoResults = append(protoResults, &zenithproto.SearchResult{
 			Id:           r.ID,
 			Score:        r.Score,
+			Relevance:    r.Relevance,
 			Fields:       chunkFields(r.ID, r.Attrs),
 			OriginalText: text,
 			Attrs:        attrsToProto(r.Attrs),

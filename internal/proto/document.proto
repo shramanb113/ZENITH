@@ -119,6 +119,9 @@ message SearchRequest{
     // facet_top_k caps the values returned per field (highest count first).
     // 0 or unset defaults to 10.
     int32 facet_top_k = 11;
+    // min_relevance (0-1), when set, hides results whose relevance is lower.
+    // 0.5 is a good bar. Values outside 0-1 and NaN are INVALID_ARGUMENT.
+    optional double min_relevance = 12;
 }
 
 message SearchResult {
@@ -128,6 +131,9 @@ message SearchResult {
     string original_text = 4;
     // attrs are the document's metadata (empty if it has none).
     map<string, AttrValue> attrs = 5;
+    // relevance (0-1) is how likely this result truly answers the query;
+    // unlike score, it is comparable across queries.
+    double relevance = 6;
 }
 
 message SearchResponse {

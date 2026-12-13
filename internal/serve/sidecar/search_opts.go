@@ -2,6 +2,7 @@ package sidecar
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,13 +13,16 @@ import (
 // searchExtras are the optional search-body fields shared by the namespace and
 // collection search endpoints, beyond queries/limit/min_semantic/filter:
 //
+//	"min_relevance": 0.5                                  hide hits less likely than this to answer (each hit shows "relevance")
 //	"offset":  10                                         skip this many hits per query
 //	"weights": {"vector": 2, "phonetic": 0.3, "rrf_k": 20} per-call ranking overrides (0/absent = default)
 //	"sort":    {"field": "year", "desc": true}            order by an attribute instead of score
 //	"facets":  {"fields": ["lang", "tags"], "top_k": 10}  per-value counts over each query's matches
 type searchExtras struct {
-	Offset  int `json:"offset"`
-	Weights *struct {
+	Offset int `json:"offset"`
+	// MinRelevance (0-1) hides hits less likely than this to answer the query.
+	MinRelevance float64 `json:"min_relevance"`
+	Weights      *struct {
 		Vector   float64 `json:"vector"`
 		Phonetic float64 `json:"phonetic"`
 		RRFK     float64 `json:"rrf_k"`
@@ -46,6 +50,12 @@ const maxFacetFields = 32
 func (x *searchExtras) options() (opts []zenith.SearchOption, facetFields []string, facetTopK int, err error) {
 	if x.Offset < 0 || x.Offset > maxOffset {
 		return nil, nil, 0, errors.New("offset must be between 0 and 100000")
+	}
+	if math.IsNaN(x.MinRelevance) || x.MinRelevance < 0 || x.MinRelevance > 1 {
+		return nil, nil, 0, errors.New("min_relevance must be between 0 and 1")
+	}
+	if x.MinRelevance > 0 {
+		opts = append(opts, zenith.MinRelevance(x.MinRelevance))
 	}
 	if x.Weights != nil {
 		if x.Weights.Vector < 0 || x.Weights.Phonetic < 0 || x.Weights.RRFK < 0 {

@@ -370,11 +370,13 @@ type termOut struct {
 }
 
 type hitOut struct {
-	ID       string    `json:"id"`
-	Score    float64   `json:"score"`
-	Lexical  float64   `json:"lexical"`
-	Semantic float64   `json:"semantic"`
-	Terms    []termOut `json:"terms"`
+	ID    string  `json:"id"`
+	Score float64 `json:"score"`
+	// Relevance (0-1) is how likely the hit truly answers the query.
+	Relevance float64   `json:"relevance"`
+	Lexical   float64   `json:"lexical"`
+	Semantic  float64   `json:"semantic"`
+	Terms     []termOut `json:"terms"`
 	// Attrs is the document's metadata, omitted when it has none.
 	Attrs map[string]any `json:"attrs,omitempty"`
 }
@@ -496,7 +498,7 @@ func buildQueryOut(res []zenith.Result, spansFor func(docID string) map[string]s
 		if len(terms) == 0 && sig.Semantic < minSemantic {
 			continue
 		}
-		qo.Hits = append(qo.Hits, hitOut{res1.ID, res1.Score, sig.Lexical, sig.Semantic, terms, res1.Attrs})
+		qo.Hits = append(qo.Hits, hitOut{res1.ID, res1.Score, res1.Relevance, sig.Lexical, sig.Semantic, terms, res1.Attrs})
 	}
 	return qo
 }

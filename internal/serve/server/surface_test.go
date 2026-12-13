@@ -214,3 +214,36 @@ func TestGRPC_Suggest(t *testing.T) {
 		t.Fatalf("negative limit: code = %v", codeOf(err))
 	}
 }
+
+func TestGRPC_SearchReportsRelevanceAndHonoursMinRelevance(t *testing.T) {
+	s := newSrv(t)
+	seed(t, s)
+	ctx := context.Background()
+
+	resp, err := s.Search(ctx, &zenithproto.SearchRequest{Query: "kubernetes cluster"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.GetResults()) == 0 {
+		t.Fatal("no results")
+	}
+	for _, r := range resp.GetResults() {
+		if r.GetRelevance() <= 0 || r.GetRelevance() > 1 {
+			t.Fatalf("%s relevance = %v, want in (0,1]", r.GetId(), r.GetRelevance())
+		}
+	}
+
+	none, err := s.Search(ctx, &zenithproto.SearchRequest{Query: "kubernetes cluster", MinRelevance: f64(0.999999)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(none.GetResults()) >= len(resp.GetResults()) {
+		t.Fatalf("min_relevance had no effect: %d vs %d results", len(none.GetResults()), len(resp.GetResults()))
+	}
+
+	for name, v := range map[string]float64{"NaN": math.NaN(), "negative": -0.1, "above one": 1.5} {
+		if _, err := s.Search(ctx, &zenithproto.SearchRequest{Query: "kubernetes", MinRelevance: f64(v)}); codeOf(err) != codes.InvalidArgument {
+			t.Fatalf("%s: code = %v, want InvalidArgument", name, codeOf(err))
+		}
+	}
+}

@@ -63,6 +63,20 @@ func checkSearchExtras(t *testing.T, search func(body map[string]any) (int, map[
 	if _, out := search(map[string]any{"queries": q}); facetsOf(out, "q") != nil {
 		t.Fatalf("unrequested facets present: %v", out)
 	}
+	// Every hit reports its relevance, and min_relevance can hide hits.
+	if code, out := search(map[string]any{"queries": q}); code != 200 || len(hits(out, "q")) == 0 {
+		t.Fatalf("relevance search: %d %v", code, out)
+	} else if rel, _ := hits(out, "q")[0].(map[string]any)["relevance"].(float64); rel <= 0 || rel > 1 {
+		t.Fatalf("hit relevance = %v, want in (0,1]", rel)
+	}
+	if code, out := search(map[string]any{"queries": q, "min_relevance": 0.999999}); code != 200 || len(hitIDs(out, "q")) >= 4 {
+		t.Fatalf("min_relevance did not hide hits: %d %v", code, hitIDs(out, "q"))
+	}
+	for _, bad := range []float64{-0.1, 1.5} {
+		if code, out := search(map[string]any{"queries": q, "min_relevance": bad}); code != 400 {
+			t.Fatalf("min_relevance %v: want 400, got %d %v", bad, code, out)
+		}
+	}
 	// Valid weights are accepted.
 	if code, out := search(map[string]any{"queries": q, "weights": map[string]any{"vector": 3, "phonetic": 0.5, "rrf_k": 10}}); code != 200 {
 		t.Fatalf("weights: %d %v", code, out)
