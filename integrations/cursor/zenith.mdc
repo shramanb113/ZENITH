@@ -1,0 +1,11 @@
+---
+description: Use ZENITH for remembering and retrieving project knowledge
+alwaysApply: false
+---
+
+When the user asks you to remember something, find stored notes, or answer from a document set, use the `zenith` MCP tools (install with `zenith-mcp install --client cursor`).
+
+- Store: `upsert_document` with a stable id.
+- Answer from stored text: `retrieve`, then cite the `[n]` numbers.
+- Find ids only: `search_collection`.
+- Filter with `attrs`, not by editing the query.

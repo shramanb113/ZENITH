@@ -853,6 +853,26 @@ Every component has a clear boundary and a reason to exist. See [design/DECISION
 
 ---
 
+## For AI agents (Claude Code, Cursor, Codex)
+
+```bash
+go install github.com/shramanb113/ZENITH/cmd/zenith-mcp@latest
+zenith-mcp install            # registers ZENITH with Claude Code, Cursor and Codex
+```
+
+`zenith-mcp install --client cursor --global` targets one client or the user-wide config. Your agent then has five tools: `upsert_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `get_document`, `list_collections`. See [AGENTS.md](AGENTS.md), the [Claude Code skill](integrations/claude-code/skills/zenith/SKILL.md), the [Cursor rule](integrations/cursor/zenith.mdc) and [llms.txt](llms.txt).
+
+## From any language
+
+```python
+import zenith            # pip install zenith-search
+with zenith.open("notes.zdb") as db:
+    db.add("a", "Kubernetes operators guide", lang="en")
+    print(db.retrieve("how do operators work?")["context"])
+```
+
+Other languages load `libzenith` (`go build -buildmode=c-shared ./cmd/libzenith`), a two-function C ABI: `zenith_call(method, json)` and `zenith_free(reply)`.
+
 ## License
 
 MIT

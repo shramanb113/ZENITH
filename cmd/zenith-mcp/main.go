@@ -56,6 +56,9 @@ const (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "install" {
+		os.Exit(runInstall(os.Args[2:]))
+	}
 	var (
 		collectionsDir string
 		embedderKind   string

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
+  "name": "io.github.shramanb113/zenith",
+  "description": "Local hybrid search and memory for agents: typo-tolerant, phonetic and semantic, with cited, token-budgeted retrieval.",
+  "repository": { "url": "https://github.com/shramanb113/ZENITH", "source": "github" },
+  "version": "0.1.0"
+}

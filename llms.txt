@@ -1,0 +1,19 @@
+# ZENITH
+
+> Embedded hybrid search for apps and AI agents: keyword, typo-tolerant, phonetic and semantic search in one local index, with prompt-ready retrieval (numbered citations, token budget, duplicates removed). No server or API key needed.
+
+## Use it from an AI agent (MCP)
+- Install: `zenith-mcp install` registers ZENITH with Claude Code, Cursor and Codex in one step.
+- Tools: `upsert_document`, `search_collection`, `retrieve`, `get_document`, `list_collections`.
+- Prefer `retrieve` when you need text to answer from; cite its [n] numbers.
+
+## Use it from code
+- Go: `go get github.com/shramanb113/ZENITH/pkg/zenith`
+- Python: `pip install zenith-search` (`zenith.open(path).add(...)`, `.search(...)`, `.retrieve(...)`)
+- Any language: build `libzenith` (C ABI, two functions: `zenith_call`, `zenith_free`) or call the HTTP API.
+
+## Docs
+- [README](README.md)
+- [Agent guide](AGENTS.md)
+- [Glossary](GLOSSARY.md)
+- [Architecture](CLAUDE.md)
