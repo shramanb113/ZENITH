@@ -61,8 +61,8 @@ func TestInitializeAndToolsList(t *testing.T) {
 	}
 	result = resp.Result.(map[string]any)
 	tools := result["tools"].([]toolDef)
-	if len(tools) != 4 {
-		t.Fatalf("tools/list: want 4 tools, got %d", len(tools))
+	if len(tools) != 5 {
+		t.Fatalf("tools/list: want 5 tools, got %d", len(tools))
 	}
 	names := map[string]bool{}
 	for _, td := range tools {
@@ -74,7 +74,7 @@ func TestInitializeAndToolsList(t *testing.T) {
 			t.Fatalf("tool %s has no input schema", td.Name)
 		}
 	}
-	for _, want := range []string{"list_collections", "search_collection", "upsert_document", "get_document"} {
+	for _, want := range []string{"list_collections", "search_collection", "upsert_document", "get_document", "retrieve"} {
 		if !names[want] {
 			t.Fatalf("tools/list: missing tool %q, got %v", want, names)
 		}
@@ -204,5 +204,43 @@ func TestFullStdioRoundTrip(t *testing.T) {
 	}
 	if r1["id"] != float64(1) || r2["id"] != float64(2) {
 		t.Fatalf("want ids 1,2 in order, got %v, %v", r1["id"], r2["id"])
+	}
+}
+
+// retrieve is what an agent actually wants: the passage text, numbered and
+// cited, not just ids and scores it would have to fetch one by one.
+func TestRetrieveReturnsPassageTextWithCitations(t *testing.T) {
+	s := newTestMCPServer(t)
+	for i, d := range []struct{ id, text string }{
+		{"go", "Go channels let goroutines communicate safely without locks"},
+		{"cook", "Slow roasting tomatoes concentrates their sweetness"},
+	} {
+		call(t, s, "tools/call", i+1, map[string]any{
+			"name":      "upsert_document",
+			"arguments": map[string]any{"collection": "kb", "id": d.id, "text": d.text},
+		})
+	}
+
+	resp := call(t, s, "tools/call", 10, map[string]any{
+		"name":      "retrieve",
+		"arguments": map[string]any{"collection": "kb", "query": "goroutines channels", "max_tokens": 200},
+	})
+	text, isErr := toolCallResult(t, resp)
+	if isErr {
+		t.Fatalf("retrieve: want success, got error: %s", text)
+	}
+	if !strings.Contains(text, "[1] Go channels let goroutines") {
+		t.Fatalf("retrieve: want the numbered passage text, got %q", text)
+	}
+	if !strings.Contains(text, "Sources:") || !strings.Contains(text, "[1] go") {
+		t.Fatalf("retrieve: want a Sources list citing document go, got %q", text)
+	}
+}
+
+func TestRetrieveNeedsCollectionAndQuery(t *testing.T) {
+	s := newTestMCPServer(t)
+	resp := call(t, s, "tools/call", 1, map[string]any{"name": "retrieve", "arguments": map[string]any{"query": "x"}})
+	if _, isErr := toolCallResult(t, resp); !isErr {
+		t.Fatal("retrieve without a collection must be a tool error")
 	}
 }

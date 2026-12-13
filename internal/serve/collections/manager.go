@@ -767,6 +767,26 @@ func (m *Manager) Search(ctx context.Context, id, query string, opts ...zenith.S
 	return res, err
 }
 
+// Retrieve runs zenith.DB.Retrieve against collection id: diversified,
+// token-budgeted prompt context with citations. Counted in the same query
+// metrics as Search.
+func (m *Manager) Retrieve(ctx context.Context, id, query string, ro zenith.RetrieveOptions, opts ...zenith.SearchOption) (zenith.PromptContext, error) {
+	start := time.Now()
+	var pc zenith.PromptContext
+	err := m.With(ctx, id, func(db *zenith.DB) error {
+		var err error
+		pc, err = db.Retrieve(ctx, query, ro, opts...)
+		return err
+	})
+	metrics.CollectionQueryDuration.WithLabelValues(id).Observe(time.Since(start).Seconds())
+	outcome := "ok"
+	if err != nil {
+		outcome = "error"
+	}
+	metrics.CollectionQueriesTotal.WithLabelValues(id, outcome).Inc()
+	return pc, err
+}
+
 // SearchWithFacets is Search plus zenith.DB.SearchWithFacets' facet counts
 // (none when facetFields is empty).
 func (m *Manager) SearchWithFacets(ctx context.Context, id, query string, facetFields []string, topK int, opts ...zenith.SearchOption) ([]zenith.Result, zenith.Facets, error) {

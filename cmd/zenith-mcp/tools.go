@@ -1,6 +1,6 @@
 package main
 
-// Tool surface exposed to MCP clients: four small, well-documented tools
+// Tool surface exposed to MCP clients: five small, well-documented tools
 // backed directly by internal/serve/collections.Manager (no HTTP hop — this
 // binary embeds the collection engine in-process, matching ZENITH's
 // "zero-infra" pitch: there is no separate `zenith serve` to run first).
@@ -48,6 +48,27 @@ func buildTools(mgr *collections.Manager) ([]toolDef, map[string]toolHandler) {
 			},
 		},
 		{
+			Name: "retrieve",
+			Description: "Retrieve ready-to-use context for a question: the best passages from one collection, near-duplicates removed, " +
+				"packed into a token budget, numbered [1], [2]... with a Sources list. Prefer this over search_collection when you " +
+				"need the actual text to answer from; cite the numbers in your answer.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"collection": map[string]any{"type": "string", "description": "Collection ID to retrieve from."},
+					"query":      map[string]any{"type": "string", "description": "Natural-language question or search query."},
+					"max_tokens": map[string]any{"type": "integer", "description": "Upper bound on the returned context size (default 2000)."},
+					"diversity":  map[string]any{"type": "number", "description": "0-1: 1 = pure relevance order, lower = fewer repeated passages (default 0.5)."},
+					"filter": map[string]any{
+						"type":        "object",
+						"description": "Optional ZENITH FilterSpec restricting results to documents whose attrs match.",
+					},
+				},
+				"required":             []string{"collection", "query"},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name: "upsert_document",
 			Description: "Add or overwrite a document in a collection, identified by an ID you choose. Creates the collection " +
 				"automatically on first use — no separate setup step is required.",
@@ -84,6 +105,7 @@ func buildTools(mgr *collections.Manager) ([]toolDef, map[string]toolHandler) {
 	handlers := map[string]toolHandler{
 		"list_collections":  handleListCollections(mgr),
 		"search_collection": handleSearchCollection(mgr),
+		"retrieve":          handleRetrieve(mgr),
 		"upsert_document":   handleUpsertDocument(mgr),
 		"get_document":      handleGetDocument(mgr),
 	}
@@ -225,5 +247,52 @@ func describeErr(err error) string {
 		return "invalid attrs: keys must be non-empty and values string, bool, or number"
 	default:
 		return "error: " + err.Error()
+	}
+}
+
+func handleRetrieve(mgr *collections.Manager) toolHandler {
+	return func(ctx context.Context, args json.RawMessage) (string, bool) {
+		var req struct {
+			Collection string          `json:"collection"`
+			Query      string          `json:"query"`
+			MaxTokens  int             `json:"max_tokens"`
+			Diversity  float64         `json:"diversity"`
+			Filter     json.RawMessage `json:"filter"`
+		}
+		if err := json.Unmarshal(args, &req); err != nil {
+			return "invalid arguments: " + err.Error(), true
+		}
+		if req.Collection == "" || strings.TrimSpace(req.Query) == "" {
+			return "both \"collection\" and \"query\" are required", true
+		}
+		var opts []zenith.SearchOption
+		if len(req.Filter) > 0 && string(req.Filter) != "null" {
+			f, err := zenith.FilterFromJSON(req.Filter)
+			if err != nil {
+				return "invalid filter: " + err.Error(), true
+			}
+			opts = append(opts, zenith.WithFilter(f))
+		}
+		pc, err := mgr.Retrieve(ctx, req.Collection, req.Query, zenith.RetrieveOptions{MaxTokens: req.MaxTokens, Diversity: req.Diversity}, opts...)
+		if err != nil {
+			return describeErr(err), true
+		}
+		if len(pc.Citations) == 0 {
+			return "No matching passages.", false
+		}
+		var b strings.Builder
+		b.WriteString(pc.Text)
+		b.WriteString("\n\nSources:\n")
+		for _, c := range pc.Citations {
+			src := c.Source
+			if src == "" {
+				src = c.ID
+			}
+			fmt.Fprintf(&b, "[%d] %s\n", c.N, src)
+		}
+		if pc.Truncated {
+			b.WriteString("(more matches were left out to fit max_tokens)\n")
+		}
+		return b.String(), false
 	}
 }
