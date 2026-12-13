@@ -80,7 +80,7 @@ jobs:
         run: |
           status=0
           go test -race ./... 2>&1 | tee test.log || status=${PIPESTATUS[0]}
-          grep -E '^(--- FAIL|FAIL|panic:|WARNING: DATA RACE)|_test\.go:[0-9]+:' test.log | head -40 | while IFS= read -r l; do echo "::error::${l}"; done
+          grep -E '^(--- FAIL|FAIL|panic:|WARNING: DATA RACE)|_test\.go:[0-9]+:' test.log | head -40 | while IFS= read -r l; do echo "::error::${l}"; done || true
           exit $status
 
       - name: Test
@@ -89,7 +89,7 @@ jobs:
         run: |
           status=0
           go test ./... 2>&1 | tee test.log || status=${PIPESTATUS[0]}
-          grep -E '^(--- FAIL|FAIL|panic:)|_test\.go:[0-9]+:' test.log | head -40 | while IFS= read -r l; do echo "::error::${l}"; done
+          grep -E '^(--- FAIL|FAIL|panic:)|_test\.go:[0-9]+:' test.log | head -40 | while IFS= read -r l; do echo "::error::${l}"; done || true
           exit $status
 
   # Crash safety and format compatibility: kill -9 fault injection, the golden
