@@ -1,0 +1,88 @@
+package retrieval
+
+import "strings"
+
+// Similarity returns how alike two hits are in [0,1]; 1 means interchangeable.
+type Similarity func(a, b Hit) float64
+
+// JaccardSimilarity compares the sets of lower-cased words of two hits. It
+// needs no embeddings, so it works for every index, including BM25-only ones.
+func JaccardSimilarity(a, b Hit) float64 {
+	wa, wb := wordSet(a.Text), wordSet(b.Text)
+	if len(wa) == 0 && len(wb) == 0 {
+		return 1
+	}
+	inter := 0
+	for w := range wa {
+		if _, ok := wb[w]; ok {
+			inter++
+		}
+	}
+	union := len(wa) + len(wb) - inter
+	if union == 0 {
+		return 0
+	}
+	return float64(inter) / float64(union)
+}
+
+func wordSet(s string) map[string]struct{} {
+	m := make(map[string]struct{})
+	for _, w := range strings.Fields(strings.ToLower(s)) {
+		m[strings.Trim(w, ".,;:!?\"'()[]")] = struct{}{}
+	}
+	return m
+}
+
+// Diversify picks up to k hits by Maximal Marginal Relevance: each pick
+// maximises lambda*relevance - (1-lambda)*similarity-to-what-is-already-picked.
+// Relevance comes from input rank (best first), so scores from different
+// retrievers need not be comparable. lambda=1 keeps the input order; lower
+// values trade relevance for variety. A nil sim uses JaccardSimilarity. The
+// input slice is not modified.
+func Diversify(hits []Hit, k int, lambda float64, sim Similarity) []Hit {
+	if len(hits) == 0 || k <= 0 {
+		return nil
+	}
+	if sim == nil {
+		sim = JaccardSimilarity
+	}
+	if lambda < 0 {
+		lambda = 0
+	}
+	if lambda > 1 {
+		lambda = 1
+	}
+	if k > len(hits) {
+		k = len(hits)
+	}
+	n := len(hits)
+	rel := func(i int) float64 { return 1 - float64(i)/float64(n) }
+
+	picked := make([]int, 0, k)
+	used := make([]bool, n)
+	for len(picked) < k {
+		best, bestScore := -1, 0.0
+		for i := 0; i < n; i++ {
+			if used[i] {
+				continue
+			}
+			maxSim := 0.0
+			for _, p := range picked {
+				if s := sim(hits[i], hits[p]); s > maxSim {
+					maxSim = s
+				}
+			}
+			score := lambda*rel(i) - (1-lambda)*maxSim
+			if best == -1 || score > bestScore {
+				best, bestScore = i, score
+			}
+		}
+		used[best] = true
+		picked = append(picked, best)
+	}
+	out := make([]Hit, len(picked))
+	for i, p := range picked {
+		out[i] = hits[p]
+	}
+	return out
+}
