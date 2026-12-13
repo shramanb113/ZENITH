@@ -6,21 +6,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
-	"github.com/shramanb113/ZENITH/internal/core/analysis"
-	"github.com/shramanb113/ZENITH/internal/core/config"
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
-	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
+	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
+	"github.com/shramanb113/ZENITH/internal/serve/boot"
 	"github.com/shramanb113/ZENITH/internal/serve/metrics"
-	"github.com/shramanb113/ZENITH/internal/core/ranking"
 	"github.com/shramanb113/ZENITH/internal/store/storage"
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
 // cliFlags holds the flag values shared across all commands.
@@ -40,181 +39,88 @@ var cliFlags struct {
 	annThresholdBandPct         float64
 }
 
-// buildEngine constructs and optionally loads a ready-to-use index.Engine.
+// buildDB opens the index through the library, so every command shares the
+// library's write-ahead log, crash recovery and atomic transactions. A
+// journal left by an older version (--storage-dir) is imported once, on the
+// first open, and set aside.
 //
-// withStorage controls whether a storage.Engine (document journal +
-// persistent embedding cache) is opened at all. Pebble takes an exclusive
-// lock on its directory for as long as it is open, so opening it
-// unconditionally on every command — including a purely read-only one like
-// `zenith search` — would make `search` fail whenever a long-running
-// `zenith watch`/`zenith serve` (or another CLI invocation) already holds
-// that lock, breaking a workflow that worked before storage was wired into
-// cmd/zenith at all. Pass false for read-only commands that never mutate
-// the index and don't need crash-safe journaling or the embedding cache;
-// pass true for anything that adds, removes, or otherwise writes. The
-// returned *storage.Engine is nil when withStorage is false.
-//
-// When non-nil, the returned *storage.Engine is the same instance
-// buildEngine opened and wired as the document journal — callers that need
-// NewTxn() (zenith txn, zenith storage) use it directly rather than opening
-// a second storage.Engine on the same --storage-dir, which would hit the
-// same exclusive-lock problem. teardown closes it; callers must not close
-// it themselves.
-func buildEngine(load bool, withStorage bool) (*index.Engine, *storage.Engine, *activitylog.Logger, func(), error) {
-	appConfig := config.DefaultConfig()
-
-	if cliFlags.queryCacheSize >= 0 {
-		appConfig.QueryCacheSize = cliFlags.queryCacheSize
-	}
-	if cliFlags.queryCacheTTL > 0 {
-		appConfig.QueryCacheTTL = cliFlags.queryCacheTTL
-	}
-	appConfig.QueryCacheRedisAddr = cliFlags.queryCacheRedisAddr
-	appConfig.QueryCacheSemanticThreshold = cliFlags.queryCacheSemanticThreshold
-	appConfig.ANNThresholdBandPct = cliFlags.annThresholdBandPct
-
-	// The index decides which embedding model to use: an existing index records the
-	// model that built its vectors, and opening it with any other would mix vector
-	// spaces. So unless --model says otherwise, follow the index (which makes changing
-	// the bundled default painless for existing users).
-	if load && cliFlags.model == "" {
+// Pebble's remaining job is the embedding cache, opened beside the index. The
+// returned teardown closes the index (which checkpoints it), the cache and the
+// activity log; callers defer it exactly once.
+func buildDB(opts ...zenith.Option) (*zenith.DB, *activitylog.Logger, func(), error) {
+	// The index decides which embedding model to use: an existing index records
+	// the model that built its vectors, and opening it with any other would mix
+	// vector spaces. So unless --model says otherwise, follow the index.
+	if cliFlags.model == "" {
 		cliFlags.model = modelFromIndex(cliFlags.dbPath)
 	}
 
 	alog := activitylog.Open()
+	emb, _ := resolveEmbedder(alog)
 
-	var storageEng *storage.Engine
-	if withStorage {
-		var err error
-		storageEng, err = storage.Open(storage.EngineConfig{Dir: effectiveStorageDir()})
-		if err != nil {
-			alog.Close()
-			return nil, nil, nil, nil, fmt.Errorf("cannot open storage engine at %s: %w", effectiveStorageDir(), err)
-		}
+	cache, cerr := storage.OpenEmbeddingCache(embedCacheDir())
+	if cerr != nil {
+		// Pebble allows one opener per directory, so a command run while
+		// `zenith serve` or `watch` is up simply goes without the cache.
+		slog.Debug("embedding cache unavailable; continuing without it", "error", cerr)
+	} else if pc, ok := emb.(embedding.PersistentCacheSetter); ok {
+		pc.SetPersistentCache(cache)
 	}
 
-	emb, embedderName := resolveEmbedder(appConfig, alog)
-	if storageEng != nil {
-		if pc, ok := emb.(embedding.PersistentCacheSetter); ok {
-			pc.SetPersistentCache(storageEng)
-		}
+	all := []zenith.Option{
+		zenith.WithEmbedder(emb),
+		zenith.WithQueryCacheObserver(metrics.NewQueryCacheObserver()),
+		zenith.WithANNThresholdBand(cliFlags.annThresholdBandPct),
 	}
-
-	tkz := analysis.NewStandardAnalyzer()
-	scorer := ranking.NewWeightedRRFRanker(appConfig.RRFConstant, appConfig.MaxResults, 1.0, appConfig.VectorWeight)
-	engine := index.NewEngine(appConfig, emb, scorer, tkz)
-	engine.SetFSTPath(effectiveFSTPath())
-	engine.SetCacheObserver(metrics.NewQueryCacheObserver())
-
-	_ = embedderName
-
-	if load {
-		err := engine.Load(cliFlags.dbPath)
-		switch {
-		case err == nil:
-			alog.Log("LOADED", cliFlags.dbPath)
-		case errors.Is(err, fs.ErrNotExist):
-			slog.Info("No existing index, starting fresh.")
-		default:
-			// Never fall through to "fresh": teardown saves to this path, so an
-			// index we merely failed to read (older format, different embedder,
-			// damage) would be overwritten by an empty one.
-			alog.Close()
-			if storageEng != nil {
-				_ = storageEng.Close()
-			}
-			return nil, nil, nil, nil, fmt.Errorf("cannot open index %s: %w%s", cliFlags.dbPath, err, mismatchHint(err))
-		}
+	if cliFlags.queryCacheSize >= 0 {
+		all = append(all, zenith.WithQueryCacheSize(cliFlags.queryCacheSize))
 	}
-
-	if storageEng != nil {
-		// Replay journal delta — documents indexed since the last Save. The
-		// journal is NOT set yet, so these Add/Remove calls do not
-		// re-journal. Mirrors cmd/server/main.go's replay loop, except for
-		// the dimension check below: a journalled vector is only trusted
-		// when it matches the embedder actually in use right now (see the
-		// comment on vector below for why).
-		replayCtx := context.Background()
-		if err := storageEng.Replay(func(key, value []byte, isDelete bool) error {
-			id := string(key)
-			if isDelete {
-				if err := engine.Remove(replayCtx, id); err != nil {
-					slog.Warn("storage replay: remove failed", "id", id, "error", err)
-				}
-				return nil
-			}
-			text, vector, attrs := index.DecodeJournalValue(value)
-			// A carried vector is only trusted when its dimension matches
-			// the embedder actually in use right now. Without this check,
-			// an unclean exit followed by a model switch (different
-			// --model, or --embedder ollama at a different dimension) would
-			// replay a vector the current embedder's vector space doesn't
-			// match: segment writes would then reject it outright (Save
-			// would fail on every run, forever, since the journal entry
-			// never gets pruned) or, worse, silently mix incompatible
-			// vector spaces when the dimension happens to match but the
-			// model doesn't. Falling back to re-embed is exactly today's
-			// existing behavior for a legacy (vector-less) entry, so a
-			// mismatch degrades to that, not to an error.
-			if vector != nil && len(vector) != emb.Dimensions() {
-				vector = nil
-			}
-			var addErr error
-			switch {
-			case vector != nil:
-				addErr = engine.AddWithVectorAttrs(replayCtx, id, text, vector, attrs)
-			case len(attrs) > 0:
-				addErr = engine.AddWithVectorAttrs(replayCtx, id, text, engine.EmbedText(replayCtx, text), attrs)
-			default:
-				addErr = engine.Add(replayCtx, id, text)
-			}
-			if addErr != nil {
-				slog.Warn("storage replay: re-index failed", "id", id, "error", addErr)
-			}
-			return nil
-		}); err != nil {
-			slog.Warn("storage replay failed", "error", err)
-		}
-		// Connect the journal — all future mutations are durably recorded first.
-		engine.SetDocumentJournal(storageEng)
+	if cliFlags.queryCacheTTL > 0 {
+		all = append(all, zenith.WithQueryCacheTTL(cliFlags.queryCacheTTL))
 	}
+	if cliFlags.queryCacheRedisAddr != "" {
+		all = append(all, zenith.WithQueryCacheRedisAddr(cliFlags.queryCacheRedisAddr))
+	}
+	if cliFlags.queryCacheSemanticThreshold > 0 {
+		all = append(all, zenith.WithQueryCacheSemanticThreshold(cliFlags.queryCacheSemanticThreshold))
+	}
+	all = append(all, opts...)
 
-	teardown := func() {
-		var snap *storage.Snapshot
-		if storageEng != nil {
-			snap = storageEng.Snapshot()
-		}
-		if err := engine.Save(cliFlags.dbPath); err != nil {
-			slog.Error("Failed to save index", "error", err)
-		} else {
-			alog.Log("SAVED", cliFlags.dbPath)
-			if snap != nil {
-				// The saved segment is now authoritative for everything this
-				// snapshot saw — prune exactly those journal entries, not
-				// "everything now" (which would race writes arriving during Save).
-				if err := storageEng.Prune(snap); err != nil {
-					slog.Warn("storage: prune after save failed (journal will just be larger than necessary)", "error", err)
-				}
-			}
-		}
-		if snap != nil {
-			_ = snap.Close()
-		}
-		if err := engine.SaveANN(); err != nil {
-			slog.Warn("Could not save the ANN graph; the next open will rebuild it", "error", err)
-		}
-		if err := engine.Close(); err != nil {
-			slog.Error("Failed to release index files", "error", err)
-		}
-		if storageEng != nil {
-			if err := storageEng.Close(); err != nil {
-				slog.Error("Failed to close storage engine", "error", err)
-			}
+	closeAux := func() {
+		if cache != nil {
+			_ = cache.Close()
 		}
 		alog.Close()
 	}
+	db, res, err := boot.OpenDB(context.Background(), boot.Paths{DB: cliFlags.dbPath, LegacyJournal: effectiveStorageDir()}, all...)
+	if err != nil {
+		closeAux()
+		return nil, nil, nil, fmt.Errorf("cannot open index %s: %w%s", cliFlags.dbPath, err, mismatchHint(err))
+	}
+	if res.Imported > 0 {
+		alog.Log("IMPORTED", fmt.Sprintf("%d documents from the legacy journal", res.Imported))
+	}
+	alog.Log("LOADED", cliFlags.dbPath)
 
-	return engine, storageEng, alog, teardown, nil
+	teardown := func() {
+		if err := db.Close(); err != nil {
+			slog.Error("Failed to close the index", "error", err)
+		} else {
+			alog.Log("SAVED", cliFlags.dbPath)
+		}
+		closeAux()
+	}
+	return db, alog, teardown, nil
+}
+
+// embedCacheDir is the persistent embedding cache. Its keys include the
+// embedding model's identity, so one per-user directory safely serves every
+// index.
+func embedCacheDir() string {
+	if d, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(d, "zenith", "embcache")
+	}
+	return filepath.Join(os.TempDir(), "zenith-embcache")
 }
 
 // effectiveStorageDir returns cliFlags.storageDir, or, when it was left
@@ -259,7 +165,7 @@ func effectiveFileHashPath() string {
 }
 
 // resolveEmbedder selects the embedder based on cliFlags.embedder.
-func resolveEmbedder(_ *config.Config, alog *activitylog.Logger) (embedding.Embedder, string) {
+func resolveEmbedder(alog *activitylog.Logger) (embedding.Embedder, string) {
 	switch cliFlags.embedder {
 	case "auto", "local":
 		return localEmbedderOrFallback(alog)

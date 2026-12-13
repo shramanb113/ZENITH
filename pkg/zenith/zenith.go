@@ -167,6 +167,20 @@ func Open(path string, opt ...Option) (*DB, error) {
 	}
 	db.path = absPath
 
+	if o.readOnly {
+		// No lock, no log, no writes: load the last checkpoint and stop.
+		if err := eng.Load(absPath); err != nil && !os.IsNotExist(err) {
+			switch {
+			case errors.Is(err, index.ErrIncompatibleVersion):
+				return nil, ErrIncompatibleVersion
+			case errors.Is(err, index.ErrEmbedderMismatch):
+				return nil, fmt.Errorf("%w: %v", ErrEmbedderMismatch, err)
+			}
+			return nil, fmt.Errorf("zenith: %w", err)
+		}
+		return db, nil
+	}
+
 	fl, err := acquireLock(absPath)
 	if err != nil {
 		return nil, err
@@ -296,6 +310,9 @@ func (db *DB) add(ctx context.Context, id, text string, attrs index.Attrs) (err 
 	if db.closed.Load() {
 		return ErrClosed
 	}
+	if db.opts.readOnly {
+		return ErrReadOnly
+	}
 
 	if db.opts.memoryLimitBytes > 0 {
 		extra := 1
@@ -385,6 +402,9 @@ func (db *DB) addDocs(ctx context.Context, docs map[string]string, attrs map[str
 	defer db.mu.Unlock()
 	if db.closed.Load() {
 		return ErrClosed
+	}
+	if db.opts.readOnly {
+		return ErrReadOnly
 	}
 
 	if db.opts.memoryLimitBytes > 0 {
@@ -667,6 +687,9 @@ func (db *DB) Delete(ctx context.Context, id string) (err error) {
 	if db.closed.Load() {
 		return ErrClosed
 	}
+	if db.opts.readOnly {
+		return ErrReadOnly
+	}
 
 	if db.docWAL != nil {
 		if _, err = db.docWAL.Append(ctx, &wal.Record{
@@ -834,7 +857,7 @@ func (db *DB) Close() (err error) {
 		// can be waited for here.
 		db.ckptWG.Wait()
 
-		if db.path != "" {
+		if db.path != "" && !db.opts.readOnly {
 			if saveErr := db.checkpointSyncLocked(); saveErr != nil {
 				err = saveErr
 			}
@@ -849,7 +872,7 @@ func (db *DB) Close() (err error) {
 		// effort: without it the open just rebuilds), then unmap the segment
 		// files (required on Windows before they can be deleted or replaced, and
 		// releases address space everywhere).
-		if db.engine != nil && db.path != "" {
+		if db.engine != nil && db.path != "" && !db.opts.readOnly {
 			if saveErr := db.engine.SaveANN(); saveErr != nil {
 				slog.Warn("zenith: could not save the ANN graph", "error", saveErr)
 			}

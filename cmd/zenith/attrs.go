@@ -1,12 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
 // Attribute and filter flags shared by `zenith index --attr` and
@@ -142,29 +144,40 @@ func whereSpec(w string) (index.FilterSpec, error) {
 }
 
 // buildFilter combines --where conditions and an optional --filter JSON
-// expression (all of them must hold). nil means no restriction.
-func buildFilter(where []string, filterJSON string) (*index.Filter, error) {
+// expression (all of them must hold). The bool is false when no restriction
+// was given.
+func buildFilter(where []string, filterJSON string) (zenith.Filter, bool, error) {
 	var parts []index.FilterSpec
 	for _, w := range where {
 		s, err := whereSpec(w)
 		if err != nil {
-			return nil, err
+			return zenith.Filter{}, false, err
 		}
 		parts = append(parts, s)
 	}
 	if strings.TrimSpace(filterJSON) != "" {
 		s, err := index.ParseFilterSpec([]byte(filterJSON))
 		if err != nil {
-			return nil, fmt.Errorf("--filter: %w", err)
+			return zenith.Filter{}, false, fmt.Errorf("--filter: %w", err)
 		}
 		parts = append(parts, *s)
 	}
+	var spec index.FilterSpec
 	switch len(parts) {
 	case 0:
-		return nil, nil
+		return zenith.Filter{}, false, nil
 	case 1:
-		return parts[0].Compile()
+		spec = parts[0]
+	default:
+		spec = index.FilterSpec{Op: "and", Args: parts}
 	}
-	all := index.FilterSpec{Op: "and", Args: parts}
-	return all.Compile()
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		return zenith.Filter{}, false, err
+	}
+	f, err := zenith.FilterFromJSON(raw)
+	if err != nil {
+		return zenith.Filter{}, false, fmt.Errorf("filter: %w", err)
+	}
+	return f, true, nil
 }

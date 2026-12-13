@@ -12,6 +12,8 @@ var (
 	ErrInvalidID           = errors.New("zenith: invalid document ID")
 	ErrEmptyDocument       = errors.New("zenith: document text is empty")
 	ErrIDTooLong           = errors.New("zenith: document ID exceeds maximum length (512 bytes)")
+	// ErrReadOnly is returned by every write on a DB opened with WithReadOnly.
+	ErrReadOnly            = errors.New("zenith: DB is open read-only")
 	ErrInvalidOption       = errors.New("zenith: invalid option value")
 	ErrIndexFull           = errors.New("zenith: index has reached the configured memory limit")
 	ErrIncompatibleVersion = errors.New("zenith: index file uses an older on-disk format — convert it with `zenith migrate <file>` (or zenith.Migrate), or delete it and re-index")

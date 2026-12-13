@@ -10,7 +10,7 @@ import (
 
 var storageCmd = &cobra.Command{
 	Use:   "storage",
-	Short: "Inspect or maintain the Pebble-backed document journal directly",
+	Short: "Inspect or drain a legacy Pebble document journal (older versions)",
 }
 
 var storageInspectCmd = &cobra.Command{
@@ -31,7 +31,7 @@ var storageInspectCmd = &cobra.Command{
 
 var storagePruneCmd = &cobra.Command{
 	Use:   "prune",
-	Short: "Snapshot, save the index, and prune the now-redundant journal entries",
+	Short: "Import any legacy journal into the index and checkpoint it",
 	RunE:  runStoragePrune,
 }
 
@@ -70,15 +70,16 @@ func runStorageInspect(cmd *cobra.Command, args []string) (bool, error) {
 	return true, nil
 }
 
-// runStoragePrune is exactly buildEngine's own Save+Prune teardown sequence,
-// run on demand rather than only at process exit — useful for bounding
-// journal growth mid-session on a long-running `zenith watch`.
+// runStoragePrune opens the index, which imports a legacy journal (if one
+// exists) and sets it aside, then closes it, which checkpoints the write-ahead
+// log. Documents are made durable by the library's own log now, so there is
+// nothing else to prune.
 func runStoragePrune(cmd *cobra.Command, args []string) error {
-	_, _, _, teardown, err := buildEngine(true, true)
+	_, _, teardown, err := buildDB()
 	if err != nil {
 		return err
 	}
 	teardown()
-	fmt.Println("Pruned.")
+	fmt.Println("Checkpointed.")
 	return nil
 }

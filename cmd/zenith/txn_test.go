@@ -36,15 +36,15 @@ func TestTxnAddCmd_AllDocsAppliedAtomically(t *testing.T) {
 		t.Fatalf("runTxnAdd: %v", err)
 	}
 
-	eng, _, _, teardown, err := buildEngine(true, true)
+	eng, _, teardown, err := buildDB()
 	if err != nil {
-		t.Fatalf("buildEngine: %v", err)
+		t.Fatalf("buildDB: %v", err)
 	}
 	defer teardown()
-	if _, ok := eng.GetText("a"); !ok {
+	if _, ok := dbText(eng, "a"); !ok {
 		t.Error("expected doc a to be indexed")
 	}
-	if _, ok := eng.GetText("b"); !ok {
+	if _, ok := dbText(eng, "b"); !ok {
 		t.Error("expected doc b to be indexed")
 	}
 }
@@ -72,12 +72,12 @@ not json at all
 	// Doc "a" on line 1 parsed fine, but the whole file is scanned before
 	// AddTransaction is ever called — confirm the earlier, valid line was
 	// never applied either.
-	eng, _, _, teardown, err := buildEngine(true, true)
+	eng, _, teardown, err := buildDB()
 	if err != nil {
-		t.Fatalf("buildEngine: %v", err)
+		t.Fatalf("buildDB: %v", err)
 	}
 	defer teardown()
-	if _, ok := eng.GetText("a"); ok {
+	if _, ok := dbText(eng, "a"); ok {
 		t.Error("expected doc a to NOT be indexed — a later parse error must apply nothing from the file")
 	}
 }
@@ -106,12 +106,12 @@ func TestTxnAddCmd_LineOver64KiBSucceeds(t *testing.T) {
 		t.Fatalf("runTxnAdd: %v", err)
 	}
 
-	eng, _, _, teardown, err := buildEngine(true, true)
+	eng, _, teardown, err := buildDB()
 	if err != nil {
-		t.Fatalf("buildEngine: %v", err)
+		t.Fatalf("buildDB: %v", err)
 	}
 	defer teardown()
-	if _, ok := eng.GetText("big"); !ok {
+	if _, ok := dbText(eng, "big"); !ok {
 		t.Error("expected the over-64KiB document to be indexed")
 	}
 }
@@ -137,12 +137,12 @@ func TestTxnRemoveCmd_TrailingCommaIgnoresEmptyID(t *testing.T) {
 		t.Fatalf("runTxnRemove: %v", err)
 	}
 
-	eng, _, _, teardown, err := buildEngine(true, true)
+	eng, _, teardown, err := buildDB()
 	if err != nil {
-		t.Fatalf("buildEngine: %v", err)
+		t.Fatalf("buildDB: %v", err)
 	}
 	defer teardown()
-	if _, ok := eng.GetText("a"); ok {
+	if _, ok := dbText(eng, "a"); ok {
 		t.Error("expected doc a to be removed")
 	}
 }
@@ -176,15 +176,15 @@ func TestTxnRemoveCmd_AllRemovedAtomically(t *testing.T) {
 		t.Fatalf("runTxnRemove: %v", err)
 	}
 
-	eng, _, _, teardown, err := buildEngine(true, true)
+	eng, _, teardown, err := buildDB()
 	if err != nil {
-		t.Fatalf("buildEngine: %v", err)
+		t.Fatalf("buildDB: %v", err)
 	}
 	defer teardown()
-	if _, ok := eng.GetText("a"); ok {
+	if _, ok := dbText(eng, "a"); ok {
 		t.Error("expected doc a to be removed")
 	}
-	if _, ok := eng.GetText("b"); ok {
+	if _, ok := dbText(eng, "b"); ok {
 		t.Error("expected doc b to be removed")
 	}
 }

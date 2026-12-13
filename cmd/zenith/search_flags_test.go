@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
 func TestParseAttrs_ArraySyntax(t *testing.T) {
@@ -38,8 +39,8 @@ func TestParseAttrs_ArraySyntax(t *testing.T) {
 }
 
 func TestPageOf(t *testing.T) {
-	rs := []index.SearchResponse{{ID: "a"}, {ID: "b"}, {ID: "c"}}
-	ids := func(r []index.SearchResponse) []string {
+	rs := []zenith.Result{{ID: "a"}, {ID: "b"}, {ID: "c"}}
+	ids := func(r []zenith.Result) []string {
 		var out []string
 		for _, x := range r {
 			out = append(out, x.ID)

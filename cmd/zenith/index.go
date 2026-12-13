@@ -8,11 +8,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
-	"github.com/shramanb113/ZENITH/internal/core/index"
-	imageindexer "github.com/shramanb113/ZENITH/internal/ingest/image"
-	"github.com/shramanb113/ZENITH/internal/ingest/pdf"
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 	"github.com/spf13/cobra"
 )
 
@@ -49,7 +48,7 @@ Supported formats:
 
 		printHeader("index", dir)
 
-		engine, _, alog, teardown, err := buildEngine(true, true)
+		db, alog, teardown, err := buildDB()
 		if err != nil {
 			return fmt.Errorf("engine init: %w", err)
 		}
@@ -57,11 +56,8 @@ Supported formats:
 
 		// Wrap the indexer to count files as they are processed.
 		var count atomic.Int64
-		var inner crawler.Indexer = engine
-		if len(attrs) > 0 {
-			inner = &attrIndexer{engine: engine, attrs: attrs}
-		}
-		counted := &countingIndexer{inner: inner, n: &count}
+		zattrs := zenith.Attrs(index.AttrsToAny(attrs))
+		counted := &countingIndexer{inner: dbIndexer{db: db, attrs: zattrs}, n: &count}
 
 		w, err := crawler.NewWatcher(counted, alog)
 		if err != nil {
@@ -69,14 +65,7 @@ Supported formats:
 		}
 		defer w.Close()
 
-		pi := pdf.NewIndexer(engine, alog)
-		w.RegisterFileIndexer(".pdf", pi.WithAttrs(attrs))
-
-		ii := imageindexer.NewIndexer(engine, alog)
-		ii.SetAttrs(attrs)
-		for _, ext := range []string{".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".tif"} {
-			w.RegisterFileIndexer(ext, ii)
-		}
+		registerFileIndexers(w, dbFileIndexer{db: db, attrs: zattrs, log: alog})
 
 		w.SetOnFileIndexed(func(path string) {
 			n := count.Add(1)
@@ -116,20 +105,6 @@ func init() {
 		"Attach metadata to every indexed document: key=value or key=[a,b,c] for an array (repeatable), e.g. --attr tenant=acme --attr year=2024 --attr tags=[go,search]. Search with --where / --filter")
 }
 
-// attrIndexer indexes text with fixed attributes attached.
-type attrIndexer struct {
-	engine *index.Engine
-	attrs  index.Attrs
-}
-
-func (a *attrIndexer) Add(ctx context.Context, id, text string) error {
-	return a.engine.AddWithVectorAttrs(ctx, id, text, a.engine.EmbedText(ctx, text), a.attrs)
-}
-
-func (a *attrIndexer) Remove(ctx context.Context, id string) error {
-	return a.engine.Remove(ctx, id)
-}
-
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
 type countingIndexer struct {
@@ -148,6 +123,14 @@ func (c *countingIndexer) Add(ctx context.Context, id, text string) error {
 
 func (c *countingIndexer) Remove(ctx context.Context, id string) error {
 	return c.inner.Remove(ctx, id)
+}
+
+// RemoveByIDPrefix passes through so the watcher can clear a file's chunks.
+func (c *countingIndexer) RemoveByIDPrefix(ctx context.Context, prefix string) (int, error) {
+	if pr, ok := c.inner.(crawler.PrefixRemover); ok {
+		return pr.RemoveByIDPrefix(ctx, prefix)
+	}
+	return 0, nil
 }
 
 func plural(n int64) string {

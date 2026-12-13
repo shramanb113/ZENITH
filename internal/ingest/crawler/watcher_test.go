@@ -333,7 +333,7 @@ func TestWatcher_RemoveChunkedFile_UsesPrefixNotBareID(t *testing.T) {
 	if len(idx.prefixRemoved) != 1 {
 		t.Fatalf("expected 1 RemoveByIDPrefix call, got %d", len(idx.prefixRemoved))
 	}
-	want := absPath + "||"
+	want := absPath + "#"
 	if idx.prefixRemoved[0] != want {
 		t.Errorf("RemoveByIDPrefix called with %q, want %q", idx.prefixRemoved[0], want)
 	}
@@ -381,7 +381,7 @@ func TestWatcher_ReindexChunkedFile_ClearsOldChunksFirst(t *testing.T) {
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	if len(idx.prefixRemoved) != 1 || idx.prefixRemoved[0] != absPath+"||" {
+	if len(idx.prefixRemoved) != 1 || idx.prefixRemoved[0] != absPath+"#" {
 		t.Errorf("expected old chunks cleared by prefix before re-index, got %v", idx.prefixRemoved)
 	}
 }

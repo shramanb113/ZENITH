@@ -443,7 +443,7 @@ func (e *Engine) loadLocked(path string) error {
 	name, dims, m, err := readManifest(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			slog.Warn("No persistence file found, starting fresh", "path", path)
+			slog.Info("No persistence file found, starting fresh", "path", path)
 		}
 		return err
 	}

@@ -604,23 +604,29 @@ func (e *Engine) embedDocs(ctx context.Context, docs []BatchDoc) [][]float32 {
 // when a watched file is deleted (a plain Remove(docID) would be a no-op,
 // since no chunk ID equals docID exactly).
 func (e *Engine) RemoveByIDPrefix(ctx context.Context, prefix string) (int, error) {
-	e.mu.RLock()
-	e.inverted.RLock()
-	var ids []string
-	e.eachDocTerms(func(id uint64, _ func(string) bool) {
-		if orig := e.origID(id); strings.HasPrefix(orig, prefix) {
-			ids = append(ids, orig)
-		}
-	})
-	e.inverted.RUnlock()
-	e.mu.RUnlock()
-
+	ids := e.IDsWithPrefix(prefix)
 	for _, id := range ids {
 		if err := e.Remove(ctx, id); err != nil {
 			return len(ids), fmt.Errorf("index: remove %q: %w", id, err)
 		}
 	}
 	return len(ids), nil
+}
+
+// IDsWithPrefix lists the original ids of live documents that start with
+// prefix, in no particular order.
+func (e *Engine) IDsWithPrefix(prefix string) []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	e.inverted.RLock()
+	defer e.inverted.RUnlock()
+	var ids []string
+	e.eachDocTerms(func(id uint64, _ func(string) bool) {
+		if orig := e.origID(id); strings.HasPrefix(orig, prefix) {
+			ids = append(ids, orig)
+		}
+	})
+	return ids
 }
 
 // Remove deletes all index entries for originalID.

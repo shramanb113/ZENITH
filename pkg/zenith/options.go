@@ -9,6 +9,7 @@ import (
 )
 
 type options struct {
+	readOnly bool
 	embedder           Embedder
 	bm25Only           bool
 	requireSemantic    bool
@@ -446,4 +447,15 @@ func SnapshotOptions(opts ...Option) (optionsSnapshot, error) {
 		QueryCacheSemanticThreshold: o.queryCacheSemanticThreshold,
 		ANNThresholdBandPct:         o.annThresholdBandPct,
 	}, nil
+}
+
+// WithReadOnly opens an existing index for searching only. It takes no lock,
+// reads the last checkpoint (it does not replay a writer's pending log), changes
+// no file, and makes every write return ErrReadOnly. Use it for tools that
+// must keep working while a server or watcher has the index open.
+func WithReadOnly() Option {
+	return func(o *options) error {
+		o.readOnly = true
+		return nil
+	}
 }

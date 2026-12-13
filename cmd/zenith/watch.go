@@ -11,8 +11,6 @@ import (
 	"github.com/shramanb113/ZENITH/internal/serve/autostart"
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
-	imageindexer "github.com/shramanb113/ZENITH/internal/ingest/image"
-	"github.com/shramanb113/ZENITH/internal/ingest/pdf"
 	"github.com/shramanb113/ZENITH/internal/ingest/watchlist"
 	"github.com/spf13/cobra"
 )
@@ -128,24 +126,19 @@ var watchStartCmd = &cobra.Command{
 			return nil
 		}
 
-		engine, _, alog, teardown, err := buildEngine(true, true)
+		db, alog, teardown, err := buildDB()
 		if err != nil {
 			return fmt.Errorf("engine init: %w", err)
 		}
 		defer teardown()
 
-		w, err := crawler.NewWatcher(engine, alog)
+		w, err := crawler.NewWatcher(dbIndexer{db: db}, alog)
 		if err != nil {
 			return err
 		}
 		defer w.Close()
 
-		pi := pdf.NewIndexer(engine, alog)
-		w.RegisterFileIndexer(".pdf", pi.WithAttrs(nil))
-		ii := imageindexer.NewIndexer(engine, alog)
-		for _, ext := range []string{".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".tif"} {
-			w.RegisterFileIndexer(ext, ii)
-		}
+		registerFileIndexers(w, dbFileIndexer{db: db, log: alog})
 
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -195,24 +188,19 @@ Use 'zenith watch add' + 'zenith watch start' for persistent watching.`,
 			return fmt.Errorf("not a directory: %s", dir)
 		}
 
-		engine, _, alog, teardown, err := buildEngine(true, true)
+		db, alog, teardown, err := buildDB()
 		if err != nil {
 			return fmt.Errorf("engine init: %w", err)
 		}
 		defer teardown()
 
-		w, err := crawler.NewWatcher(engine, alog)
+		w, err := crawler.NewWatcher(dbIndexer{db: db}, alog)
 		if err != nil {
 			return err
 		}
 		defer w.Close()
 
-		pi := pdf.NewIndexer(engine, alog)
-		w.RegisterFileIndexer(".pdf", pi.WithAttrs(nil))
-		ii := imageindexer.NewIndexer(engine, alog)
-		for _, ext := range []string{".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".tif"} {
-			w.RegisterFileIndexer(ext, ii)
-		}
+		registerFileIndexers(w, dbFileIndexer{db: db, log: alog})
 
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

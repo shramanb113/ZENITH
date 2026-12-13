@@ -49,6 +49,9 @@ func (db *DB) RemoveBatch(ctx context.Context, ids []string) (err error) {
 	if db.closed.Load() {
 		return ErrClosed
 	}
+	if db.opts.readOnly {
+		return ErrReadOnly
+	}
 
 	if db.docWAL != nil {
 		recs := make([]*wal.Record, len(ids))
@@ -66,4 +69,31 @@ func (db *DB) RemoveBatch(ctx context.Context, ids []string) (err error) {
 	}
 	db.checkpointIfWALTooLarge()
 	return nil
+}
+
+// RemoveByPrefix deletes every document whose id starts with prefix, as one
+// atomic batch, and returns how many it removed. It exists for files stored as
+// several chunk documents ("<file>#p1#c0", ...): dropping the file means
+// dropping all of them. An empty prefix is refused, since it would match
+// everything.
+func (db *DB) RemoveByPrefix(ctx context.Context, prefix string) (int, error) {
+	if db == nil {
+		return 0, errors.New("zenith: RemoveByPrefix called on nil DB")
+	}
+	if prefix == "" {
+		return 0, fmt.Errorf("%w: empty prefix would remove every document", ErrInvalidOption)
+	}
+	if db.closed.Load() {
+		return 0, ErrClosed
+	}
+	db.mu.RLock()
+	ids := db.engine.IDsWithPrefix(prefix)
+	db.mu.RUnlock()
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	if err := db.RemoveBatch(ctx, ids); err != nil {
+		return 0, err
+	}
+	return len(ids), nil
 }

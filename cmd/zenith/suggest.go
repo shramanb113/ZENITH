@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -22,14 +23,13 @@ ranked by how often they occur.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		setupLogger()
-		engine, _, _, teardown, err := buildEngine(true, false)
+		db, _, teardown, err := buildDB(zenith.WithReadOnly())
 		if err != nil {
 			return fmt.Errorf("engine init: %w", err)
 		}
-		// Read-only — skip the save on exit.
-		_ = teardown
+		defer teardown()
 
-		terms, err := engine.Suggest(args[0], suggestFlags.max)
+		terms, err := db.Suggest(args[0], suggestFlags.max)
 		if err != nil {
 			return fmt.Errorf("suggest: %w", err)
 		}

@@ -24,7 +24,7 @@ type Indexer interface {
 // PrefixRemover is implemented by indexers that can remove every document
 // whose ID starts with a prefix in one call (index.Engine.RemoveByIDPrefix).
 // A FileIndexer (PDF, image) stores one document per chunk as
-// "<docID>||p<page>||c<chunk>||...", not one document at id == docID, so a
+// "<docID>#p<page>#c<chunk>", not one document at id == docID, so a
 // plain Remove(docID) is a no-op for that file's content: the Watcher checks
 // for this interface to clean up chunked files correctly instead.
 type PrefixRemover interface {
@@ -39,7 +39,7 @@ type FileIndexer interface {
 
 // chunkIDPrefix is the prefix every chunk ID a FileIndexer writes for docID
 // starts with (see internal/ingest/pdf and internal/ingest/image's Index methods).
-func chunkIDPrefix(docID string) string { return docID + "||" }
+func chunkIDPrefix(docID string) string { return docID + "#" }
 
 // Watcher walks a directory tree, indexes every supported file, then keeps
 // the index current by watching for fsnotify events (create, write, rename,
@@ -308,7 +308,7 @@ func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 // removeFile removes a deleted/renamed-away file's indexed content. For a
 // plain-text file (added as a single document at id == absPath) that is an
 // ordinary Remove. For a chunked file (ext has a registered FileIndexer) the
-// actual document IDs are "<absPath>||p...||c...", so a plain Remove(absPath)
+// actual document IDs are "<absPath>#p...#c...", so a plain Remove(absPath)
 // would be a silent no-op — it removes by prefix instead, when the indexer
 // supports it (see PrefixRemover).
 func (w *Watcher) removeFile(ctx context.Context, absPath, ext string) error {

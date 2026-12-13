@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"os/signal"
 	"syscall"
 	"time"
@@ -93,12 +92,11 @@ moment of a kill are still lost, same as any other crash-safe system.`,
 			cliFlags.model = modelFromIndex(cliFlags.dbPath)
 		}
 		alog := activitylog.Open()
-		emb, _ := resolveEmbedder(nil, alog)
+		emb, _ := resolveEmbedder(alog)
 
 		// Pebble's only job here is the embedding cache; documents are made
 		// durable by the library's own write-ahead log.
-		cacheDir := filepath.Join(filepath.Dir(effectiveStorageDir()), "embcache")
-		cache, cerr := storage.OpenEmbeddingCache(cacheDir)
+		cache, cerr := storage.OpenEmbeddingCache(embedCacheDir())
 		if cerr != nil {
 			slog.Warn("embedding cache unavailable; continuing without it", "error", cerr)
 		} else if pc, ok := emb.(embedding.PersistentCacheSetter); ok {

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 	"github.com/spf13/cobra"
 )
 
@@ -87,7 +88,8 @@ func runTxnAdd(cmd *cobra.Command, args []string) error {
 	}
 	defer f.Close()
 
-	var docs []index.BatchDoc
+	docs := map[string]string{}
+	docAttrs := map[string]zenith.Attrs{}
 	scanner := bufio.NewScanner(f)
 	// bufio.Scanner's default max token size is 64KiB, which a realistic
 	// document (not just its JSON wrapper) can easily exceed — the default
@@ -115,7 +117,10 @@ func runTxnAdd(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return fmt.Errorf("%s: line %d: %w", txnAddFlags.file, lineNo, err)
 		}
-		docs = append(docs, index.BatchDoc{ID: jd.ID, Text: jd.Text, Attrs: attrs})
+		docs[jd.ID] = jd.Text
+		if len(attrs) > 0 {
+			docAttrs[jd.ID] = zenith.Attrs(index.AttrsToAny(attrs))
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		// scanner.Scan() already returned false for the line that failed
@@ -126,13 +131,13 @@ func runTxnAdd(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("%s: no documents found", txnAddFlags.file)
 	}
 
-	engine, storageEng, _, teardown, err := buildEngine(true, true)
+	db, _, teardown, err := buildDB()
 	if err != nil {
 		return err
 	}
 	defer teardown()
 
-	if err := engine.AddTransaction(context.Background(), docs, storageEng.NewTxn()); err != nil {
+	if err := db.AddTransactionWithAttrs(context.Background(), docs, docAttrs); err != nil {
 		return fmt.Errorf("AddTransaction: %w", err)
 	}
 	fmt.Printf("Added %d documents atomically.\n", len(docs))
@@ -159,13 +164,13 @@ func runTxnRemove(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--ids contained no non-empty IDs")
 	}
 
-	engine, storageEng, _, teardown, err := buildEngine(true, true)
+	db, _, teardown, err := buildDB()
 	if err != nil {
 		return err
 	}
 	defer teardown()
 
-	if err := engine.RemoveBatch(context.Background(), ids, storageEng.NewTxn()); err != nil {
+	if err := db.RemoveBatch(context.Background(), ids); err != nil {
 		return fmt.Errorf("RemoveBatch: %w", err)
 	}
 	fmt.Printf("Removed %d documents atomically.\n", len(ids))
