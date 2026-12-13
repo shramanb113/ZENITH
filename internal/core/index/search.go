@@ -218,18 +218,27 @@ func (e *Engine) SearchFilteredWeighted(ctx context.Context, query string, f *Fi
 	// popular query a spurious context.Canceled/DeadlineExceeded error too.
 	// Each caller still honors its own ctx below by racing it against the
 	// shared result instead of blocking on it unconditionally.
+	//
+	// The result is cached inside the shared computation, before the group
+	// releases the key: a caller arriving just after it finishes then finds the
+	// cache filled, instead of finding neither the cache nor a flight to join
+	// and computing the same query again.
 	ch := e.searchSF.DoChan(key, func() (any, error) {
-		return e.searchUncached(context.WithoutCancel(ctx), query, f, w)
+		shared := context.WithoutCancel(ctx)
+		entry, err := e.searchUncached(shared, query, f, w)
+		if err != nil {
+			return entry, err
+		}
+		entry.BucketKey = bucket
+		e.cache.Set(shared, key, entry)
+		return entry, nil
 	})
 	select {
 	case res := <-ch:
 		if res.Err != nil {
 			return nil, res.Err
 		}
-		entry := res.Val.(cacheResult)
-		entry.BucketKey = bucket
-		e.cache.Set(ctx, key, entry)
-		return cloneResponses(entry.Results), nil
+		return cloneResponses(res.Val.(cacheResult).Results), nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
