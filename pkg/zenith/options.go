@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shramanb113/ZENITH/internal/index"
+	"github.com/shramanb113/ZENITH/internal/core/index"
 )
 
 type options struct {
@@ -345,7 +345,7 @@ func WithQueryCacheRedisAddr(addr string) Option {
 
 // WithQueryCacheNamespace prefixes every query-cache key, so a Redis L2
 // shared by multiple DBs doesn't let one's cached results collide with
-// another's. internal/collections.Manager sets this automatically per
+// another's. internal/serve/collections.Manager sets this automatically per
 // collection; set it explicitly only when sharing Redis across your own
 // multiple processes outside collections.
 func WithQueryCacheNamespace(ns string) Option {
@@ -389,10 +389,10 @@ func WithANNThresholdBand(pct float64) Option {
 }
 
 // WithQueryCacheObserver installs o to receive this DB's query-cache
-// hit/miss events (see internal/index.CacheObserver). Unset (default) means
+// hit/miss events (see internal/core/index.CacheObserver). Unset (default) means
 // no observer — the engine's own no-op default applies, so this call has no
 // effect on behavior, only observability. Internal callers that already
-// build on an engine directly (internal/collections, internal/sidecar) use
+// build on an engine directly (internal/serve/collections, internal/serve/sidecar) use
 // this to get the same metrics.NewQueryCacheObserver() wiring that
 // cmd/zenith/engine.go and cmd/server/main.go apply to a raw --db engine,
 // since zenith.Open gives them no other seam to reach the engine after
@@ -405,7 +405,7 @@ func WithQueryCacheObserver(o index.CacheObserver) Option {
 }
 
 // optionsSnapshot exposes an options value's fields for cross-package tests
-// (internal/collections) that need to verify a []Option slice's effect
+// (internal/serve/collections) that need to verify a []Option slice's effect
 // without a real Open call. Test-only; not part of the supported API.
 type optionsSnapshot struct {
 	QueryCacheNamespace         string
@@ -418,7 +418,7 @@ type optionsSnapshot struct {
 
 // SnapshotOptions applies opts to a fresh default options value and returns
 // the fields relevant to query-cache namespacing. Exported for
-// internal/collections' tests only.
+// internal/serve/collections' tests only.
 func SnapshotOptions(opts ...Option) (optionsSnapshot, error) {
 	o := defaultOptions()
 	for _, fn := range opts {

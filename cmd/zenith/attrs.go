@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shramanb113/ZENITH/internal/index"
+	"github.com/shramanb113/ZENITH/internal/core/index"
 )
 
 // Attribute and filter flags shared by `zenith index --attr` and

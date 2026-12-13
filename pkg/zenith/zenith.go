@@ -31,21 +31,21 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/shramanb113/ZENITH/internal/analysis"
-	"github.com/shramanb113/ZENITH/internal/config"
-	"github.com/shramanb113/ZENITH/internal/embedding"
-	"github.com/shramanb113/ZENITH/internal/index"
-	"github.com/shramanb113/ZENITH/internal/localembedder"
-	"github.com/shramanb113/ZENITH/internal/ranking"
-	"github.com/shramanb113/ZENITH/internal/reranker"
-	"github.com/shramanb113/ZENITH/internal/storage/wal"
+	"github.com/shramanb113/ZENITH/internal/core/analysis"
+	"github.com/shramanb113/ZENITH/internal/core/config"
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
+	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
+	"github.com/shramanb113/ZENITH/internal/core/ranking"
+	"github.com/shramanb113/ZENITH/internal/ai/reranker"
+	"github.com/shramanb113/ZENITH/internal/store/storage/wal"
 )
 
 const maxIDBytes = 512
 
 // estimatedBytesPerDoc approximates per-document heap cost (postings,
 // BK-tree, BM25 state, vectors) for WithMemoryLimit. Derived from TestScale's
-// 1M-doc run (internal/index/scale_test.go, see bench/BENCHMARK.md): Go heap
+// 1M-doc run (internal/core/index/scale_test.go, see bench/BENCHMARK.md): Go heap
 // in use 1,575MB after ingesting 1,000,000 docs ≈ 1.6KB/doc. Superseded the
 // older ~11KB/doc figure (1,127MB / 100,000 docs from the MS MARCO hybrid
 // benchmark), which measured a HeapAlloc delta at 10x smaller scale, so fixed

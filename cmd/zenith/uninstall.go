@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/shramanb113/ZENITH/internal/autostart"
+	"github.com/shramanb113/ZENITH/internal/serve/autostart"
 )
 
 // Seams replaced in tests so they never touch the real OS autostart entry,

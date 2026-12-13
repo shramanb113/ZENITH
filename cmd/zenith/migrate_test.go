@@ -10,16 +10,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/analysis"
-	"github.com/shramanb113/ZENITH/internal/config"
-	"github.com/shramanb113/ZENITH/internal/index"
-	"github.com/shramanb113/ZENITH/internal/localembedder"
-	"github.com/shramanb113/ZENITH/internal/ranking"
+	"github.com/shramanb113/ZENITH/internal/core/analysis"
+	"github.com/shramanb113/ZENITH/internal/core/config"
+	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
+	"github.com/shramanb113/ZENITH/internal/core/ranking"
 )
 
 // goldenV5 is a real format-5 index written by the previous release's library
-// (see internal/index/testdata/README.md).
-const goldenV5 = "../../internal/index/testdata/golden-v5/golden.db"
+// (see internal/core/index/testdata/README.md).
+const goldenV5 = "../../internal/core/index/testdata/golden-v5/golden.db"
 
 func copyFile(t *testing.T, src, dst string) {
 	t.Helper()

@@ -51,7 +51,7 @@ ZENITH is a library. It compiles into your binary and runs in your process. Same
 
 > **ZENITH is to search what SQLite is to databases — zero dependencies, embeds in your app, ships in your binary.**
 
-See [DECISIONS.md](./DECISIONS.md) for the full architectural and strategic reasoning.
+See [design/DECISIONS.md](design/DECISIONS.md) for the full architectural and strategic reasoning.
 
 ---
 
@@ -137,7 +137,7 @@ No `zenith setup` required. That command existed in v1 to install the Python emb
 
 ### Upgrading an existing index (on-disk format change)
 
-The index is now a small manifest (`zenith.db`) plus memory-mapped, immutable segment files next to it (`zenith.db.seg-000001`, …): opening is fast regardless of size, most of the index lives in the OS page cache rather than the Go heap, and saving writes only what changed. See [FORMAT.md](./FORMAT.md) for the layout and the compatibility policy.
+The index is now a small manifest (`zenith.db`) plus memory-mapped, immutable segment files next to it (`zenith.db.seg-000001`, …): opening is fast regardless of size, most of the index lives in the OS page cache rather than the Go heap, and saving writes only what changed. See [design/FORMAT.md](design/FORMAT.md) for the layout and the compatibility policy.
 
 An index written by an older release is **refused with a clear error, never overwritten or misread**, until you convert it:
 
@@ -275,9 +275,9 @@ zenith index ~/multilingual-notes --model labse
 zenith search "capital of France" --model labse   # matches a French-language passage
 ```
 
-`labse` is cross-lingual: an English query can match a passage written in French, German, Spanish, Hindi, Japanese, Chinese, or Arabic. It reconstructs the real sentence-transformers pipeline (CLS pool -> trained `2_Dense` projection -> normalize), not a raw-CLS approximation. `distiluse-multilingual` (`zenith models pull distiluse-multilingual`) is a smaller alternative — DistilBERT-based, knowledge-distilled for cross-lingual similarity, 50+ languages — with comparable measured quality on the benchmark below. Both are evaluated by `internal/index/multilingual_beir_test.go` (`ZENITH_MODEL_EVAL=1 go test ./internal/index -run TestMultilingualBEIR -v`): real nDCG@10/Recall@10 against a small hand-curated 7-language fixture set, not a dot-product similarity check. Honest result: fr/de/es/hi/ar score a clean nDCG@10 of 1.0 for both models; ja and zh score lower (nDCG@10 roughly 0.70–0.84) even after fixing CJK word-segmentation (below) — this is smoke-scale evidence, not BEIR/MIRACL-rigor benchmarking. Each multilingual model needs its own index — `labse` is 768-dim, `distiluse-multilingual` is 512-dim, and neither can share a database with the 384-dim default models.
+`labse` is cross-lingual: an English query can match a passage written in French, German, Spanish, Hindi, Japanese, Chinese, or Arabic. It reconstructs the real sentence-transformers pipeline (CLS pool -> trained `2_Dense` projection -> normalize), not a raw-CLS approximation. `distiluse-multilingual` (`zenith models pull distiluse-multilingual`) is a smaller alternative — DistilBERT-based, knowledge-distilled for cross-lingual similarity, 50+ languages — with comparable measured quality on the benchmark below. Both are evaluated by `internal/core/index/multilingual_beir_test.go` (`ZENITH_MODEL_EVAL=1 go test ./internal/core/index -run TestMultilingualBEIR -v`): real nDCG@10/Recall@10 against a small hand-curated 7-language fixture set, not a dot-product similarity check. Honest result: fr/de/es/hi/ar score a clean nDCG@10 of 1.0 for both models; ja and zh score lower (nDCG@10 roughly 0.70–0.84) even after fixing CJK word-segmentation (below) — this is smoke-scale evidence, not BEIR/MIRACL-rigor benchmarking. Each multilingual model needs its own index — `labse` is 768-dim, `distiluse-multilingual` is 512-dim, and neither can share a database with the 384-dim default models.
 
-**CJK word segmentation.** Chinese, Japanese, and Korean text has no whitespace between words, unlike every other script ZENITH's analyzer handles. `internal/analysis/segment.go` now splits Han/Hiragana/Katakana/Hangul characters one span per character instead of treating a whole sentence as one oversized token — the same fallback general-purpose search engines without a dictionary segmenter use (no segmentation library is in `go.mod`; adding one wasn't in scope). This measurably improved the Chinese benchmark score above (Recall@10 0.83 -> 1.0). Thai (and any other script needing real dictionary segmentation) remains a known, documented gap.
+**CJK word segmentation.** Chinese, Japanese, and Korean text has no whitespace between words, unlike every other script ZENITH's analyzer handles. `internal/core/analysis/segment.go` now splits Han/Hiragana/Katakana/Hangul characters one span per character instead of treating a whole sentence as one oversized token — the same fallback general-purpose search engines without a dictionary segmenter use (no segmentation library is in `go.mod`; adding one wasn't in scope). This measurably improved the Chinese benchmark score above (Recall@10 0.83 -> 1.0). Thai (and any other script needing real dictionary segmentation) remains a known, documented gap.
 
 ### Use Ollama instead
 
@@ -506,7 +506,7 @@ Every document mutation (`index`, `watch`, `serve`, `txn add/remove`) is durably
 
 ## Storage Engine
 
-`internal/storage.Engine` is a thin wrapper around [Pebble](https://github.com/cockroachdb/pebble) — CockroachDB's embedded LSM key-value store — for both `cmd/server`'s and `cmd/zenith`'s raw-engine (`--db`) path. Pebble owns its own WAL, memtable, SSTables, and compaction; nothing here reimplements that.
+`internal/store/storage.Engine` is a thin wrapper around [Pebble](https://github.com/cockroachdb/pebble) — CockroachDB's embedded LSM key-value store — for both `cmd/server`'s and `cmd/zenith`'s raw-engine (`--db`) path. Pebble owns its own WAL, memtable, SSTables, and compaction; nothing here reimplements that.
 
 | Component | Implementation | Status |
 |---|---|---|
@@ -534,11 +534,11 @@ zenith storage prune --db my.db              # save + prune on demand, mid-sessi
 
 **Lexical:** inverted index with BM25 and TF-IDF scoring, Porter2 stemming, edge n-grams, phonetic matching (Soundex), synonym expansion.
 
-**Fuzzy:** a Levenshtein automaton walking the FST (cost proportional to the matches, not the vocabulary). The allowed edit distance scales with word length — 2–3 letter words match exactly, 4–5 letters tolerate one edit, longer words two (`FuzzyMaxDist`, `FuzzyByLength` in `internal/config/config.go`). A fixed distance of 2 on every word made short words match hundreds of unrelated terms; on MS MARCO the length rule (with a cap on very common prefixes) cut median lexical latency from 201 ms to 43 ms with Recall@10 unchanged (0.830) and typo-query recall no worse (0.550 → 0.553).
+**Fuzzy:** a Levenshtein automaton walking the FST (cost proportional to the matches, not the vocabulary). The allowed edit distance scales with word length — 2–3 letter words match exactly, 4–5 letters tolerate one edit, longer words two (`FuzzyMaxDist`, `FuzzyByLength` in `internal/core/config/config.go`). A fixed distance of 2 on every word made short words match hundreds of unrelated terms; on MS MARCO the length rule (with a cap on very common prefixes) cut median lexical latency from 201 ms to 43 ms with Recall@10 unchanged (0.830) and typo-query recall no worse (0.550 → 0.553).
 
 **Semantic:** `gte-small` (384-dim, selectable) via ONNX Runtime, running in-process. Vector cosine similarity stored as float16 to halve memory. Embedding failures are non-fatal — engine degrades to lexical-only.
 
-**Ranking:** Reciprocal Rank Fusion (RRF, k=20, tuned on MS MARCO dev) merges all result lists. BM25 tiebreaker when RRF scores are within epsilon. All weights tunable in `internal/config/config.go`.
+**Ranking:** Reciprocal Rank Fusion (RRF, k=20, tuned on MS MARCO dev) merges all result lists. BM25 tiebreaker when RRF scores are within epsilon. All weights tunable in `internal/core/config/config.go`.
 
 ---
 
@@ -651,7 +651,7 @@ configured defaults or affect any other concurrent search:
   vector-list weight, the phonetic match weight, and the RRF `k` constant for one call.
   Pass `0` for any argument to keep that weight's engine default
   (`VectorWeight` 2.0, `PhoneticWeight` 0.3, `RRFConstant` 20.0 by default — see
-  `internal/config.DefaultConfig`). Not exposed over gRPC.
+  `internal/core/config.DefaultConfig`). Not exposed over gRPC.
   ```go
   // Lean harder on semantic similarity for this one query, without changing
   // every other search's behavior.
@@ -690,7 +690,7 @@ zenith index --db my.db ~/docs && zenith search --db my.db --query-cache-size 50
 zenith search --query-cache-size 0 "kubernetes oom"      # disable the cache for this process
 ```
 
-From Go: `zenith.WithQueryCacheSize(n)` at `Open` time (0 disables it). `internal/collections.Manager`
+From Go: `zenith.WithQueryCacheSize(n)` at `Open` time (0 disables it). `internal/serve/collections.Manager`
 gives every collection its own cache automatically — nothing to configure for the HTTP server's
 persistent-collections path.
 
@@ -715,7 +715,7 @@ lets one tenant's cached results leak into another's.
   code path on different runs — predictable-behavior trade-off, so it's off unless you ask
   for it.
 
-See [DECISIONS.md](./DECISIONS.md) for why generation-in-key invalidation was chosen over
+See [design/DECISIONS.md](design/DECISIONS.md) for why generation-in-key invalidation was chosen over
 active invalidation, and why each opt-in feature trades a guarantee the base cache keeps.
 
 ---
@@ -804,7 +804,7 @@ ZENITH/
 
 ## Configuration
 
-All tunable parameters live in `internal/config/config.go`.
+All tunable parameters live in `internal/core/config/config.go`.
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -849,7 +849,7 @@ Prometheus metrics (done, `--metrics-addr`); OpenTelemetry traces (planned, ROAD
 
 ZENITH is built in public. Issues and PRs are open.
 
-Every component has a clear boundary and a reason to exist. See [DECISIONS.md](./DECISIONS.md) for the full architectural and strategic reasoning behind every major choice.
+Every component has a clear boundary and a reason to exist. See [design/DECISIONS.md](design/DECISIONS.md) for the full architectural and strategic reasoning behind every major choice.
 
 ---
 
@@ -1010,8 +1010,8 @@ similarity regardless of topic, which matched the 0.08–0.14 scores observed he
 guess at a pooling strategy, `sentence-transformers/LaBSE`'s own module config was checked
 directly: `1_Pooling/config.json` confirms CLS pooling is correct, and the actual missing piece
 is `2_Dense` — a small (2.4 MB) trained `Linear(768,768)+Tanh` projection saved separately from
-the base model. `Spec.DenseURL` (`internal/modelspec`) now fetches it via `zenith models pull
-labse` and `internal/localembedder` applies it after CLS pooling, reconstructing the real
+the base model. `Spec.DenseURL` (`internal/ai/modelspec`) now fetches it via `zenith models pull
+labse` and `internal/ai/localembedder` applies it after CLS pooling, reconstructing the real
 sentence-transformers pipeline instead of approximating it. This closed the anisotropy problem
 for same-language retrieval: `TestMultilingualSmoke`'s correct-passage similarity scores went
 from compressed near-threshold values to a properly spread 0.32–0.72 across all five languages.

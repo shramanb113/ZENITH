@@ -10,12 +10,12 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/fsx"
+	"github.com/shramanb113/ZENITH/internal/store/fsx"
 )
 
 // Power-loss and disk-full tests at the DB level: the WAL, its rotation at a
 // checkpoint, the engine's flush and the archive cleanup together. See
-// internal/index/powerloss_test.go for the model; here the acknowledgement point
+// internal/core/index/powerloss_test.go for the model; here the acknowledgement point
 // is a returned Add/Delete (the WAL fsync), and a checkpoint is interleaved
 // with writes exactly as the background checkpoint interleaves them.
 

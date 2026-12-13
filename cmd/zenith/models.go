@@ -13,7 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/shramanb113/ZENITH/internal/localembedder"
+	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
 )
 
 // modelsDir is where `zenith models pull` installs non-bundled models.

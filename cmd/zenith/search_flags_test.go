@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/index"
+	"github.com/shramanb113/ZENITH/internal/core/index"
 )
 
 func TestParseAttrs_ArraySyntax(t *testing.T) {

@@ -1,7 +1,7 @@
 package main
 
 // Tool surface exposed to MCP clients: four small, well-documented tools
-// backed directly by internal/collections.Manager (no HTTP hop — this
+// backed directly by internal/serve/collections.Manager (no HTTP hop — this
 // binary embeds the collection engine in-process, matching ZENITH's
 // "zero-infra" pitch: there is no separate `zenith serve` to run first).
 
@@ -13,7 +13,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/shramanb113/ZENITH/internal/collections"
+	"github.com/shramanb113/ZENITH/internal/serve/collections"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 

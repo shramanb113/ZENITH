@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/localembedder"
+	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
 )
 
 func TestPullVisualFiles_DownloadsAllFourFilesWithExpectedNames(t *testing.T) {

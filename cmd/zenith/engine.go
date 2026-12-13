@@ -12,15 +12,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shramanb113/ZENITH/internal/activitylog"
-	"github.com/shramanb113/ZENITH/internal/analysis"
-	"github.com/shramanb113/ZENITH/internal/config"
-	"github.com/shramanb113/ZENITH/internal/embedding"
-	"github.com/shramanb113/ZENITH/internal/index"
-	"github.com/shramanb113/ZENITH/internal/localembedder"
-	"github.com/shramanb113/ZENITH/internal/metrics"
-	"github.com/shramanb113/ZENITH/internal/ranking"
-	"github.com/shramanb113/ZENITH/internal/storage"
+	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
+	"github.com/shramanb113/ZENITH/internal/core/analysis"
+	"github.com/shramanb113/ZENITH/internal/core/config"
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
+	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
+	"github.com/shramanb113/ZENITH/internal/serve/metrics"
+	"github.com/shramanb113/ZENITH/internal/core/ranking"
+	"github.com/shramanb113/ZENITH/internal/store/storage"
 )
 
 // cliFlags holds the flag values shared across all commands.

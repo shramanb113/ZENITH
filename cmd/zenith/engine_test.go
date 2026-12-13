@@ -92,12 +92,12 @@ func TestBuildEngine_IndexSurvivesSaveLoadCycle(t *testing.T) {
 }
 
 // fakeOllamaServer returns an httptest.Server mimicking Ollama's
-// /api/embeddings endpoint closely enough for internal/embedding.OllamaEmbedder:
+// /api/embeddings endpoint closely enough for internal/ai/embedding.OllamaEmbedder:
 // it decodes {"model","prompt"} and replies {"embedding":[...]} with a
 // deterministic, text-dependent 384-float vector (384 to match the
 // "all-minilm" case OllamaEmbedder.Dimensions() recognizes) and always
 // succeeds — the fakeVectorEmbedder pattern already used by
-// internal/embedding/cache_test.go, reached over real HTTP so this test can
+// internal/ai/embedding/cache_test.go, reached over real HTTP so this test can
 // drive the real --embedder ollama path through buildEngine and get a real
 // (non-nil, deterministic) vector without any network dependency.
 func fakeOllamaServer(calls *atomic.Int64) *httptest.Server {

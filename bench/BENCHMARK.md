@@ -38,7 +38,7 @@
 
 ### 2026-06-11 fusion fix — Recall@10 0.812 → 0.906
 
-Instrumentation (`internal/index/msmarco_diag_test.go`, 6,980 queries with all ground truths indexed) showed the dense vector list alone reached Recall@10 **0.947** while the shipping equal-weight RRF (k=60) fusion scored **0.918** — fusion was subtracting value. The BM25 lexical list (0.803 standalone) was strong enough to veto dense wins: lexically-popular wrong answers appearing in both lists accumulated two reciprocal-rank contributions and displaced correct dense answers from the top-10.
+Instrumentation (`internal/core/index/msmarco_diag_test.go`, 6,980 queries with all ground truths indexed) showed the dense vector list alone reached Recall@10 **0.947** while the shipping equal-weight RRF (k=60) fusion scored **0.918** — fusion was subtracting value. The BM25 lexical list (0.803 standalone) was strong enough to veto dense wins: lexically-popular wrong answers appearing in both lists accumulated two reciprocal-rank contributions and displaced correct dense answers from the top-10.
 
 The fix is weighted RRF — `score(d) = 1.0/(k + rank_lex) + 2.0/(k + rank_vec)` with k=20 — chosen from the interior of a broad plateau (k 10–30 × wVec 1.5–3.0 all ≥ 0.952 on the 6,980-query grid; peak 0.960). Fused now beats dense-only (0.960 vs 0.947): the lexical list rescues dense misses instead of vetoing dense wins. Constants live in `config.DefaultConfig()` (`RRFConstant`, `VectorWeight`); full analysis in `DECISIONS.md`.
 
@@ -208,7 +208,7 @@ Neither engine supports semantic retrieval. If your queries are keyword-exact ("
 
 ## 1M-document scale test (2026-10-08)
 
-**Harness:** `TestScale` (`internal/index/scale_test.go`), `ZENITH_SCALE=1 go test ./internal/index -run 'TestScale$' -v -timeout 20000s`. Text is real — the first 1,000,000 MS MARCO passages. Vectors are synthetic (clustered unit vectors, real 384-dim) rather than real ONNX embeddings, so the ANN graph has realistic structure and the vector path has realistic cost, but no claim is made about semantic quality at this scale — real-embedding quality is covered separately by `TestBEIR`/`TestMSMARCOAblation` at 100k. Run took 4,229.5s (~70.5 min) total, Windows 11, amd64.
+**Harness:** `TestScale` (`internal/core/index/scale_test.go`), `ZENITH_SCALE=1 go test ./internal/core/index -run 'TestScale$' -v -timeout 20000s`. Text is real — the first 1,000,000 MS MARCO passages. Vectors are synthetic (clustered unit vectors, real 384-dim) rather than real ONNX embeddings, so the ANN graph has realistic structure and the vector path has realistic cost, but no claim is made about semantic quality at this scale — real-embedding quality is covered separately by `TestBEIR`/`TestMSMARCOAblation` at 100k. Run took 4,229.5s (~70.5 min) total, Windows 11, amd64.
 
 **Ingest:**
 
@@ -249,7 +249,7 @@ Ingest rate declines from 378 → 336 docs/s as segment count grows between comp
 
 ## Fresh 100k-doc hybrid re-run with real embeddings (2026-10-08)
 
-**Harness:** `TestMSMARCOHybrid` (`internal/index/msmarco_hybrid_test.go`), `CGO_ENABLED=1 ZENITH_MSMARCO_HYBRID=1 ZENITH_MODEL=gte-small ZENITH_MSMARCO_QUERIES=1000 go test ./internal/index -run 'TestMSMARCOHybrid$' -v -timeout 3600s`. Run against a brand-new index cache path (no reuse of any previously-built index), so every document was re-embedded from scratch with the real `gte-small` ONNX model under everything shipped since the June 2026 baseline below — filters, per-query weight overrides, array attributes, sort-by-attribute, the hybrid-fusion shortcut, singleflight cache de-dup, overlapped query embedding. Windows 11, amd64. Total time 1,887.9s (~31.5 min).
+**Harness:** `TestMSMARCOHybrid` (`internal/core/index/msmarco_hybrid_test.go`), `CGO_ENABLED=1 ZENITH_MSMARCO_HYBRID=1 ZENITH_MODEL=gte-small ZENITH_MSMARCO_QUERIES=1000 go test ./internal/core/index -run 'TestMSMARCOHybrid$' -v -timeout 3600s`. Run against a brand-new index cache path (no reuse of any previously-built index), so every document was re-embedded from scratch with the real `gte-small` ONNX model under everything shipped since the June 2026 baseline below — filters, per-query weight overrides, array attributes, sort-by-attribute, the hybrid-fusion shortcut, singleflight cache de-dup, overlapped query embedding. Windows 11, amd64. Total time 1,887.9s (~31.5 min).
 
 **Ingest:** 107,399 docs in 21m54s (~82 docs/s with real embedding cost — much slower than the 1M synthetic-vector run above, since every document pays a real ONNX inference here). Compacted to 1 segment in 2.79s.
 

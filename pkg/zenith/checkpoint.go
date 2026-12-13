@@ -8,14 +8,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shramanb113/ZENITH/internal/fsx"
-	"github.com/shramanb113/ZENITH/internal/storage/wal"
+	"github.com/shramanb113/ZENITH/internal/store/fsx"
+	"github.com/shramanb113/ZENITH/internal/store/storage/wal"
 )
 
 // Checkpoints do not stall searches or writes.
 //
 // A checkpoint has two halves. The first, under db.mu, is O(1): the engine
-// freezes the documents added so far (see internal/index/frozen.go) and the WAL
+// freezes the documents added so far (see internal/core/index/frozen.go) and the WAL
 // is cut at the same instant — the journal up to the cut becomes an archive
 // `<db>.wal.old-NNNNNN`, and a fresh empty journal takes over. The second half
 // runs with no lock: the engine writes and syncs the frozen documents as a

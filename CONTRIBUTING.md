@@ -17,7 +17,7 @@ compiler (`CGO_ENABLED=1`; MinGW-w64 on Windows, gcc/clang elsewhere):
 ```bash
 go run scripts/download_assets.go            # fetches model + onnxruntime for your OS
 CGO_ENABLED=1 go test ./...
-CGO_ENABLED=1 go test -race ./internal/index/ ./internal/ann/ ./internal/segment/
+CGO_ENABLED=1 go test -race ./internal/core/index/ ./internal/core/ann/ ./internal/core/segment/
 ```
 
 Both legs matter and both run in CI: **the lexical-only (no CGo) build is a
@@ -25,18 +25,18 @@ supported, first-class mode**, not a fallback to be left broken.
 
 ## Where things live
 
-Read `CLAUDE.md` (architecture in one page) and `DECISIONS.md` (why). Briefly:
+Read `CLAUDE.md` (architecture in one page) and `design/DECISIONS.md` (why). Briefly:
 
 | Path | What |
 |------|------|
 | `pkg/zenith` | the public embedded API |
-| `internal/index` | the search engine: lexical + vector passes, rank fusion, persistence |
-| `internal/segment` | the immutable memory-mapped segment file format |
-| `internal/ann` | HNSW vector index |
-| `internal/analysis`, `internal/ranking` | tokenising, fuzzy/phonetic, BM25, RRF |
-| `internal/localembedder`, `internal/modelspec` | in-process ONNX embedder and the model registry |
+| `internal/core/index` | the search engine: lexical + vector passes, rank fusion, persistence |
+| `internal/core/segment` | the immutable memory-mapped segment file format |
+| `internal/core/ann` | HNSW vector index |
+| `internal/core/analysis`, `internal/core/ranking` | tokenising, fuzzy/phonetic, BM25, RRF |
+| `internal/ai/localembedder`, `internal/ai/modelspec` | in-process ONNX embedder and the model registry |
 | `cmd/zenith`, `cmd/server` | CLI and gRPC server |
-| `FORMAT.md` | the on-disk format and compatibility policy |
+| `design/FORMAT.md` | the on-disk format and compatibility policy |
 
 ## Before you open a PR
 
@@ -44,10 +44,10 @@ Read `CLAUDE.md` (architecture in one page) and `DECISIONS.md` (why). Briefly:
 2. Add a test. Bug fixes need a test that fails without the fix. Prefer
    behaviour tests over tests that mirror the implementation.
 3. Run the suite in both modes (`CGO_ENABLED=0` and `=1`).
-4. If you touch the on-disk format, read `FORMAT.md` first: format changes
+4. If you touch the on-disk format, read `design/FORMAT.md` first: format changes
    need a migration from the previous version and a golden-file test.
 5. If you touch ranking or the lexical pass, say what happened to Recall@10 and
-   latency. `ZENITH_MSMARCO_LEX=1 go test ./internal/index -run TestMSMARCOLexicalLatency -v`
+   latency. `ZENITH_MSMARCO_LEX=1 go test ./internal/core/index -run TestMSMARCOLexicalLatency -v`
    measures both on real MS MARCO (`cd bench && go run ./cmd/fetch` downloads it
    once). "Faster" without a recall number is not an accepted claim here.
 
@@ -56,8 +56,8 @@ Read `CLAUDE.md` (architecture in one page) and `DECISIONS.md` (why). Briefly:
 Pulled from `ROADMAP.md`; each is self-contained:
 
 - **Filter surface area**: expose attribute filters on the gRPC/HTTP/CLI surfaces
-  (the library has them). `internal/index/attrs.go` has the predicate model.
-- **A model for another language**: the registry (`internal/modelspec`) only lists
+  (the library has them). `internal/core/index/attrs.go` has the predicate model.
+- **A model for another language**: the registry (`internal/ai/modelspec`) only lists
   models that share the BERT-uncased vocabulary. A SentencePiece tokenizer would
   unlock multilingual models.
 - **Windows/Linux arm64 release builds**: `release.yml` builds amd64 and darwin

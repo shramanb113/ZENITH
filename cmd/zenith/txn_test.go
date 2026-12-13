@@ -12,7 +12,7 @@ import (
 // the CLI's JSONL/--ids input to index.Engine.AddTransaction/RemoveBatch —
 // not the all-or-nothing atomicity guarantee itself, which is already
 // proven directly against AddTransaction/RemoveBatch at the index.Engine
-// unit level (internal/index/transaction_test.go:
+// unit level (internal/core/index/transaction_test.go:
 // TestAddTransaction_CommitFailureAppliesNothing,
 // TestRemoveBatch_AllRemovedAfterCommit) and isn't realistically
 // re-triggerable from the CLI surface (it requires a Pebble commit

@@ -4,12 +4,12 @@ import (
 	"context"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/analysis"
-	"github.com/shramanb113/ZENITH/internal/config"
-	"github.com/shramanb113/ZENITH/internal/embedding"
-	"github.com/shramanb113/ZENITH/internal/index"
-	"github.com/shramanb113/ZENITH/internal/ranking"
-	storage "github.com/shramanb113/ZENITH/internal/storage"
+	"github.com/shramanb113/ZENITH/internal/core/analysis"
+	"github.com/shramanb113/ZENITH/internal/core/config"
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
+	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/core/ranking"
+	storage "github.com/shramanb113/ZENITH/internal/store/storage"
 )
 
 // TestRealStorageTxnSatisfiesIndexTxn proves *storage.Txn really satisfies

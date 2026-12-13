@@ -4,7 +4,7 @@
 // queries evaluable, against the official benchmark's 32-query denominator.
 //
 // ZENITH's BM25 lexical list measures 0.803 Recall@10 on this corpus
-// (internal/index/msmarco_diag_test.go); this command produces the directly
+// (internal/core/index/msmarco_diag_test.go); this command produces the directly
 // comparable numbers for the competition.
 //
 // Usage: go run ./cmd/lexdiag [--cache=.cache]

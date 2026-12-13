@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/shramanb113/ZENITH/internal/index"
+	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/spf13/cobra"
 )
 

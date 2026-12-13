@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/collections"
-	"github.com/shramanb113/ZENITH/internal/embedding"
+	"github.com/shramanb113/ZENITH/internal/serve/collections"
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 )
 
 // newTestServer builds a server backed by a real collections.Manager

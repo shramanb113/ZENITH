@@ -3,14 +3,14 @@
 // client — Claude Code, Claude Desktop, Cursor, or anything else that
 // speaks MCP over stdio.
 //
-// It embeds internal/collections.Manager directly: there is no separate
+// It embeds internal/serve/collections.Manager directly: there is no separate
 // `zenith serve` process to run first and no network hop. Point an MCP
 // client at this binary and it gets four tools — list_collections,
 // search_collection, upsert_document, get_document — backed by durable,
 // on-disk collections under --collections-dir (default
 // ~/.zenith/mcp-collections). This is the "zero infra" version of the
-// collections API from CLAUDE.md's internal/sidecar section: the same
-// Manager internal/sidecar's HTTP routes wrap, used in-process instead.
+// collections API from CLAUDE.md's internal/serve/sidecar section: the same
+// Manager internal/serve/sidecar's HTTP routes wrap, used in-process instead.
 //
 // Usage (manual):
 //
@@ -44,9 +44,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/shramanb113/ZENITH/internal/collections"
-	"github.com/shramanb113/ZENITH/internal/embedding"
-	"github.com/shramanb113/ZENITH/internal/localembedder"
+	"github.com/shramanb113/ZENITH/internal/serve/collections"
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
+	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 

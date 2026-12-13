@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shramanb113/ZENITH/internal/index"
-	"github.com/shramanb113/ZENITH/internal/reranker"
+	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/ai/reranker"
 	"github.com/spf13/cobra"
 )
 

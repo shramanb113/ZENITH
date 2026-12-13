@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/shramanb113/ZENITH/internal/autostart"
+	"github.com/shramanb113/ZENITH/internal/serve/autostart"
 )
 
 var installFlags struct {

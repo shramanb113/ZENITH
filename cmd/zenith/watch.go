@@ -8,12 +8,12 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/shramanb113/ZENITH/internal/autostart"
-	"github.com/shramanb113/ZENITH/internal/crawler"
-	"github.com/shramanb113/ZENITH/internal/fileindex"
-	imageindexer "github.com/shramanb113/ZENITH/internal/image"
-	"github.com/shramanb113/ZENITH/internal/pdf"
-	"github.com/shramanb113/ZENITH/internal/watchlist"
+	"github.com/shramanb113/ZENITH/internal/serve/autostart"
+	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
+	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
+	imageindexer "github.com/shramanb113/ZENITH/internal/ingest/image"
+	"github.com/shramanb113/ZENITH/internal/ingest/pdf"
+	"github.com/shramanb113/ZENITH/internal/ingest/watchlist"
 	"github.com/spf13/cobra"
 )
 

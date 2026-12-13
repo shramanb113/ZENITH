@@ -8,7 +8,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/storage/wal"
+	"github.com/shramanb113/ZENITH/internal/store/storage/wal"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 

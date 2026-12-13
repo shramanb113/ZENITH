@@ -7,7 +7,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/shramanb113/ZENITH/internal/index"
+	"github.com/shramanb113/ZENITH/internal/core/index"
 )
 
 // Attrs is the metadata attached to a document via AddWithAttrs. Values must
@@ -19,7 +19,7 @@ type Attrs map[string]any
 var ErrInvalidAttrs = errors.New("zenith: invalid attributes: keys must be non-empty and values a string, bool or number")
 
 // toAttrValue is index.AttrValueFromAny with the error wrapped in
-// ErrInvalidAttrs (the conversion itself lives in internal/index so that the
+// ErrInvalidAttrs (the conversion itself lives in internal/core/index so that the
 // CLI's JSONL input and this package share one implementation).
 func toAttrValue(v any) (index.AttrValue, error) {
 	av, err := index.AttrValueFromAny(v)
@@ -120,7 +120,7 @@ func (f Filter) JSON() ([]byte, error) {
 
 // Matches reports whether attrs satisfies f, testing them directly instead
 // of through Search's candidate-set narrowing. Useful for a caller (such as
-// internal/sidecar's Chroma-compatibility shim) that already has one
+// internal/serve/sidecar's Chroma-compatibility shim) that already has one
 // document's attrs in hand from some other lookup and needs to apply the
 // same filter semantics Search would. The zero Filter (no condition built)
 // matches everything, same as an empty And().
@@ -137,7 +137,7 @@ func (f Filter) Matches(attrs Attrs) bool {
 
 func noneSpec() *index.FilterSpec { return &index.FilterSpec{Op: "none"} }
 
-// anyMatchZ mirrors internal/index/filterspec.go's anyMatch: this package
+// anyMatchZ mirrors internal/core/index/filterspec.go's anyMatch: this package
 // builds its own predicates directly (not by calling index.FilterSpec.
 // predicate()), so it needs its own copy of the same "any element matches"
 // rule for an array-valued attribute. attrEqual replaces a direct == on

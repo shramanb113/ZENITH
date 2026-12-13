@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/localembedder"
+	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 

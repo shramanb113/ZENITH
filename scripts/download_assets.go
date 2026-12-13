@@ -1,16 +1,16 @@
 //go:build ignore
 
 // Run via: go run scripts/download_assets.go [-model <id>]
-// (or go generate ./internal/localembedder/...)
+// (or go generate ./internal/ai/localembedder/...)
 //
 // Downloads the ONNX embedding model and the platform-specific onnxruntime
-// shared library into internal/localembedder/assets/, and records which model it
+// shared library into internal/ai/localembedder/assets/, and records which model it
 // fetched in assets/model.id (the index-file identity is derived from that file,
 // so the binary and the indexes it writes cannot disagree about the model).
 // The model/runtime files are gitignored and must be present before a CGO build.
 //
 //	-model <id>   registered model to bundle (default: the registry default;
-//	              see internal/modelspec)
+//	              see internal/ai/modelspec)
 //	-list         print the registered models and exit
 
 package main
@@ -29,7 +29,7 @@ import (
 	goruntime "runtime"
 	"strings"
 
-	"github.com/shramanb113/ZENITH/internal/modelspec"
+	"github.com/shramanb113/ZENITH/internal/ai/modelspec"
 )
 
 const ortVersion = "1.25.0"
@@ -46,14 +46,14 @@ const ortVersion = "1.25.0"
 // shipping Intel macOS, or drop it if ZENITH drops Intel macOS support.
 const ortVersionDarwinAmd64 = "1.23.0"
 
-// assetsDir resolves to internal/localembedder/assets/ relative to the
+// assetsDir resolves to internal/ai/localembedder/assets/ relative to the
 // repository root, regardless of which directory go generate is called from.
 func assetsPath() string {
 	_, file, _, _ := goruntime.Caller(0)
 	// file = .../ZENITH/scripts/download_assets.go
 	// go up one level from scripts/ to reach the repo root
 	root := filepath.Dir(filepath.Dir(file))
-	return filepath.Join(root, "internal", "localembedder", "assets")
+	return filepath.Join(root, "internal", "ai", "localembedder", "assets")
 }
 
 type ortRelease struct {

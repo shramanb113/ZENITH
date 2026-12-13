@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/fsx"
+	"github.com/shramanb113/ZENITH/internal/store/fsx"
 )
 
 // A multi-document transaction is all-or-nothing across a power cut: after

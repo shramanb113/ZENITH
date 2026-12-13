@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shramanb113/ZENITH/internal/index"
+	"github.com/shramanb113/ZENITH/internal/core/index"
 )
 
 type fakeDBCacheObserver struct {
@@ -116,7 +116,7 @@ func TestWithQueryCacheRedisAddrAndNamespace_Applied(t *testing.T) {
 		t.Fatalf("QueryCacheNamespace = %q, want %q", got, "tenant-1")
 	}
 	// Redis addr itself is exercised against a real/fake Redis in
-	// internal/querycache's own tests (Task 2) and internal/collections'
+	// internal/core/querycache's own tests (Task 2) and internal/serve/collections'
 	// (Task 13) — this only confirms the Option reaches Config.
 }
 

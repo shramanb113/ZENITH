@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/autostart"
+	"github.com/shramanb113/ZENITH/internal/serve/autostart"
 )
 
 func TestRunUninstall_CancelledOnNo(t *testing.T) {

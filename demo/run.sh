@@ -3,7 +3,7 @@
 # out-of-domain semantic search, metadata filtering, OCR'd images, a
 # multilingual model, reranking, and crash recovery — all against the real
 # CLI/gRPC engine (never the in-memory HTTP namespace sidecar, which has no
-# persistence by design: see CLAUDE.md / internal/sidecar).
+# persistence by design: see CLAUDE.md / internal/serve/sidecar).
 #
 # Usage: ./demo/run.sh
 set -euo pipefail

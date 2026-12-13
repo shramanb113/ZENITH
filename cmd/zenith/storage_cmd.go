@@ -3,8 +3,8 @@ package main
 import (
 	"fmt"
 
-	"github.com/shramanb113/ZENITH/internal/index"
-	"github.com/shramanb113/ZENITH/internal/storage"
+	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/store/storage"
 	"github.com/spf13/cobra"
 )
 

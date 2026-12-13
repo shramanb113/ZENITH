@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/storage"
+	"github.com/shramanb113/ZENITH/internal/store/storage"
 )
 
 func TestStorageInspectCmd_FindsJournaledDoc(t *testing.T) {

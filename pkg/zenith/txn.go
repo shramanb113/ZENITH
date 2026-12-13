@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/shramanb113/ZENITH/internal/storage/wal"
+	"github.com/shramanb113/ZENITH/internal/store/storage/wal"
 )
 
 // AddTransaction indexes every document in docs or none of them.

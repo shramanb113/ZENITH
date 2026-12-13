@@ -18,8 +18,8 @@ import (
 )
 
 // Client is a thin HTTP client for a running ZENITH sidecar's persistent
-// collections API (internal/sidecar's /v1/collections/* routes, documented
-// in CLAUDE.md under "internal/sidecar"). It is the supported way for an
+// collections API (internal/serve/sidecar's /v1/collections/* routes, documented
+// in CLAUDE.md under "internal/serve/sidecar"). It is the supported way for an
 // out-of-process application — in any language, but this is the Go
 // convenience wrapper — to talk to ZENITH over the network instead of
 // linking this package's embedded DB directly.
@@ -61,7 +61,7 @@ func NewClient(baseURL, apiKey string, opts ...ClientOption) *Client {
 
 // APIError is returned for any non-2xx response from the sidecar. Code is
 // the machine-readable error code from the JSON error body (see colErrBody
-// in internal/sidecar/collections_http.go), e.g. "not_found",
+// in internal/serve/sidecar/collections_http.go), e.g. "not_found",
 // "quota_exceeded", "invalid_request", "unauthorized".
 type APIError struct {
 	StatusCode int
@@ -130,7 +130,7 @@ func (c *Client) do(req *http.Request, out any) error {
 }
 
 // CollectionInfo is a point-in-time snapshot of one collection's state, the
-// same shape as internal/collections.Info.
+// same shape as internal/serve/collections.Info.
 type CollectionInfo struct {
 	ID            string    `json:"id"`
 	Embedder      string    `json:"embedder"`
@@ -344,9 +344,9 @@ type SearchResult struct {
 }
 
 // collectionSearchRequest is the wire shape of POST .../search, matching
-// the request struct decoded in internal/sidecar/collections_http.go's
+// the request struct decoded in internal/serve/sidecar/collections_http.go's
 // searchCollection (queries/limit/min_semantic/filter) plus the shared
-// searchExtras fields from internal/sidecar/search_opts.go (offset,
+// searchExtras fields from internal/serve/sidecar/search_opts.go (offset,
 // weights, sort, facets) — both namespace and collection search accept all
 // of these; this client only talks to the collection endpoint.
 type collectionSearchRequest struct {

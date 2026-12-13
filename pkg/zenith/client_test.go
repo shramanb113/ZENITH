@@ -1,8 +1,8 @@
 package zenith_test
 
 // This file is an external test package (zenith_test, not zenith) on
-// purpose: internal/sidecar imports pkg/zenith, so a white-box test that
-// imports internal/sidecar from inside package zenith would be an import
+// purpose: internal/serve/sidecar imports pkg/zenith, so a white-box test that
+// imports internal/serve/sidecar from inside package zenith would be an import
 // cycle. zenith_test is a distinct package from zenith, so no cycle exists.
 
 import (
@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/collections"
-	"github.com/shramanb113/ZENITH/internal/embedding"
-	"github.com/shramanb113/ZENITH/internal/sidecar"
+	"github.com/shramanb113/ZENITH/internal/serve/collections"
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
+	"github.com/shramanb113/ZENITH/internal/serve/sidecar"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -277,19 +277,19 @@ func TestClient_IngestFile_PDF(t *testing.T) {
 		t.Fatalf("CreateCollection: %v", err)
 	}
 
-	res, err := c.IngestFile(ctx, "docs", "report1", filepath.Join("..", "..", "internal", "pdf", "testdata", "multipage.pdf"),
+	res, err := c.IngestFile(ctx, "docs", "report1", filepath.Join("..", "..", "internal", "ingest", "pdf", "testdata", "multipage.pdf"),
 		zenith.Attrs{"tenant": "acme"})
 	if err != nil {
 		t.Fatalf("IngestFile: %v", err)
 	}
 	// multipage.pdf: page 1 has 301 words (2 overlapping chunks), page 2 has
-	// 46 (1 more) — same fixture internal/pdf's own test uses.
+	// 46 (1 more) — same fixture internal/ingest/pdf's own test uses.
 	if res.New < 3 || res.DocCount < 3 {
 		t.Fatalf("IngestFile: got %+v, want >= 3 new chunks", res)
 	}
 
 	// "word0000" is the first word of page 1 and appears nowhere else in the
-	// fixture, so it uniquely identifies chunk p1/c0 (internal/pdf's own
+	// fixture, so it uniquely identifies chunk p1/c0 (internal/ingest/pdf's own
 	// TestIndex_RealPDF_ChunkBBoxesArePlausible relies on the same word).
 	results, err := c.Search(ctx, "docs", []zenith.SearchQuery{{ID: "q1", Text: "word0000"}})
 	if err != nil {

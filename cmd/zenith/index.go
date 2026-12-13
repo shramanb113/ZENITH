@@ -8,11 +8,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shramanb113/ZENITH/internal/crawler"
-	"github.com/shramanb113/ZENITH/internal/fileindex"
-	"github.com/shramanb113/ZENITH/internal/index"
-	imageindexer "github.com/shramanb113/ZENITH/internal/image"
-	"github.com/shramanb113/ZENITH/internal/pdf"
+	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
+	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
+	"github.com/shramanb113/ZENITH/internal/core/index"
+	imageindexer "github.com/shramanb113/ZENITH/internal/ingest/image"
+	"github.com/shramanb113/ZENITH/internal/ingest/pdf"
 	"github.com/spf13/cobra"
 )
 

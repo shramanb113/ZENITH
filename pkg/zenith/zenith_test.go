@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/storage/wal"
+	"github.com/shramanb113/ZENITH/internal/store/storage/wal"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -632,7 +632,7 @@ func slicesEqual(a, b []string) bool {
 // Regression test: the RRF ranker's internal candidate cap used to be
 // hardcoded to 10 regardless of the caller's requested limit, so Limit(n)
 // for n > 10 silently still returned at most 10 results. See
-// internal/config.Config.MaxResults, which now sets a generous internal
+// internal/core/config.Config.MaxResults, which now sets a generous internal
 // candidate cap decoupled from the user-facing limit.
 func TestSearch_LimitAboveTen(t *testing.T) {
 	db := openMem(t)
