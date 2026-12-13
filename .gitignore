@@ -18,3 +18,4 @@ bindings/python/build/
 bindings/python/*.egg-info/
 bindings/python/zenith/_lib/
 __pycache__/
+demo/.pdf_cache/
