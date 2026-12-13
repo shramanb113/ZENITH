@@ -14,13 +14,16 @@ export interface OpenOptions {
 /** `relevance` (0-1) is how likely the hit truly answers the query; `score` only ranks hits against each other. */
 export interface Hit { id: string; score: number; relevance: number; text: string; attrs: Attrs | null }
 export interface SearchOptions { limit?: number; filter?: object; /** hide hits less relevant than this (0-1) */ minRelevance?: number }
-export interface RetrieveOptions { maxTokens?: number; diversity?: number; filter?: object }
+export interface RetrieveOptions { maxTokens?: number; diversity?: number; filter?: object; /** passages less relevant than this are left out (default 0.3; negative keeps every candidate) */ minRelevance?: number }
+export type BatchDoc = [id: string, text: string] | [id: string, text: string, attrs: Attrs] | { id: string; text: string; attrs?: Attrs };
 export interface Citation { n: number; id: string; source: string; attrs: Attrs | null }
 export interface Context { context: string; citations: Citation[]; tokens: number; truncated: boolean }
 
 export class Database {
   constructor(file?: string | URL, options?: OpenOptions);
   add(id: string, text: string, attrs?: Attrs): void;
+  /** Store many documents at once, all or nothing; far faster than add() in a loop. Returns how many were stored. */
+  addMany(docs: Iterable<BatchDoc>): number;
   delete(id: string): void;
   get(id: string): { id: string; text: string; attrs: Attrs | null };
   search(query: string, options?: SearchOptions): Hit[];

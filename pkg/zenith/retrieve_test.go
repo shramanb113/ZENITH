@@ -89,3 +89,55 @@ func TestRetrieve_NoMatchIsAnEmptyContextNotAnError(t *testing.T) {
 		t.Fatalf("expected empty context, got %+v", pc)
 	}
 }
+
+func TestRetrieve_DropsPassagesThatDoNotAnswer(t *testing.T) {
+	db, err := Open(":memory:", WithBM25Only())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	for id, text := range map[string]string{
+		"refunds":    "Refund policy: customers may return items within thirty days for a full refund.",
+		"postgres":   "PostgreSQL is a relational database with strong transaction guarantees.",
+		"accounting": "Contact Smith in accounting about the quarterly invoice.",
+	} {
+		if err := db.Add(ctx, id, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pc, err := db.Retrieve(ctx, "what is the refund window", RetrieveOptions{MaxTokens: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pc.Citations) != 1 || pc.Citations[0].Source != "refunds" {
+		t.Fatalf("only the refund policy answers the question; got citations %+v", pc.Citations)
+	}
+
+	// An unanswerable question yields an empty context, not the least-bad guesses.
+	pc, err = db.Retrieve(ctx, "best pizza recipe", RetrieveOptions{MaxTokens: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pc.Citations) != 0 || pc.Text != "" {
+		t.Fatalf("nothing answers this; got %q", pc.Text)
+	}
+
+	// The threshold is the caller's to move: "refund window" only half-matches
+	// the policy (relevance about 0.4), so a strict bar drops it and -1 keeps it.
+	strict, err := db.Retrieve(ctx, "refund window", RetrieveOptions{MaxTokens: 500, MinRelevance: 0.9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(strict.Citations) != 0 {
+		t.Fatalf("a half-matched passage must not pass a 0.9 bar, got %+v", strict.Citations)
+	}
+	all, err := db.Retrieve(ctx, "refund window", RetrieveOptions{MaxTokens: 500, MinRelevance: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Citations) != 1 {
+		t.Fatalf("MinRelevance -1 keeps every candidate, got %+v", all.Citations)
+	}
+}

@@ -1,6 +1,10 @@
 package zenith
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/shramanb113/ZENITH/internal/core/index"
+)
 
 var (
 	ErrClosed              = errors.New("zenith: DB is closed")
@@ -15,6 +19,9 @@ var (
 	// ErrReadOnly is returned by every write on a DB opened with WithReadOnly.
 	ErrReadOnly            = errors.New("zenith: DB is open read-only")
 	ErrInvalidOption       = errors.New("zenith: invalid option value")
+	// ErrInvalidFilter is returned when a filter expression is malformed (an
+	// unknown operator, a missing field, too deep or too large).
+	ErrInvalidFilter       = index.ErrInvalidFilter
 	ErrIndexFull           = errors.New("zenith: index has reached the configured memory limit")
 	ErrIncompatibleVersion = errors.New("zenith: index file uses an older on-disk format — convert it with `zenith migrate <file>` (or zenith.Migrate), or delete it and re-index")
 	ErrEmbedderMismatch    = errors.New("zenith: index file was written with a different embedder — delete it and re-index, or reopen with the original embedder")

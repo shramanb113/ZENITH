@@ -40,6 +40,12 @@ type RetrieveOptions struct {
 	// opening. 0 means the default (150 words, or less for a small MaxTokens); a
 	// negative value keeps whole documents.
 	PassageWords int
+	// MinRelevance drops candidate passages whose Relevance (0 to 1, as on
+	// Result) is below it, so text that does not answer the query never reaches
+	// the prompt. 0 means the default, 0.3, which is deliberately looser than
+	// the 0.5 suggested for Search: a model can ignore a weak passage but cannot
+	// use one that was dropped. A negative value keeps every candidate.
+	MinRelevance float64
 }
 
 // Retrieve searches like Search, then turns the hits into prompt material:
@@ -78,6 +84,9 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 			ro.PassageWords = max(w, 20)
 		}
 	}
+	if ro.MinRelevance == 0 {
+		ro.MinRelevance = 0.3
+	}
 	if ro.DuplicateThreshold == 0 {
 		ro.DuplicateThreshold = 0.8
 	}
@@ -107,8 +116,22 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		raw = raw[:ro.Candidates]
 	}
 
+	var rel map[string]float64
+	if ro.MinRelevance > 0 && len(raw) > 0 {
+		ids := make([]string, len(raw))
+		for i, r := range raw {
+			ids[i] = r.ID
+		}
+		if rel, err = db.passageRelevance(ctx, query, so.indexFilter(), ids); err != nil {
+			return PromptContext{}, err
+		}
+	}
+
 	hits := make([]retrieval.Hit, 0, len(raw))
 	for _, r := range raw {
+		if rel != nil && rel[r.ID] < ro.MinRelevance {
+			continue
+		}
 		text, ok := db.engine.GetText(r.ID)
 		if !ok {
 			continue

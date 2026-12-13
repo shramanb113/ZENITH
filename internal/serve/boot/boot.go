@@ -6,10 +6,17 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/shramanb113/ZENITH/internal/store/legacyimport"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
+
+// LiveCheckpoint is how often a long-running writer (serve, watch) saves its
+// index so that a read-only reader in another process, such as `zenith search`
+// run while it is up, sees what was indexed no more than this long ago. A
+// checkpoint with nothing new to save costs nothing.
+const LiveCheckpoint = 10 * time.Second
 
 // Paths are the on-disk locations the server uses.
 type Paths struct {

@@ -369,20 +369,25 @@ func (w *Watcher) indexFile(ctx context.Context, path string) error {
 		return nil
 	}
 
-	text, err := ExtractText(path)
-	if err != nil {
+	// The file exists but can no longer be indexed (it was emptied, or became
+	// unreadable). Nothing else will notice, so drop the text its earlier
+	// version left behind rather than keep serving it.
+	failed := func(err error) error {
+		if rerr := w.indexer.Remove(ctx, absPath); rerr != nil {
+			slog.Warn("crawler: could not drop the stale document of an unindexable file", "path", absPath, "error", rerr)
+		}
 		if w.onFileError != nil {
 			w.onFileError(absPath, err)
 			return nil
 		}
 		return err
 	}
+	text, err := ExtractText(path)
+	if err != nil {
+		return failed(err)
+	}
 	if err := w.indexer.Add(ctx, absPath, text); err != nil {
-		if w.onFileError != nil {
-			w.onFileError(absPath, err)
-			return nil
-		}
-		return err
+		return failed(err)
 	}
 	w.logger.Log("INDEXED", absPath)
 	if w.afterFile != nil {

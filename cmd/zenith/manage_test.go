@@ -55,7 +55,7 @@ func TestPrune_RemovesEverythingWhoseFileIsGoneAndForgetsItsHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	hashes, _ := fileindex.Open(effectiveFileHashPath())
-	res, err := pruneIndex(context.Background(), db, hashes)
+	res, err := pruneIndex(context.Background(), db, hashes, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +68,32 @@ func TestPrune_RemovesEverythingWhoseFileIsGoneAndForgetsItsHash(t *testing.T) {
 	}
 	if hashes.IsUpToDate(drop) {
 		t.Error("the pruned file is still trusted by the hash cache")
+	}
+}
+
+func TestPrune_DryRunReportsButChangesNothing(t *testing.T) {
+	withTestCLIFlags(t)
+	docs := t.TempDir()
+	keep, drop := filepath.Join(docs, "keep.txt"), filepath.Join(docs, "drop.txt")
+	writeFile(t, keep, "kept body")
+	writeFile(t, drop, "dropped body")
+	runIndex(t, docs)
+	os.Remove(drop)
+
+	db, _, teardown, err := buildDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := pruneIndex(context.Background(), db, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	teardown()
+	if len(res.GoneSources) != 1 || res.GoneSources[0] != drop {
+		t.Fatalf("the preview must name the vanished file, got %+v", res)
+	}
+	if got := searchIDs(t, "body"); !got[drop] {
+		t.Fatal("a dry run removed documents")
 	}
 }
 

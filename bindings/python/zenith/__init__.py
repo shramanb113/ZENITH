@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 import os
 import weakref
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from . import _native
 from .errors import (
@@ -120,6 +120,32 @@ class Database:
         _native.call("add", handle=self._handle(), id=_text("id", id), text=_text("text", text),
                      attrs=_attrs(attrs))
 
+    def add_many(self, docs: Iterable[Any]) -> int:
+        """Store many documents at once, all or nothing, and far faster than ``add`` in a loop.
+
+        Each item is ``(id, text)``, ``(id, text, attrs_dict)`` or
+        ``{"id": ..., "text": ..., "attrs": {...}}``. Returns how many were stored.
+        """
+        batch = []
+        for i, d in enumerate(docs):
+            if isinstance(d, dict):
+                unknown = set(d) - {"id", "text", "attrs"}
+                if unknown:
+                    raise InvalidArgumentError(f"document {i}: unknown keys {sorted(unknown)}")
+                did, text, attrs = d.get("id"), d.get("text"), d.get("attrs")
+            elif isinstance(d, (list, tuple)) and len(d) in (2, 3):
+                did, text = d[0], d[1]
+                attrs = d[2] if len(d) == 3 else None
+            else:
+                raise InvalidArgumentError(
+                    f"document {i} must be (id, text), (id, text, attrs) or a dict, not {d!r:.60}")
+            if attrs is not None and not isinstance(attrs, dict):
+                raise InvalidArgumentError(f"document {i}: attrs must be a dict")
+            batch.append({"id": _text("id", did), "text": _text("text", text), "attrs": _attrs(attrs or {})})
+        if not batch:
+            return 0
+        return _native.call("add_many", handle=self._handle(), docs=batch)
+
     def delete(self, id: str) -> None:
         """Remove a document; a missing id is not an error."""
         _native.call("delete", handle=self._handle(), id=_text("id", id))
@@ -148,11 +174,19 @@ class Database:
         return _native.call("search", handle=self._handle(), query=_text("query", query), options=opts)
 
     def retrieve(self, query: str, max_tokens: int = 2000, diversity: float = 0.5,
-                 filter: Optional[dict] = None) -> Dict[str, Any]:
-        """Prompt-ready context: ``{"context", "citations", "tokens", "truncated"}``."""
+                 filter: Optional[dict] = None, min_relevance: float = 0.0) -> Dict[str, Any]:
+        """Prompt-ready context: ``{"context", "citations", "tokens", "truncated"}``.
+
+        Passages that do not answer the query are left out. ``min_relevance`` moves that
+        bar (0 = the default, 0.3; a negative number keeps every candidate).
+        """
         if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1:
             raise InvalidArgumentError("max_tokens must be a positive integer")
         opts: Dict[str, Any] = {"max_tokens": max_tokens, "diversity": float(diversity)}
+        if isinstance(min_relevance, bool) or not isinstance(min_relevance, (int, float)) or min_relevance > 1:
+            raise InvalidArgumentError("min_relevance must be a number up to 1")
+        if min_relevance:
+            opts["min_relevance"] = min_relevance
         if filter:
             opts["filter"] = filter
         return _native.call("retrieve", handle=self._handle(), query=_text("query", query), options=opts)

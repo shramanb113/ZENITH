@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/shramanb113/ZENITH/internal/serve/autostart"
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
 	"github.com/shramanb113/ZENITH/internal/ingest/watchlist"
+	"github.com/shramanb113/ZENITH/internal/serve/autostart"
+	"github.com/shramanb113/ZENITH/internal/serve/boot"
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 	"github.com/spf13/cobra"
 )
 
@@ -126,7 +128,7 @@ var watchStartCmd = &cobra.Command{
 			return nil
 		}
 
-		db, alog, teardown, err := buildDB()
+		db, alog, teardown, err := buildDB(zenith.WithCheckpointInterval(boot.LiveCheckpoint))
 		if err != nil {
 			return fmt.Errorf("engine init: %w", err)
 		}
@@ -191,7 +193,7 @@ Use 'zenith watch add' + 'zenith watch start' for persistent watching.`,
 			return fmt.Errorf("not a directory: %s", dir)
 		}
 
-		db, alog, teardown, err := buildDB()
+		db, alog, teardown, err := buildDB(zenith.WithCheckpointInterval(boot.LiveCheckpoint))
 		if err != nil {
 			return fmt.Errorf("engine init: %w", err)
 		}

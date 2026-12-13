@@ -58,3 +58,18 @@ The record of changes made since the last checkpoint. After a crash it is replay
 
 **Legacy journal**
 The old server's separate record of unsaved changes. A new server drains it into the index once, on its first start, and sets it aside.
+
+**Relevance**
+How likely a result truly answers the question, from 0 to 1. A keyword match, a typo or sound-alike match, or a meaning match well above the model's everyday similarity all raise it. Unlike a score, it does not depend on what else was found: a poor list stays poor.
+
+**Score**
+How a result ranks against the other results of the same search. The best result of any list scores highest, whether or not it is any good. Use relevance to decide whether to show it.
+
+**Source file**
+The file a document or chunk was made from. An index can be checked against the files it was built from.
+
+**Stale document**
+A document whose source file no longer exists. Pruning removes it; indexing a folder prunes automatically.
+
+**In sync**
+An index is in sync with a folder when it holds exactly the documents of the files currently there, no more and no fewer.

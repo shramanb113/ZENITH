@@ -81,6 +81,25 @@ class Database {
     native.call('add', { handle: this._handle(), id: text('id', id), text: text('text', body), attrs: attrs(a) });
   }
 
+  /** Store many documents at once, all or nothing. Items: [id, text], [id, text, attrs] or {id, text, attrs}. */
+  addMany(docs) {
+    const batch = [];
+    let i = 0;
+    for (const d of docs) {
+      let id, body, a;
+      if (Array.isArray(d) && (d.length === 2 || d.length === 3)) [id, body, a] = d;
+      else if (d && typeof d === 'object' && !Array.isArray(d)) {
+        const unknown = Object.keys(d).filter((k) => !['id', 'text', 'attrs'].includes(k));
+        if (unknown.length) throw new InvalidArgumentError(`document ${i}: unknown keys ${unknown.join(', ')}`);
+        ({ id, text: body, attrs: a } = d);
+      } else throw new InvalidArgumentError(`document ${i} must be [id, text], [id, text, attrs] or {id, text, attrs}`);
+      batch.push({ id: text('id', id), text: text('text', body), attrs: attrs(a) });
+      i++;
+    }
+    if (batch.length === 0) return 0;
+    return native.call('add_many', { handle: this._handle(), docs: batch });
+  }
+
   delete(id) { native.call('delete', { handle: this._handle(), id: text('id', id) }); }
 
   get(id) { return native.call('get', { handle: this._handle(), id: text('id', id) }); }
@@ -105,6 +124,10 @@ class Database {
       max_tokens: o.maxTokens === undefined ? 2000 : positiveInt('maxTokens', o.maxTokens),
       diversity: o.diversity === undefined ? 0.5 : Number(o.diversity),
     };
+    if (o.minRelevance !== undefined) {
+      if (typeof o.minRelevance !== 'number' || Number.isNaN(o.minRelevance) || o.minRelevance > 1) throw new InvalidArgumentError('minRelevance must be a number up to 1');
+      if (o.minRelevance !== 0) options.min_relevance = o.minRelevance;
+    }
     if (o.filter) options.filter = o.filter;
     return { handle: this._handle(), query: text('query', query), options };
   }

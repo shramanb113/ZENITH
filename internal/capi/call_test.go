@@ -2,6 +2,8 @@ package capi_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/shramanb113/ZENITH/internal/capi"
@@ -59,3 +61,58 @@ func TestCall_FailuresComeBackAsErrorsNeverCrashes(t *testing.T) {
 }
 
 func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+func TestCall_RetrieveHonoursMinRelevance(t *testing.T) {
+	h := open(t)
+	capi.Add(h, "refunds", "Refund policy: customers may return items within thirty days for a full refund.", "")
+	capi.Add(h, "pg", "PostgreSQL is a relational database with strong transaction guarantees.", "")
+	call := func(opts string) string {
+		return capi.Call("retrieve", fmt.Sprintf(`{"handle":%d,"query":"refund window","options":%s}`, h, opts))
+	}
+	// "refund window" half-matches the policy (relevance about 0.4).
+	if r := call(`{"max_tokens":200}`); !strings.Contains(r, `"id":"refunds"`) {
+		t.Fatalf("default keeps the half match: %s", r)
+	}
+	if r := call(`{"max_tokens":200,"min_relevance":0.9}`); strings.Contains(r, `"id":"refunds"`) {
+		t.Fatalf("a 0.9 bar must drop it: %s", r)
+	}
+	if r := call(`{"max_tokens":200,"min_relevance":-1}`); !strings.Contains(r, `"id":"refunds"`) {
+		t.Fatalf("-1 keeps everything: %s", r)
+	}
+}
+
+func TestCall_AddManyStoresEveryDocumentAtomically(t *testing.T) {
+	h := open(t)
+	r := capi.Call("add_many", fmt.Sprintf(`{"handle":%d,"docs":[
+		{"id":"a","text":"alpha beta","attrs":{"n":1}},
+		{"id":"b","text":"gamma delta"}]}`, h))
+	if !strings.Contains(r, `"ok":true`) {
+		t.Fatal(r)
+	}
+	if n, _ := capi.Count(h); n != 2 {
+		t.Fatalf("count = %d", n)
+	}
+	got, err := capi.Get(h, "a")
+	if err != nil || !strings.Contains(got, `"n":1`) {
+		t.Fatalf("attrs lost: %s %v", got, err)
+	}
+	// One bad document rejects the whole call; nothing is stored.
+	r = capi.Call("add_many", fmt.Sprintf(`{"handle":%d,"docs":[{"id":"c","text":"fine"},{"id":"","text":"no id"}]}`, h))
+	if strings.Contains(r, `"ok":true`) {
+		t.Fatalf("empty id must fail: %s", r)
+	}
+	if n, _ := capi.Count(h); n != 2 {
+		t.Fatalf("a failed batch must store nothing, count = %d", n)
+	}
+}
+
+func TestCall_MalformedFilterIsAnInvalidArgument(t *testing.T) {
+	h := open(t)
+	capi.Add(h, "a", "alpha", "")
+	for _, f := range []string{`{"op":"bogus"}`, `{"op":"eq"}`} {
+		r := capi.Call("search", fmt.Sprintf(`{"handle":%d,"query":"alpha","options":{"filter":%s}}`, h, f))
+		if !strings.Contains(r, `"code":"invalid_argument"`) {
+			t.Fatalf("filter %s should be invalid_argument, got %s", f, r)
+		}
+	}
+}

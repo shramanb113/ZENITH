@@ -2,6 +2,7 @@ package crawler_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -412,3 +413,32 @@ func TestWatcher_RemovePlainTextFile_StillUsesBareID(t *testing.T) {
 	}
 }
 
+
+// addRejectingIndexer refuses every Add, as the library does for an empty file.
+type addRejectingIndexer struct{ recordingIndexer }
+
+func (r *addRejectingIndexer) Add(context.Context, string, string) error {
+	return errors.New("zenith: document text is empty")
+}
+
+// A file that is emptied (or becomes unreadable) still exists, so nothing else
+// will ever remove its old text: the failed re-index must clear it.
+func TestWatcher_FileThatNoLongerIndexes_DropsItsOldDocument(t *testing.T) {
+	dir := t.TempDir()
+	writeTempFileAt(t, dir, "a.txt", "")
+	idx := &addRejectingIndexer{}
+	w, _ := crawler.NewWatcher(idx)
+	defer w.Close()
+	var reported []string
+	w.SetOnFileError(func(path string, _ error) { reported = append(reported, path) })
+
+	if err := w.IndexDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if len(reported) != 1 {
+		t.Fatalf("the failure should still be reported, got %v", reported)
+	}
+	if len(idx.removed) != 1 || filepath.Base(idx.removed[0]) != "a.txt" {
+		t.Fatalf("the stale document must be removed, removed=%v", idx.removed)
+	}
+}

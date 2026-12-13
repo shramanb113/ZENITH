@@ -172,6 +172,7 @@ func TestGRPC_IndexBatchAndDeleteBatch(t *testing.T) {
 		"empty id":    {{Id: "c", Data: "ok"}, {Id: "", Data: "x"}},
 		"empty data":  {{Id: "c", Data: "ok"}, {Id: "d", Data: ""}},
 		"bad attr":    {{Id: "c", Data: "ok", Attrs: map[string]*zenithproto.AttrValue{"": str("x")}}},
+		"reserved id": {{Id: "doc||p1", Data: "x"}}, // rejected by the library, not by this handler
 	} {
 		if _, err := s.IndexBatch(ctx, &zenithproto.IndexBatchRequest{Docs: docs}); codeOf(err) != codes.InvalidArgument {
 			t.Fatalf("%s: code = %v, want InvalidArgument", name, codeOf(err))

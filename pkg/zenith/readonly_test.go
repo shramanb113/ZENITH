@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 	"testing"
 
 	"github.com/shramanb113/ZENITH/pkg/zenith"
@@ -108,4 +109,37 @@ func itoa(n int64) string {
 		n /= 10
 	}
 	return s
+}
+
+// A long-running writer (watch, serve) must not be invisible to a reader in
+// another process: with a checkpoint interval, a read-only open sees what the
+// writer indexed within one interval, without the writer closing.
+func TestReadOnly_SeesALiveWritersDocumentsAfterItsCheckpointInterval(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for one 10s checkpoint interval")
+	}
+	path := filepath.Join(t.TempDir(), "live.db")
+	w, err := zenith.Open(path, zenith.WithBM25Only(), zenith.WithCheckpointInterval(10*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if err := w.Add(context.Background(), "note", "the zeppelin hangar opens at dawn"); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(25 * time.Second)
+	for time.Now().Before(deadline) {
+		r, err := zenith.Open(path, zenith.WithBM25Only(), zenith.WithReadOnly())
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, _ := r.Search(context.Background(), "zeppelin")
+		r.Close()
+		if len(res) == 1 && res[0].ID == "note" {
+			return
+		}
+		time.Sleep(2 * time.Second)
+	}
+	t.Fatal("a read-only reader never saw the live writer's document")
 }

@@ -97,18 +97,27 @@ func formatStatus(s statusInfo) string {
 
 // pruneIndex removes every document whose source file has vanished and forgets
 // those files in the content-hash cache.
-func pruneIndex(ctx context.Context, db *zenith.DB, hashes *fileindex.Index) (reconcile.Result, error) {
-	res, err := reconcile.SweepAll(ctx, db, pathExists)
+func pruneIndex(ctx context.Context, db *zenith.DB, hashes *fileindex.Index, dryRun bool) (reconcile.Result, error) {
+	var st reconcile.Store = db
+	if dryRun {
+		st = previewStore{db}
+	}
+	res, err := reconcile.SweepAll(ctx, st, pathExists)
 	if err != nil {
 		return res, err
 	}
-	if hashes != nil {
+	if hashes != nil && !dryRun {
 		for _, g := range res.GoneSources {
 			hashes.Remove(g)
 		}
 	}
 	return res, nil
 }
+
+// previewStore lets a sweep find what it would delete without deleting it.
+type previewStore struct{ *zenith.DB }
+
+func (previewStore) RemoveBatch(context.Context, []string) error { return nil }
 
 // removeTarget removes the document with id target and, when target is a file
 // path, every chunk of that file ("<target>#..."). It returns how many
@@ -186,6 +195,8 @@ var lsCmd = &cobra.Command{
 	},
 }
 
+var pruneFlags struct{ dryRun bool }
+
 var pruneCmd = &cobra.Command{
 	Use:   "prune",
 	Short: "Remove documents whose files no longer exist",
@@ -201,7 +212,7 @@ var pruneCmd = &cobra.Command{
 		if hashes != nil {
 			defer hashes.Save()
 		}
-		res, err := pruneIndex(context.Background(), db, hashes)
+		res, err := pruneIndex(context.Background(), db, hashes, pruneFlags.dryRun)
 		if err != nil {
 			return err
 		}
@@ -258,5 +269,6 @@ func init() {
 	for _, c := range []*cobra.Command{statusCmd, lsCmd, pruneCmd, rmCmd} {
 		addEngineFlags(c)
 	}
+	pruneCmd.Flags().BoolVar(&pruneFlags.dryRun, "dry-run", false, "Show what would be removed without removing anything")
 	lsCmd.Flags().BoolVar(&lsFlags.missing, "missing", false, "Only files that are no longer on disk")
 }

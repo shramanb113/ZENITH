@@ -32,7 +32,8 @@ func codeOf(err error) string {
 	case errors.Is(err, errNotFound):
 		return "not_found"
 	case errors.Is(err, errBadArg), errors.Is(err, zenith.ErrInvalidID), errors.Is(err, zenith.ErrIDTooLong),
-		errors.Is(err, zenith.ErrEmptyDocument), errors.Is(err, zenith.ErrInvalidOption), errors.Is(err, zenith.ErrInvalidAttrs):
+		errors.Is(err, zenith.ErrEmptyDocument), errors.Is(err, zenith.ErrInvalidOption), errors.Is(err, zenith.ErrInvalidAttrs),
+		errors.Is(err, zenith.ErrInvalidFilter):
 		return "invalid_argument"
 	case errors.Is(err, zenith.ErrLocked):
 		return "locked"

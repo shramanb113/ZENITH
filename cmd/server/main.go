@@ -55,7 +55,7 @@ func main() {
 		defer cache.Close()
 	}
 
-	opts := []zenith.Option{zenith.WithQueryCacheObserver(metrics.NewQueryCacheObserver())}
+	opts := []zenith.Option{zenith.WithQueryCacheObserver(metrics.NewQueryCacheObserver()), zenith.WithCheckpointInterval(boot.LiveCheckpoint)}
 	if emb, ok := buildEmbedder(cache); ok {
 		opts = append(opts, zenith.WithEmbedder(emb))
 	}

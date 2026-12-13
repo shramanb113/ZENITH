@@ -105,7 +105,8 @@ moment of a kill are still lost, same as any other crash-safe system.`,
 
 		db, _, err := boot.OpenDB(context.Background(), boot.Paths{
 			DB: cliFlags.dbPath, LegacyJournal: effectiveStorageDir(),
-		}, zenith.WithEmbedder(emb), zenith.WithQueryCacheObserver(metrics.NewQueryCacheObserver()))
+		}, zenith.WithEmbedder(emb), zenith.WithQueryCacheObserver(metrics.NewQueryCacheObserver()),
+			zenith.WithCheckpointInterval(boot.LiveCheckpoint))
 		if err != nil {
 			alog.Close()
 			if cache != nil {

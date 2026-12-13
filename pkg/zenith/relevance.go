@@ -70,19 +70,13 @@ func (db *DB) annotateRelevance(ctx context.Context, query string, f *index.Filt
 			}
 		}
 	}
-	terms, hits, err := db.engine.ExplainIDs(ctx, query, ids, f)
+	per, err := db.passageRelevance(ctx, query, f, ids)
 	if err != nil {
-		return fmt.Errorf("zenith: %w", err)
+		return err
 	}
-	noise := db.noiseFloor(ctx)
 	best := make(map[string]float64, n)
-	for _, h := range hits {
-		parent, _ := parseChunkID(h.ID)
-		lex := relevance.Lexical{BM25: h.Lexical, QueryTerms: len(terms)}
-		for _, tm := range h.Terms {
-			lex.Matches = append(lex.Matches, relevance.Match{Dist: tm.Dist, Synonym: tm.Synonym})
-		}
-		c := relevance.Confidence(noise, h.Semantic, lex)
+	for id, c := range per {
+		parent, _ := parseChunkID(id)
 		if c > best[parent] {
 			best[parent] = c
 		}
@@ -91,4 +85,24 @@ func (db *DB) annotateRelevance(ctx context.Context, query string, f *index.Filt
 		results[i].Relevance = best[results[i].ID]
 	}
 	return nil
+}
+
+// passageRelevance returns the confidence (0 to 1) that each stored passage
+// answers the query, from the keyword and semantic evidence the engine can
+// explain for it. Ids the engine does not return evidence for score 0.
+func (db *DB) passageRelevance(ctx context.Context, query string, f *index.Filter, ids []string) (map[string]float64, error) {
+	terms, hits, err := db.engine.ExplainIDs(ctx, query, ids, f)
+	if err != nil {
+		return nil, fmt.Errorf("zenith: %w", err)
+	}
+	noise := db.noiseFloor(ctx)
+	out := make(map[string]float64, len(hits))
+	for _, h := range hits {
+		lex := relevance.Lexical{BM25: h.Lexical, QueryTerms: len(terms)}
+		for _, tm := range h.Terms {
+			lex.Matches = append(lex.Matches, relevance.Match{Dist: tm.Dist, Synonym: tm.Synonym})
+		}
+		out[h.ID] = relevance.Confidence(noise, h.Semantic, lex)
+	}
+	return out, nil
 }

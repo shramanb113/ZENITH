@@ -147,9 +147,11 @@ func IndexedSources(st Store, root string, exists func(string) bool) map[string]
 
 // isPathID reports whether id looks like an absolute file path (possibly with a
 // chunk suffix). Other ids belong to callers who index documents by their own
-// names, and have no file to go missing.
+// names, and have no file to go missing. A path must also end in a file
+// extension: "/api/v1/users" is a name somebody chose, not a deleted file.
 func isPathID(id string) bool {
-	return filepath.IsAbs(missingSource(id)) || strings.HasPrefix(id, "/")
+	src := missingSource(id)
+	return (filepath.IsAbs(src) || strings.HasPrefix(src, "/")) && filepath.Ext(src) != ""
 }
 
 // SweepAll is Sweep over the whole index: every document whose id is a file

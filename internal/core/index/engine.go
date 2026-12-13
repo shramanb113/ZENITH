@@ -285,8 +285,29 @@ func (e *Engine) rebuildFSTIfNeeded() {
 	}
 }
 
-func (e *Engine) FSTContains(term string) bool { return e.fst.Contains(term) }
+// ensureFST brings the fuzzy dictionary up to date before a query reads it.
+// Adds only mark it stale: rebuilding it from the whole vocabulary on every
+// add made loading cost grow with the index (a 4,000-document load spent 60%
+// of its time here). One rebuild before the next search serves every add made
+// since, and a word added a moment ago is still found by typo.
+func (e *Engine) ensureFST() {
+	e.mu.RLock()
+	dirty := e.fstDirty
+	e.mu.RUnlock()
+	if !dirty {
+		return
+	}
+	e.mu.Lock()
+	e.rebuildFSTIfNeeded() // re-checks the flag under the write lock
+	e.mu.Unlock()
+}
+
+func (e *Engine) FSTContains(term string) bool {
+	e.ensureFST()
+	return e.fst.Contains(term)
+}
 func (e *Engine) FSTPrefixSearch(prefix string, maxResults int) ([]string, error) {
+	e.ensureFST()
 	return e.fst.PrefixSearch(prefix, maxResults)
 }
 
@@ -307,11 +328,7 @@ func (e *Engine) Add(ctx context.Context, originalID string, fullText string) er
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if err := e.addInternal(ctx, originalID, fullText, docVec, nil); err != nil {
-		return err
-	}
-	e.rebuildFSTIfNeeded()
-	return nil
+	return e.addInternal(ctx, originalID, fullText, docVec, nil)
 }
 
 // AddWithVector indexes a document with a pre-computed embedding.
@@ -324,11 +341,7 @@ func (e *Engine) AddWithVector(ctx context.Context, originalID string, fullText 
 func (e *Engine) AddWithVectorAttrs(ctx context.Context, originalID string, fullText string, docVec []float32, attrs Attrs) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if err := e.addInternal(ctx, originalID, fullText, docVec, attrs); err != nil {
-		return err
-	}
-	e.rebuildFSTIfNeeded()
-	return nil
+	return e.addInternal(ctx, originalID, fullText, docVec, attrs)
 }
 
 // EmbedText computes an embedding for text without indexing anything. Like
@@ -1276,6 +1289,7 @@ func (e *Engine) ExplainFiltered(ctx context.Context, query string, f *Filter) (
 // Unknown or deleted IDs, duplicates, and documents failing f (nil = no
 // restriction) are skipped.
 func (e *Engine) ExplainIDs(ctx context.Context, query string, ids []string, f *Filter) ([]string, []ExplainHit, error) {
+	e.ensureFST()
 	pred := f.pred()
 	// The embedder is fixed at construction, so the query can be embedded
 	// before taking the engine lock (as searchUncached does).

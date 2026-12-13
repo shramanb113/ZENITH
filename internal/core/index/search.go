@@ -163,6 +163,7 @@ func (e *Engine) SearchFilteredWeighted(ctx context.Context, query string, f *Fi
 	if err := w.Validate(); err != nil {
 		return nil, err
 	}
+	e.ensureFST()
 	bypass := f != nil && f.pred() != nil && f.spec() == nil
 	if bypass || e.cache == nil {
 		entry, err := e.searchUncached(ctx, query, f, w)

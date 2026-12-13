@@ -96,6 +96,36 @@ func Add(h int64, id, text, attrsJSON string) error {
 	return db.AddWithAttrs(context.Background(), id, text, attrs)
 }
 
+// BatchDoc is one document of an AddMany call.
+type BatchDoc struct {
+	ID    string          `json:"id"`
+	Text  string          `json:"text"`
+	Attrs json.RawMessage `json:"attrs"`
+}
+
+// AddMany stores every document in one atomic step: all of them are stored or,
+// if any is invalid, none. It is the fast way to load many documents, since the
+// log is written and flushed once for the whole batch.
+func AddMany(h int64, docs []BatchDoc) error {
+	db, err := lookup(h)
+	if err != nil {
+		return err
+	}
+	texts := make(map[string]string, len(docs))
+	attrs := make(map[string]zenith.Attrs, len(docs))
+	for _, d := range docs {
+		texts[d.ID] = d.Text
+		if len(d.Attrs) > 0 && string(d.Attrs) != "null" {
+			var a zenith.Attrs
+			if err := decode(string(d.Attrs), &a); err != nil {
+				return err
+			}
+			attrs[d.ID] = a
+		}
+	}
+	return db.AddTransactionWithAttrs(context.Background(), texts, attrs)
+}
+
 // Delete removes a document; an unknown id is not an error.
 func Delete(h int64, id string) error {
 	db, err := lookup(h)
@@ -211,12 +241,16 @@ func Retrieve(h int64, query, optsJSON string) (string, error) {
 	if err := decode(optsJSON, &ro); err != nil {
 		return "", err
 	}
+	// Retrieve takes its own relevance bar (0 = default, negative = keep all),
+	// so it is not also passed down as a search option.
+	minRel := ro.MinRelevance
+	ro.MinRelevance = 0
 	opts, err := ro.options()
 	if err != nil {
 		return "", err
 	}
 	pc, err := db.Retrieve(context.Background(), query,
-		zenith.RetrieveOptions{MaxTokens: ro.MaxTokens, Diversity: ro.Diversity}, opts...)
+		zenith.RetrieveOptions{MaxTokens: ro.MaxTokens, Diversity: ro.Diversity, MinRelevance: minRel}, opts...)
 	if err != nil {
 		return "", err
 	}

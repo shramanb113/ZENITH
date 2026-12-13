@@ -118,3 +118,25 @@ test('version handshake', () => {
   assert.equal(info.abi, zenith.ABI_VERSION);
   assert.ok(info.version);
 });
+
+test('retrieve leaves out passages that do not answer the query', () => {
+  const db = open();
+  db.add('refunds', 'Refund policy: items may be returned within thirty days for a full refund.');
+  db.add('pg', 'PostgreSQL is a relational database with strong transaction guarantees.');
+  assert.deepEqual(db.retrieve('refund window', { maxTokens: 200 }).citations.map((c) => c.id), ['refunds']);
+  assert.deepEqual(db.retrieve('refund window', { minRelevance: 0.9 }).citations, []);
+  assert.equal(db.retrieve('refund window', { minRelevance: -1 }).citations.length, 1);
+  db.close();
+});
+
+test('addMany stores everything or nothing, with attributes', () => {
+  const db = open();
+  assert.equal(db.addMany([['a', 'alpha beta'], { id: 'b', text: 'gamma delta', attrs: { n: 2 } }, ['c', 'epsilon', { n: 3 }]]), 3);
+  assert.equal(db.size, 3);
+  assert.equal(db.get('b').attrs.n, 2);
+  assert.equal(db.get('c').attrs.n, 3);
+  assert.throws(() => db.addMany([['d', 'fine'], ['', 'no id']]), zenith.InvalidArgumentError);
+  assert.equal(db.size, 3);
+  assert.throws(() => db.addMany([['x']]), zenith.InvalidArgumentError);
+  db.close();
+});

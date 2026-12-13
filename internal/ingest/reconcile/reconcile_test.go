@@ -185,3 +185,20 @@ func TestSources_GroupsDocumentsByFileAndFlagsMissingOnes(t *testing.T) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
 	}
 }
+
+// A document someone named "/api/v1/users" is not a file that went missing.
+func TestSweepAll_LeavesIdsThatAreNotFilePaths(t *testing.T) {
+	st := newStore("/api/v1/users", "/docs/gone.txt", "/docs/keep.txt", "plain-id")
+	res, err := reconcile.SweepAll(context.Background(), st, existsOf("/docs/keep.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RemovedDocs != 1 || len(res.GoneSources) != 1 || res.GoneSources[0] != "/docs/gone.txt" {
+		t.Fatalf("only the vanished file should go, got %+v", res)
+	}
+	for _, id := range []string{"/api/v1/users", "/docs/keep.txt", "plain-id"} {
+		if len(st.IDs(id)) == 0 {
+			t.Fatalf("%q must survive a sweep", id)
+		}
+	}
+}

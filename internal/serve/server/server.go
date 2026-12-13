@@ -329,6 +329,9 @@ func (s *ZenithServer) IndexBatch(
 	}
 
 	if err := s.DB.AddTransactionWithAttrs(ctx, docs, docAttrs); err != nil {
+		if isInvalidInput(err) {
+			return fail(codes.InvalidArgument, err.Error())
+		}
 		slog.Error("Atomic batch index failed", "docs", len(docs), "error", err)
 		return fail(codes.Internal, fmt.Sprintf("batch indexing failed: %v", err))
 	}
@@ -402,5 +405,6 @@ const defaultSearchLimit = 10
 // attribute) rather than the server's.
 func isInvalidInput(err error) bool {
 	return errors.Is(err, zenith.ErrInvalidID) || errors.Is(err, zenith.ErrIDTooLong) ||
-		errors.Is(err, zenith.ErrEmptyDocument) || errors.Is(err, zenith.ErrInvalidAttrs)
+		errors.Is(err, zenith.ErrEmptyDocument) || errors.Is(err, zenith.ErrInvalidAttrs) ||
+		errors.Is(err, zenith.ErrInvalidOption) || errors.Is(err, zenith.ErrInvalidFilter)
 }

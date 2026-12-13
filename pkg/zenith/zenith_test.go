@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1332,4 +1333,37 @@ func TestWithEmbedder_PublicInterface(t *testing.T) {
 		t.Fatalf("Search: %v", err)
 	}
 	_ = results
+}
+
+// Adding documents one at a time must not rebuild the fuzzy dictionary each
+// time (cost grew with the index), and a word added a moment ago must still be
+// findable by typo on the very next search.
+func TestAdd_ManySingleAddsStayFastAndNewWordsAreFuzzyFindable(t *testing.T) {
+	db, err := zenith.Open(":memory:", zenith.WithBM25Only())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+
+	start := time.Now()
+	for i := 0; i < 3000; i++ {
+		if err := db.Add(ctx, fmt.Sprintf("d%d", i), fmt.Sprintf("document number %d about topic%d and widget%d", i, i%50, i%997)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("3000 single adds took %v; per-add cost is growing with the index", d)
+	}
+
+	if err := db.Add(ctx, "fresh", "the zeppelin hangar opens at dawn"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Search(ctx, "zepplin hangr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) == 0 || res[0].ID != "fresh" {
+		t.Fatalf("a word added a moment ago must be fuzzy-findable at once, got %+v", res)
+	}
 }
