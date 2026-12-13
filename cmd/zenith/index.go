@@ -54,47 +54,20 @@ Supported formats:
 		}
 		defer teardown()
 
-		// Wrap the indexer to count files as they are processed.
-		var count atomic.Int64
 		zattrs := zenith.Attrs(index.AttrsToAny(attrs))
-		counted := &countingIndexer{inner: dbIndexer{db: db, attrs: zattrs}, n: &count}
-
-		w, err := crawler.NewWatcher(counted, alog)
-		if err != nil {
-			return err
-		}
-		defer w.Close()
-
-		registerFileIndexers(w, dbFileIndexer{db: db, attrs: zattrs, log: alog})
-
-		w.SetOnFileIndexed(func(path string) {
-			n := count.Add(1)
-			printProgress(n, filepath.Base(path))
-		})
-
-		// Content-hash deduplication: skip files unchanged since the last run.
-		if fi, err := fileindex.Open(effectiveFileHashPath()); err == nil {
-			w.SetSkipFile(fi.IsUpToDate)
-			w.SetAfterFile(func(path string) { _ = fi.Mark(path) })
-			defer fi.Save()
+		hashes, _ := fileindex.Open(effectiveFileHashPath())
+		if hashes != nil {
+			defer hashes.Save()
 		}
 
 		start := time.Now()
-		ctx := context.Background()
-		if err := w.IndexDir(ctx, dir); err != nil {
-			clearProgress()
+		sum, err := indexDirectory(context.Background(), db, alog, dir, zattrs, hashes,
+			func(n int64, path string) { printProgress(n, filepath.Base(path)) })
+		clearProgress()
+		if err != nil {
 			return fmt.Errorf("index: %w", err)
 		}
-
-		clearProgress()
-		elapsed := time.Since(start)
-		n := count.Load()
-
-		printDivider()
-		printFooter(
-			fmt.Sprintf("%d file%s indexed", n, plural(n)),
-			elapsed.Round(time.Millisecond).String(),
-		)
+		printIndexSummary(sum, time.Since(start))
 		return nil
 	},
 }
@@ -110,13 +83,17 @@ func init() {
 type countingIndexer struct {
 	inner crawler.Indexer
 	n     *atomic.Int64
+	quiet bool
+	onAdd func(n int64, path string)
 }
 
 func (c *countingIndexer) Add(ctx context.Context, id, text string) error {
 	err := c.inner.Add(ctx, id, text)
 	if err == nil {
 		n := c.n.Add(1)
-		printProgress(n, filepath.Base(id))
+		if c.onAdd != nil {
+			c.onAdd(n, id)
+		}
 	}
 	return err
 }

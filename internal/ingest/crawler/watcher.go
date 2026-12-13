@@ -56,6 +56,7 @@ type Watcher struct {
 	onFileIndexed func(path string)
 	skipFile      func(absPath string) bool // return true → skip this file
 	afterFile     func(absPath string)      // called after successful index
+	onFileError   func(path string, err error) // called for a file that failed to index
 	watcher       *fsnotify.Watcher
 	logger        *activitylog.Logger
 	mu            sync.Mutex
@@ -235,6 +236,13 @@ func (w *Watcher) SetOnFileIndexed(fn func(path string)) {
 // SetSkipFile registers a predicate called before each file is indexed.
 // If it returns true the file is silently skipped. Use this to wire in
 // content-hash deduplication (fileindex.Index.IsUpToDate).
+// SetOnFileError registers a callback for a file that could not be indexed.
+// With one set, a failing file is reported there and the run carries on;
+// without it, IndexDir returns the first plain-text failure as before.
+func (w *Watcher) SetOnFileError(fn func(path string, err error)) {
+	w.onFileError = fn
+}
+
 func (w *Watcher) SetSkipFile(fn func(absPath string) bool) {
 	w.skipFile = fn
 }
@@ -346,6 +354,9 @@ func (w *Watcher) indexFile(ctx context.Context, path string) error {
 		_, ferr := fi.Index(ctx, absPath, absPath)
 		if ferr != nil {
 			slog.Warn("crawler: rich-format index failed, skipping", "path", path, "error", ferr)
+			if w.onFileError != nil {
+				w.onFileError(absPath, ferr)
+			}
 			return nil
 		}
 		if w.onFileIndexed != nil {
@@ -360,9 +371,17 @@ func (w *Watcher) indexFile(ctx context.Context, path string) error {
 
 	text, err := ExtractText(path)
 	if err != nil {
+		if w.onFileError != nil {
+			w.onFileError(absPath, err)
+			return nil
+		}
 		return err
 	}
 	if err := w.indexer.Add(ctx, absPath, text); err != nil {
+		if w.onFileError != nil {
+			w.onFileError(absPath, err)
+			return nil
+		}
 		return err
 	}
 	w.logger.Log("INDEXED", absPath)

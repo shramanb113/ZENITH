@@ -793,7 +793,6 @@ func (e *Engine) addInternal(ctx context.Context, originalID string, fullText st
 // touching the journal — used directly by AddTransaction, whose caller has
 // already durably committed the document via its own Txn.
 func (e *Engine) applyInternal(ctx context.Context, originalID string, fullText string, preVec []float32, attrs Attrs) error {
-	logger := slog.With("doc_id", originalID)
 
 	tokens := e.analyzer.Analyze(fullText)
 	rawTokens := make([]string, 0, len(tokens))
@@ -841,7 +840,7 @@ func (e *Engine) applyInternal(ctx context.Context, originalID string, fullText 
 					}
 				}
 			} else {
-				logger.Warn("Batch embedding failed for tokens", "error", err)
+				warnOnce("batch-embed-tokens", "Batch embedding failed for tokens", "error", err)
 				for _, t := range chunk {
 					delete(tempWordVectors, t)
 				}

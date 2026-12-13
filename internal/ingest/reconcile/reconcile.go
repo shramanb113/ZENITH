@@ -124,3 +124,102 @@ func Sweep(ctx context.Context, st Store, root string, exists func(string) bool)
 	res.RemovedDocs = len(remove)
 	return res, nil
 }
+
+// IndexedSources returns the set of existing files under root that have at
+// least one document in the index. A skip-if-unchanged cache can only be
+// trusted for files in this set: a file whose documents were removed must be
+// indexed again even when its content hash has not changed.
+func IndexedSources(st Store, root string, exists func(string) bool) map[string]bool {
+	out := map[string]bool{}
+	root = filepath.Clean(root)
+	prefix := root + string(filepath.Separator)
+	ids := st.IDs(prefix)
+	if alt := filepath.ToSlash(prefix); alt != prefix {
+		ids = append(ids, st.IDs(alt)...)
+	}
+	for _, id := range ids {
+		if src, found := SourceOf(id, exists); found {
+			out[src] = true
+		}
+	}
+	return out
+}
+
+// isPathID reports whether id looks like an absolute file path (possibly with a
+// chunk suffix). Other ids belong to callers who index documents by their own
+// names, and have no file to go missing.
+func isPathID(id string) bool {
+	return filepath.IsAbs(missingSource(id)) || strings.HasPrefix(id, "/")
+}
+
+// SweepAll is Sweep over the whole index: every document whose id is a file
+// path and whose file no longer exists is removed. Ids that are not paths are
+// never touched.
+func SweepAll(ctx context.Context, st Store, exists func(string) bool) (Result, error) {
+	var res Result
+	cache := map[string]bool{}
+	cached := func(p string) bool {
+		if v, ok := cache[p]; ok {
+			return v
+		}
+		v := exists(p)
+		cache[p] = v
+		return v
+	}
+	gone := map[string]bool{}
+	var remove []string
+	for _, id := range st.IDs("") {
+		if !isPathID(id) {
+			continue
+		}
+		res.Checked++
+		if src, found := SourceOf(id, cached); !found {
+			gone[src] = true
+			remove = append(remove, id)
+		}
+	}
+	for s := range gone {
+		res.GoneSources = append(res.GoneSources, s)
+	}
+	sort.Strings(res.GoneSources)
+	if len(remove) == 0 {
+		return res, nil
+	}
+	if err := st.RemoveBatch(ctx, remove); err != nil {
+		return res, fmt.Errorf("reconcile: remove documents of vanished files: %w", err)
+	}
+	res.RemovedDocs = len(remove)
+	return res, nil
+}
+
+// Source is one file the index holds documents for.
+type Source struct {
+	Path   string
+	Docs   int  // how many documents (chunks) it accounts for
+	Exists bool // whether the file is still on disk
+}
+
+// Sources lists the files behind the documents under prefix ("" for all),
+// sorted by path, with how many documents each accounts for and whether it
+// still exists. Ids that are not paths are skipped.
+func Sources(st Store, prefix string, exists func(string) bool) []Source {
+	counts := map[string]*Source{}
+	for _, id := range st.IDs(prefix) {
+		if !isPathID(id) {
+			continue
+		}
+		src, found := SourceOf(id, exists)
+		s := counts[src]
+		if s == nil {
+			s = &Source{Path: src, Exists: found}
+			counts[src] = s
+		}
+		s.Docs++
+	}
+	out := make([]Source, 0, len(counts))
+	for _, s := range counts {
+		out = append(out, *s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}

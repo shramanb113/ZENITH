@@ -143,3 +143,45 @@ func (r *recordingStore) RemoveBatch(ctx context.Context, ids []string) error {
 	*r.batches = append(*r.batches, append([]string(nil), ids...))
 	return r.fakeStore.RemoveBatch(ctx, ids)
 }
+
+func TestIndexedSources_ListsEachSourceOnce(t *testing.T) {
+	st := newStore("/docs/a.txt", "/docs/r.pdf#p1#c0", "/docs/r.pdf#p2#c0", "/docs/gone.txt", "/elsewhere/x.txt")
+	got := reconcile.IndexedSources(st, filepath.FromSlash("/docs"), existsOf("/docs/a.txt", "/docs/r.pdf"))
+	want := map[string]bool{"/docs/a.txt": true, "/docs/r.pdf": true}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for k := range want {
+		if !got[k] {
+			t.Errorf("missing %s in %v", k, got)
+		}
+	}
+}
+
+func TestSweepAll_RemovesVanishedFilesAnywhereButLeavesNonPathIds(t *testing.T) {
+	st := newStore("/a/keep.txt", "/b/gone.txt", "/b/gone.pdf#p1#c0", "plain-api-id", "ticket-42")
+	res, err := reconcile.SweepAll(context.Background(), st, existsOf("/a/keep.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/a/keep.txt", "plain-api-id", "ticket-42"}
+	if !reflect.DeepEqual(st.left(), want) {
+		t.Fatalf("left = %v, want %v", st.left(), want)
+	}
+	if res.RemovedDocs != 2 || len(res.GoneSources) != 2 {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
+func TestSources_GroupsDocumentsByFileAndFlagsMissingOnes(t *testing.T) {
+	st := newStore("/d/a.txt", "/d/r.pdf#p1#c0", "/d/r.pdf#p1#c1", "/d/gone.txt")
+	got := reconcile.Sources(st, "", existsOf("/d/a.txt", "/d/r.pdf"))
+	want := []reconcile.Source{
+		{Path: "/d/a.txt", Docs: 1, Exists: true},
+		{Path: "/d/gone.txt", Docs: 1, Exists: false},
+		{Path: "/d/r.pdf", Docs: 2, Exists: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+}

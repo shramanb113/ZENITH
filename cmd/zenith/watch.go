@@ -131,6 +131,9 @@ var watchStartCmd = &cobra.Command{
 			return fmt.Errorf("engine init: %w", err)
 		}
 		defer teardown()
+		if n := syncStale(context.Background(), db, valid); n > 0 {
+			fmt.Printf("  %s  dropped %d file%s deleted while nobody was watching\n", yellow("!"), n, plural(int64(n)))
+		}
 
 		w, err := crawler.NewWatcher(dbIndexer{db: db}, alog)
 		if err != nil {
@@ -193,6 +196,9 @@ Use 'zenith watch add' + 'zenith watch start' for persistent watching.`,
 			return fmt.Errorf("engine init: %w", err)
 		}
 		defer teardown()
+		if n := syncStale(context.Background(), db, []string{dir}); n > 0 {
+			fmt.Printf("  %s  dropped %d file%s deleted while nobody was watching\n", yellow("!"), n, plural(int64(n)))
+		}
 
 		w, err := crawler.NewWatcher(dbIndexer{db: db}, alog)
 		if err != nil {

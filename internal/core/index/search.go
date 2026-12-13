@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math"
 	"sort"
 	"strings"
@@ -303,7 +302,7 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 		}
 	}
 	if qe.err != nil {
-		slog.Warn("Search vectors degraded — embedder unreachable", "error", qe.err)
+		warnOnce("search-vectors-degraded", "Search vectors degraded — embedder unreachable", "error", qe.err)
 	}
 	queryVec := normalizeVector(qe.vec)
 
