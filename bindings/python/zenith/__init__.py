@@ -148,6 +148,22 @@ class Database:
             return 0
         return _native.call("add_many", handle=self._handle(), docs=batch)
 
+    def add_file(self, path: Any, id: Optional[str] = None, **attrs: Any) -> int:
+        """Read a PDF or text file, cut it into passages and store them all at once.
+
+        Every passage keeps ``source`` (the file's path) and, for a PDF, ``page`` as
+        attributes, plus any ``attrs`` you pass, so a search result tells you where it
+        came from. ``id`` names the file in the index (default: its absolute path);
+        its passages are stored as ``<id>#p<page>#c<n>``. Adding the same file again
+        replaces it. Returns how many passages were stored. Empty, binary and
+        unsupported files raise InvalidArgumentError; a missing file, NotFoundError.
+        """
+        args: Dict[str, Any] = {"handle": self._handle(), "path": _text("path", os.fspath(path)),
+                                "attrs": _attrs(attrs)}
+        if id is not None:
+            args["id"] = _text("id", id)
+        return _native.call("add_file", **args)
+
     def delete(self, id: str) -> None:
         """Remove a document; a missing id is not an error."""
         _native.call("delete", handle=self._handle(), id=_text("id", id))

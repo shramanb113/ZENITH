@@ -9,10 +9,13 @@ package capi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 
+	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -285,4 +288,33 @@ func marshal(v any) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// AddFile reads a PDF or text file, cuts it into passages and stores them all
+// at once. id names the file in the index (default: its absolute path). It
+// returns how many passages were stored.
+func AddFile(h int64, path, id, attrsJSON string) (int, error) {
+	db, err := lookup(h)
+	if err != nil {
+		return 0, err
+	}
+	if strings.TrimSpace(path) == "" {
+		return 0, badArg("path is required")
+	}
+	var attrs zenith.Attrs
+	if err := decode(attrsJSON, &attrs); err != nil {
+		return 0, err
+	}
+	opts := []zenith.FileOption{zenith.FileAttrs(attrs)}
+	if id != "" {
+		opts = append(opts, zenith.FileID(id))
+	}
+	n, err := db.AddFile(context.Background(), path, opts...)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return 0, fmt.Errorf("%w: file %s", errNotFound, path)
+	case errors.Is(err, crawler.ErrNotIndexable), errors.Is(err, crawler.ErrUnsupported):
+		return 0, fmt.Errorf("%w: %v", errBadArg, err)
+	}
+	return n, err
 }

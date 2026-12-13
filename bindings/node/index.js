@@ -101,6 +101,16 @@ class Database {
     return native.call('add_many', { handle: this._handle(), docs: batch });
   }
 
+  /**
+   * Read a PDF or text file, cut it into passages and store them all at once. Each passage keeps
+   * `source` and (for a PDF) `page` as attributes. Returns how many passages were stored.
+   */
+  addFile(filePath, { id, attrs: a } = {}) {
+    const args = { handle: this._handle(), path: text('path', String(filePath)), attrs: attrs(a) };
+    if (id !== undefined) args.id = text('id', id);
+    return native.call('add_file', args);
+  }
+
   delete(id) { native.call('delete', { handle: this._handle(), id: text('id', id) }); }
 
   get(id) { return native.call('get', { handle: this._handle(), id: text('id', id) }); }

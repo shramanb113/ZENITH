@@ -434,3 +434,8 @@ func pageChunkBoxes(page lpdf.Page, ranges []chunkRange) []bbox {
 	}()
 	return boxes
 }
+
+// SplitPassages cuts text into the overlapping word windows PDF pages are
+// cut into (300 words, 50 overlap), for callers indexing other kinds of file
+// the same way.
+func SplitPassages(text string) []string { return splitChunks(text) }

@@ -3,6 +3,7 @@ package capi_test
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -144,5 +145,35 @@ func TestCall_SearchHonoursTheOpenLimitWhenNoneIsGiven(t *testing.T) {
 	r := capi.Call("search", fmt.Sprintf(`{"handle":%d,"query":"shared"}`, h))
 	if strings.Count(r, `"id":`) != 2 {
 		t.Fatalf("limit 2 from open should apply: %s", r)
+	}
+}
+
+func TestCall_AddFileIndexesAPdfAndRefusesBadFiles(t *testing.T) {
+	e := call(t, "open", `{"path":":memory:","options":{"bm25_only":true}}`)
+	var h struct{ Handle int64 }
+	json.Unmarshal(e.Result, &h)
+	hs := itoa(h.Handle)
+	pdf := strings.ReplaceAll(filepath.Join("..", "ingest", "pdf", "testdata", "multipage.pdf"), `\`, `/`)
+
+	e = call(t, "add_file", `{"handle":`+hs+`,"path":"`+pdf+`","id":"manual","attrs":{"team":"docs"}}`)
+	if !e.OK {
+		t.Fatal(e.Error)
+	}
+	var n int
+	json.Unmarshal(e.Result, &n)
+	if n < 2 {
+		t.Fatalf("add_file stored %d passages, want several", n)
+	}
+	if e := call(t, "count", `{"handle":`+hs+`}`); string(e.Result) != itoa(int64(n)) {
+		t.Fatalf("count = %s, want %d", e.Result, n)
+	}
+
+	for name, args := range map[string]string{
+		"missing file": `{"handle":` + hs + `,"path":"/no/such/file.pdf"}`,
+		"empty path":   `{"handle":` + hs + `,"path":""}`,
+	} {
+		if e := call(t, "add_file", args); e.OK {
+			t.Fatalf("%s: want an error", name)
+		}
 	}
 }

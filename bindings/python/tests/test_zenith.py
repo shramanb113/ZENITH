@@ -83,6 +83,31 @@ class RoundTrip(unittest.TestCase):
             self.assertEqual([h["id"] for h in db.search("shared", sort="year", desc=True)], ["b", "c", "a"])
             self.assertEqual([h["id"] for h in db.search("shared", sort="year")], ["a", "c", "b"])
 
+    def test_add_file_indexes_a_pdf_with_pages_and_a_text_file(self):
+        pdf = os.path.join(os.path.dirname(__file__), "..", "..", "..", "internal", "ingest", "pdf",
+                           "testdata", "multipage.pdf")
+        with zenith.open(bm25_only=True) as db:
+            n = db.add_file(pdf, id="manual", team="docs")
+            self.assertGreaterEqual(n, 2)
+            self.assertEqual(len(db), n)
+            hit = db.search(db.get(f"manual#p1#c0")["text"].split()[0], limit=1)[0]
+            self.assertEqual(hit["attrs"]["team"], "docs")
+            self.assertEqual(hit["attrs"]["page"], 1)
+            self.assertEqual(db.add_file(pdf, id="manual"), n)  # same file again replaces it
+            self.assertEqual(len(db), n)
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "notes.txt")
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("the zeppelin hangar opens at dawn")
+                self.assertEqual(db.add_file(path), 1)
+                self.assertTrue(db.search("zeppelin")[0]["id"].startswith(os.path.abspath(path)))
+                empty = os.path.join(d, "empty.txt")
+                open(empty, "w").close()
+                with self.assertRaises(zenith.InvalidArgumentError):
+                    db.add_file(empty)
+            with self.assertRaises(zenith.NotFoundError):
+                db.add_file("/no/such/file.pdf")
+
     def test_add_many_counts_distinct_documents(self):
         with zenith.open(bm25_only=True) as db:
             self.assertEqual(db.add_many([("a", "x one"), ("a", "x two")]), 1)

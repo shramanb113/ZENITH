@@ -67,13 +67,16 @@ for _, r := range results {
 import zenith
 
 with zenith.open("notes.zdb") as db:
+    db.add_file("handbook.pdf")                      # reads the PDF, keeps page numbers
     db.add_many([("a", "Refunds are accepted within thirty days."),
                  ("b", "Contact Smith in accounting about invoices.")])
+    for hit in db.search("what is the refund window?", min_relevance=0.5):
+        print(hit["relevance"], hit["attrs"].get("page"), hit["text"][:80])
     ctx = db.retrieve("what is the refund window?", max_tokens=300)
     print(ctx["context"])
 ```
 
-Node has the same shape (`addMany`, `retrieve`, `search`). Both load the same native library, so behaviour is identical. They are built from this repo (`bindings/python`, `bindings/node`) and are not on PyPI or npm yet.
+Node has the same shape (`addFile`, `addMany`, `retrieve`, `search`). Both load the same native library, so behaviour is identical. They are built from this repo (`bindings/python`, `bindings/node`) and are not on PyPI or npm yet.
 
 Any other language can load `libzenith`, which is two C functions: `zenith_call(method, json)` and `zenith_free(reply)`.
 

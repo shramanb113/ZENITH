@@ -22,6 +22,26 @@ test('add, search, get, delete round trip', () => {
   db.close();
 });
 
+test('addFile indexes a pdf with pages and a text file', () => {
+  const pdf = path.join(__dirname, '..', '..', '..', 'internal', 'ingest', 'pdf', 'testdata', 'multipage.pdf');
+  const db = open();
+  const n = db.addFile(pdf, { id: 'manual', attrs: { team: 'docs' } });
+  assert.ok(n >= 2);
+  assert.equal(db.size, n);
+  const hit = db.search(db.get('manual#p1#c0').text.split(/\s+/)[0], { limit: 1 })[0];
+  assert.equal(hit.attrs.team, 'docs');
+  assert.equal(hit.attrs.page, 1);
+  assert.equal(db.addFile(pdf, { id: 'manual' }), n);
+  assert.equal(db.size, n);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zenith-file-'));
+  const empty = path.join(dir, 'empty.txt');
+  fs.writeFileSync(empty, '');
+  assert.throws(() => db.addFile(empty), zenith.InvalidArgumentError);
+  assert.throws(() => db.addFile(path.join(dir, 'missing.pdf')), zenith.NotFoundError);
+  fs.rmSync(dir, { recursive: true });
+  db.close();
+});
+
 test('filter and retrieve', () => {
   const db = open();
   db.add('en', 'kubernetes guide', { lang: 'en' });

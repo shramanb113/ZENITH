@@ -3,19 +3,17 @@
     python demo/pdf_search.py "path/to/book.pdf"            # runs the built-in questions
     python demo/pdf_search.py "path/to/book.pdf" "your question" "another one"
 
-The first run reads the PDF, cuts it into passages and builds an index next to the
-script's cache folder. Later runs reuse it and answer in milliseconds.
-Needs `pip install pypdf` for reading the PDF; ZENITH itself needs nothing else.
+The first run reads the PDF, cuts it into passages and builds an index in a cache
+folder next to this script. Later runs reuse it and answer in milliseconds.
+Nothing to install besides ZENITH: it reads the PDF itself.
 """
 import hashlib
 import os
-import re
 import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bindings", "python"))
 import zenith  # noqa: E402
-from pypdf import PdfReader  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -23,31 +21,18 @@ if os.name == "nt":
     os.system("")
 
 B, DIM, CY, GR, RD, YL, RS = "\033[1m", "\033[2m", "\033[36m", "\033[32m", "\033[31m", "\033[33m", "\033[0m"
-WORDS_PER_PASSAGE = 140
-
-
-def passages(pdf_path):
-    """Yield (id, text, page) for every passage of the PDF."""
-    for number, page in enumerate(PdfReader(pdf_path).pages, start=1):
-        text = re.sub(r"\s+", " ", page.extract_text() or "").strip()
-        words = text.split(" ")
-        if len(words) < 12:
-            continue
-        for k, start in enumerate(range(0, len(words), WORDS_PER_PASSAGE)):
-            chunk = " ".join(words[start:start + WORDS_PER_PASSAGE])
-            if len(chunk.split()) >= 12:
-                yield f"p{number:04d}-{k}", chunk, number
 
 
 def open_index(pdf_path):
-    stamp = hashlib.sha1(f"{pdf_path}{os.path.getsize(pdf_path)}".encode()).hexdigest()[:10]
+    model = os.environ.get("ZENITH_MODEL", "")  # e.g. bge-small-en-v1.5; empty = the bundled model
+    stamp = hashlib.sha1(f"{pdf_path}{os.path.getsize(pdf_path)}{model}".encode()).hexdigest()[:10]
     cache = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".pdf_cache")
     os.makedirs(cache, exist_ok=True)
-    db = zenith.open(os.path.join(cache, f"{stamp}.zdb"))
+    db = zenith.open(os.path.join(cache, f"{stamp}.zdb"), **({"model": model} if model else {}))
     if len(db) == 0:
         t = time.time()
         print(f"{DIM}reading and indexing {os.path.basename(pdf_path)} (first run only)...{RS}")
-        n = db.add_many((i, text, {"page": page}) for i, text, page in passages(pdf_path))
+        n = db.add_file(pdf_path)  # ZENITH reads the PDF and cuts it into pages and passages
         print(f"{DIM}indexed {n} passages in {time.time() - t:.1f}s{RS}")
     return db
 

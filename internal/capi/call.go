@@ -50,6 +50,9 @@ func Call(method, argsJSON string) (reply string) {
 	case "add_many":
 		n, err := AddMany(a.Handle, a.Docs)
 		return reply2(n, err)
+	case "add_file":
+		n, err := AddFile(a.Handle, a.Path, a.ID, attrs)
+		return reply2(n, err)
 	case "delete":
 		return reply2(true, Delete(a.Handle, a.ID))
 	case "get":
