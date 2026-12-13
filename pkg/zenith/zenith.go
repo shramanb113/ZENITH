@@ -1085,7 +1085,7 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 		if dir == "" {
 			dir = defaultModelsDir()
 		}
-		m, err := localembedder.NewByID(o.model, dir)
+		m, err := sharedLocalEmbedder(o.model, dir)
 		if err != nil {
 			return nil, fmt.Errorf("zenith: %w", err)
 		}
@@ -1101,7 +1101,7 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 		// entirely — pure lexical (BM25 + n-gram + fuzzy) search only.
 		return &nullEmbedder{}, nil
 	}
-	if localEmb, err := localembedder.New(); err == nil {
+	if localEmb, err := sharedLocalEmbedder("", ""); err == nil {
 		if o.cacheSize > 0 {
 			if cached, err := embedding.NewCachingEmbedder(localEmb, o.cacheSize); err == nil {
 				return cached, nil
@@ -1151,4 +1151,44 @@ func embedderIsSemantic(e embedding.Embedder) bool {
 		return false
 	}
 	return e != nil && e.Dimensions() > 0
+}
+
+// sharedEmbedders holds one model session per (model, directory) for the whole
+// process. A session costs tens of megabytes of native memory that is never
+// handed back, so databases share it instead of each loading their own.
+var sharedEmbedders = struct {
+	sync.Mutex
+	m map[string]*localembedder.Embedder
+}{m: map[string]*localembedder.Embedder{}}
+
+// sharedLocalEmbedder returns the process-wide embedder for model (empty means
+// the bundled one), loading it on first use. A failed load is not cached, so a
+// later call can succeed once the model has been installed.
+func sharedLocalEmbedder(model, dir string) (*localembedder.Embedder, error) {
+	key := model + "|" + dir
+	sharedEmbedders.Lock()
+	defer sharedEmbedders.Unlock()
+	if e, ok := sharedEmbedders.m[key]; ok {
+		return e, nil
+	}
+	var (
+		e   *localembedder.Embedder
+		err error
+	)
+	if model == "" {
+		e, err = localembedder.New()
+	} else {
+		e, err = localembedder.NewByID(model, dir)
+	}
+	if err != nil {
+		return nil, err
+	}
+	sharedEmbedders.m[key] = e
+	return e, nil
+}
+
+func sharedEmbedderCount() int {
+	sharedEmbedders.Lock()
+	defer sharedEmbedders.Unlock()
+	return len(sharedEmbedders.m)
 }
