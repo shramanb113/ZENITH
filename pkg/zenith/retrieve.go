@@ -35,6 +35,11 @@ type RetrieveOptions struct {
 	// passage counts as a repeat of a better-ranked one and is dropped. 0 means
 	// the default, 0.8; a negative value keeps every passage.
 	DuplicateThreshold float64
+	// PassageWords caps how long a passage taken from one document may be. A
+	// long document contributes the stretch that best matches the query, not its
+	// opening. 0 means the default (150 words, or less for a small MaxTokens); a
+	// negative value keeps whole documents.
+	PassageWords int
 }
 
 // Retrieve searches like Search, then turns the hits into prompt material:
@@ -64,6 +69,14 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	}
 	if ro.Diversity <= 0 {
 		ro.Diversity = 0.5
+	}
+	if ro.PassageWords == 0 {
+		ro.PassageWords = 150
+		// Stay well inside a small budget: roughly two tokens per word of
+		// room, so one passage never needs truncating on its own.
+		if w := ro.MaxTokens / 2; w < ro.PassageWords {
+			ro.PassageWords = max(w, 20)
+		}
 	}
 	if ro.DuplicateThreshold == 0 {
 		ro.DuplicateThreshold = 0.8
@@ -101,6 +114,7 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 			continue
 		}
 		parent, _ := parseChunkID(r.ID)
+		text = retrieval.BestPassage(text, query, ro.PassageWords)
 		hits = append(hits, retrieval.Hit{
 			ID:     r.ID,
 			Text:   text,

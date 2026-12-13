@@ -457,10 +457,47 @@ func (e *Engine) fuzzyMatches(token string) []analysis.FuzzyMatch {
 	if d <= 0 {
 		return nil
 	}
-	if m, ok, err := e.fst.FuzzySearch(token, d); err == nil && ok {
-		return m
+	var m []analysis.FuzzyMatch
+	if fm, ok, err := e.fst.FuzzySearch(token, d); err == nil && ok {
+		m = fm
+	} else {
+		m = e.bkTree().Search(token, d)
 	}
-	return e.bkTree().Search(token, d)
+	return e.withTranspositions(token, m)
+}
+
+// withTranspositions adds the vocabulary terms that differ from token by one
+// swapped pair of adjacent letters, at distance 1. Plain edit distance counts
+// a swap as two edits, so without this a word allowed a single edit could never
+// be corrected when its letters were transposed ("fomr" -> "form").
+func (e *Engine) withTranspositions(token string, m []analysis.FuzzyMatch) []analysis.FuzzyMatch {
+	for _, v := range analysis.Transpositions(token) {
+		if !e.inVocabulary(v) {
+			continue
+		}
+		found := false
+		for i := range m {
+			if m[i].Word == v {
+				if m[i].Distance > 1 {
+					m[i].Distance = 1
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			m = append(m, analysis.FuzzyMatch{Word: v, Distance: 1})
+		}
+	}
+	return m
+}
+
+// inVocabulary reports whether term is an indexed term.
+func (e *Engine) inVocabulary(term string) bool {
+	if e.fst.IsBuilt() {
+		return e.fst.Contains(term)
+	}
+	return len(e.bkTree().Search(term, 0)) > 0
 }
 
 // fuzzyDist is the edit distance allowed when correcting token. With

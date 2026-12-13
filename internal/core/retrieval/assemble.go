@@ -61,16 +61,30 @@ func Assemble(hits []Hit, b Budget) Context {
 	}
 	var out Context
 	var sb strings.Builder
+	sepCost := count("\n\n")
 	for _, h := range hits {
-		if strings.TrimSpace(h.Text) == "" {
+		body := strings.TrimSpace(h.Text)
+		if body == "" {
 			continue
 		}
 		n := len(out.Citations) + 1
-		piece := fmt.Sprintf("[%d] %s", n, strings.TrimSpace(h.Text))
+		piece := fmt.Sprintf("[%d] %s", n, body)
 		cost := count(piece)
+		if sb.Len() > 0 {
+			cost += sepCost
+		}
 		if b.MaxTokens > 0 && out.Tokens+cost > b.MaxTokens {
 			out.Truncated = true
-			continue
+			if len(out.Citations) > 0 {
+				continue
+			}
+			// Nothing is in yet, so dropping the best hit would return an
+			// empty context. Keep as much of its opening as fits instead.
+			piece = fitPrefix(n, body, b.MaxTokens, count)
+			if piece == "" {
+				continue
+			}
+			cost = count(piece)
 		}
 		if sb.Len() > 0 {
 			sb.WriteString("\n\n")
@@ -81,4 +95,23 @@ func Assemble(hits []Hit, b Budget) Context {
 	}
 	out.Text = sb.String()
 	return out
+}
+
+// fitPrefix returns "[n] " plus the longest word-prefix of body whose total
+// size is within max tokens, or "" when not even one word fits.
+func fitPrefix(n int, body string, max int, count func(string) int) string {
+	words := strings.Fields(body)
+	lo, hi, best := 1, len(words), 0
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		if count(fmt.Sprintf("[%d] %s", n, strings.Join(words[:mid], " "))) <= max {
+			best, lo = mid, mid+1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if best == 0 {
+		return ""
+	}
+	return fmt.Sprintf("[%d] %s", n, strings.Join(words[:best], " "))
 }
