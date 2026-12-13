@@ -269,7 +269,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 	// Start background checkpointing if the caller requested it.
 	if o.checkpointInterval > 0 {
 		db.ckptStop = make(chan struct{})
-		go db.checkpointLoop(o.checkpointInterval)
+		go db.checkpointLoop(o.checkpointInterval, db.ckptStop)
 	}
 
 	return db, nil
@@ -843,12 +843,14 @@ func (db *DB) checkpointIfWALTooLarge() {
 
 // checkpointLoop runs as a background goroutine when WithCheckpointInterval is set.
 // It periodically checkpoints, bounding WAL growth.
-func (db *DB) checkpointLoop(interval time.Duration) {
+// stop is passed in because Close clears db.ckptStop while the loop is still
+// shutting down.
+func (db *DB) checkpointLoop(interval time.Duration, stop <-chan struct{}) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
-		case <-db.ckptStop:
+		case <-stop:
 			return
 		case <-ticker.C:
 			db.mu.Lock()
