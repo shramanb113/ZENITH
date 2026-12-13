@@ -73,7 +73,10 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	if ro.Candidates <= 0 {
 		ro.Candidates = 30
 	}
-	if ro.Diversity <= 0 {
+	if ro.Diversity != ro.Diversity || ro.Diversity < 0 || ro.Diversity > 1 {
+		return PromptContext{}, fmt.Errorf("%w: Diversity must be between 0 and 1, got %v", ErrInvalidOption, ro.Diversity)
+	}
+	if ro.Diversity == 0 {
 		ro.Diversity = 0.5
 	}
 	if ro.PassageWords == 0 {
@@ -153,10 +156,16 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 }
 
 // Count returns how many documents are currently indexed.
-func (db *DB) Count() int {
+func (db *DB) Count() (n int) {
 	if db == nil || db.closed.Load() {
 		return 0
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			db.closed.Store(true)
+			n = 0
+		}
+	}()
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	return db.engine.Count()

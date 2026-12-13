@@ -23,7 +23,7 @@ func (db *DB) AddTransactionWithAttrs(ctx context.Context, docs map[string]strin
 	for id, a := range attrs {
 		ia, err := toIndexAttrs(a)
 		if err != nil {
-			return fmt.Errorf("attrs for %q: %w", id, err)
+			return fmt.Errorf("zenith: attrs for %q: %w", id, err)
 		}
 		converted[id] = ia
 	}
@@ -36,6 +36,12 @@ func (db *DB) RemoveBatch(ctx context.Context, ids []string) (err error) {
 	if db == nil {
 		return errors.New("zenith: RemoveBatch called on nil DB")
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			db.closed.Store(true)
+			err = fmt.Errorf("zenith: internal error: %v", r)
+		}
+	}()
 	if len(ids) == 0 {
 		return nil
 	}
@@ -77,10 +83,16 @@ func (db *DB) RemoveBatch(ctx context.Context, ids []string) (err error) {
 // several chunk documents ("<file>#p1#c0", ...): dropping the file means
 // dropping all of them. An empty prefix is refused, since it would match
 // everything.
-func (db *DB) RemoveByPrefix(ctx context.Context, prefix string) (int, error) {
+func (db *DB) RemoveByPrefix(ctx context.Context, prefix string) (n int, err error) {
 	if db == nil {
 		return 0, errors.New("zenith: RemoveByPrefix called on nil DB")
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			db.closed.Store(true)
+			n, err = 0, fmt.Errorf("zenith: internal error: %v", r)
+		}
+	}()
 	if prefix == "" {
 		return 0, fmt.Errorf("%w: empty prefix would remove every document", ErrInvalidOption)
 	}
@@ -102,10 +114,16 @@ func (db *DB) RemoveByPrefix(ctx context.Context, prefix string) (int, error) {
 // IDs lists the ids of the live documents that start with prefix ("" for all),
 // sorted. Use it to see what an index holds, for example to find the documents
 // of files that no longer exist.
-func (db *DB) IDs(prefix string) []string {
+func (db *DB) IDs(prefix string) (out []string) {
 	if db == nil || db.closed.Load() {
 		return nil
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			db.closed.Store(true)
+			out = nil
+		}
+	}()
 	db.mu.RLock()
 	ids := db.engine.IDsWithPrefix(prefix)
 	db.mu.RUnlock()

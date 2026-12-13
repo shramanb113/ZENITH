@@ -23,6 +23,10 @@ func MinRelevance(min float64) SearchOption {
 	}
 }
 
+// maxRelevanceIDs bounds how many passages one search explains. It is large
+// enough that a CLI listing of 1000 results is annotated in full.
+const maxRelevanceIDs = 5000
+
 // noiseFloor measures, once per DB, how similar this embedder says unrelated
 // texts are. It is zero (uncalibrated) without an embedding model, in which
 // case only keyword evidence counts.
@@ -31,6 +35,10 @@ func (db *DB) noiseFloor(ctx context.Context) relevance.Noise {
 		if !db.semantic {
 			return
 		}
+		// Calibration is for the whole DB's lifetime, so it must not be tied to
+		// whichever search happened to run first: a cancelled or short-lived
+		// context there would leave relevance uncalibrated for good.
+		ctx = context.WithoutCancel(ctx)
 		n, err := relevance.Calibrate(func(texts []string) ([][]float32, error) {
 			vecs := db.engine.EmbedTexts(ctx, texts)
 			for _, v := range vecs {
@@ -65,7 +73,7 @@ func (db *DB) annotateRelevance(ctx context.Context, query string, f *index.Filt
 	for _, r := range raw {
 		if parent, _ := parseChunkID(r.ID); want[parent] {
 			ids = append(ids, r.ID)
-			if len(ids) >= 400 {
+			if len(ids) >= maxRelevanceIDs {
 				break
 			}
 		}

@@ -442,3 +442,23 @@ func TestWatcher_FileThatNoLongerIndexes_DropsItsOldDocument(t *testing.T) {
 		t.Fatalf("the stale document must be removed, removed=%v", idx.removed)
 	}
 }
+
+// Moving or deleting a whole directory sends one event for the directory, not
+// one per file. Its files' documents must go with it.
+func TestWatcher_RemovedDirectory_DropsEverythingUnderIt(t *testing.T) {
+	dir := t.TempDir()
+	gone := filepath.Join(dir, "notes")
+
+	idx := &prefixRemoverIndexer{}
+	w, _ := crawler.NewWatcher(idx)
+	defer w.Close()
+
+	w.SimulateEvent(context.Background(), fsnotify.Event{Name: gone, Op: fsnotify.Rename})
+
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	want := gone + string(filepath.Separator)
+	if len(idx.prefixRemoved) != 1 || idx.prefixRemoved[0] != want {
+		t.Fatalf("prefix removals = %v, want [%q]", idx.prefixRemoved, want)
+	}
+}

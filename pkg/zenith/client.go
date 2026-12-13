@@ -240,7 +240,7 @@ func (c *Client) UpsertDocuments(ctx context.Context, collectionID string, docs 
 // extensions `zenith index` extracts: .jpg/.jpeg/.png/.gif/.bmp/.webp/.tiff/
 // .tif) to the sidecar's /v1/collections/{id}/ingest route, which runs it
 // through the server-side PDF/image extractors and upserts the resulting
-// chunks under docID (e.g. "doc1||p1||c0||text||..." for a PDF page chunk).
+// chunks under docID (e.g. "doc1#p1#c0" for a PDF page chunk).
 // attrs (nil for none) is applied to every resulting chunk. This is the
 // counterpart to UpsertDocuments for raw files: UpsertDocuments only
 // accepts text a caller has already extracted itself. Works with the admin

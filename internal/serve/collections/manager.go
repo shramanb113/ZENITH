@@ -693,6 +693,40 @@ func (m *Manager) Upsert(ctx context.Context, id string, docs map[string]string,
 	return UpsertResult{Upserted: len(docs), New: newIDs, DocCount: e.meta.DocCount}, nil
 }
 
+// DropStale removes the documents of collection id whose ids start with prefix
+// and are not in keep. Re-ingesting a file calls it after the new chunks are in,
+// so a shorter version does not leave its old chunks searchable.
+func (m *Manager) DropStale(ctx context.Context, id, prefix string, keep map[string]string) (int, error) {
+	e, err := m.acquire(id)
+	if err != nil {
+		return 0, err
+	}
+	defer e.life.RUnlock()
+
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+
+	var stale []string
+	for _, did := range e.db.IDs(prefix) {
+		if _, kept := keep[did]; !kept {
+			stale = append(stale, did)
+		}
+	}
+	if len(stale) == 0 {
+		return 0, nil
+	}
+	if err := e.db.RemoveBatch(ctx, stale); err != nil {
+		return 0, err
+	}
+	e.meta.DocCount -= len(stale)
+	if err := writeMeta(e.dir, e.meta); err != nil {
+		return len(stale), err
+	}
+	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.meta.DocCount))
+	metrics.CollectionDocsDeletedTotal.WithLabelValues(id).Add(float64(len(stale)))
+	return len(stale), nil
+}
+
 // DeleteDoc removes one document from id.
 func (m *Manager) DeleteDoc(ctx context.Context, id, docID string) error {
 	e, err := m.acquire(id)

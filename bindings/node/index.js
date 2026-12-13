@@ -63,6 +63,7 @@ class Database {
   constructor(file = ':memory:', options = {}) {
     let p = file instanceof URL ? require('node:url').fileURLToPath(file) : file;
     if (typeof p !== 'string') throw new InvalidArgumentError('path must be a string or file URL');
+    if (!p.trim()) throw new InvalidArgumentError('path must not be empty (use ":memory:" for an in-memory index)');
     if (p !== ':memory:') {
       if (p.startsWith('~')) p = path.join(os.homedir(), p.slice(1));
       p = path.resolve(p);
@@ -105,8 +106,12 @@ class Database {
   get(id) { return native.call('get', { handle: this._handle(), id: text('id', id) }); }
 
   _searchArgs(query, o = {}) {
-    const limit = o.limit === undefined ? 10 : positiveInt('limit', o.limit);
-    const options = { limit };
+    const options = {};
+    if (o.limit !== undefined) options.limit = positiveInt('limit', o.limit);
+    if (o.sort !== undefined) {
+      options.sort = text('sort', o.sort);
+      options.desc = Boolean(o.desc);
+    }
     if (o.minRelevance !== undefined) {
       if (typeof o.minRelevance !== 'number' || !(o.minRelevance >= 0 && o.minRelevance <= 1)) throw new InvalidArgumentError('minRelevance must be a number between 0 and 1');
       if (o.minRelevance > 0) options.min_relevance = o.minRelevance;
@@ -122,8 +127,9 @@ class Database {
   _retrieveArgs(query, o = {}) {
     const options = {
       max_tokens: o.maxTokens === undefined ? 2000 : positiveInt('maxTokens', o.maxTokens),
-      diversity: o.diversity === undefined ? 0.5 : Number(o.diversity),
+      diversity: o.diversity === undefined ? 0.5 : o.diversity,
     };
+    if (typeof options.diversity !== 'number' || !(options.diversity >= 0 && options.diversity <= 1)) throw new InvalidArgumentError('diversity must be a number between 0 and 1');
     if (o.minRelevance !== undefined) {
       if (typeof o.minRelevance !== 'number' || Number.isNaN(o.minRelevance) || o.minRelevance > 1) throw new InvalidArgumentError('minRelevance must be a number up to 1');
       if (o.minRelevance !== 0) options.min_relevance = o.minRelevance;

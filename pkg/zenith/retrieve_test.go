@@ -2,6 +2,8 @@ package zenith
 
 import (
 	"context"
+	"errors"
+	"math"
 	"strings"
 	"testing"
 )
@@ -139,5 +141,18 @@ func TestRetrieve_DropsPassagesThatDoNotAnswer(t *testing.T) {
 	}
 	if len(all.Citations) != 1 {
 		t.Fatalf("MinRelevance -1 keeps every candidate, got %+v", all.Citations)
+	}
+}
+
+func TestRetrieve_RejectsOutOfRangeDiversity(t *testing.T) {
+	db := openRetrieveDB(t)
+	for _, d := range []float64{-0.5, 1.5, math.NaN()} {
+		_, err := db.Retrieve(context.Background(), "x", RetrieveOptions{Diversity: d})
+		if !errors.Is(err, ErrInvalidOption) {
+			t.Errorf("Diversity %v: err = %v, want ErrInvalidOption", d, err)
+		}
+	}
+	if _, err := db.Retrieve(context.Background(), "x", RetrieveOptions{Diversity: 1}); err != nil {
+		t.Errorf("Diversity 1 is valid: %v", err)
 	}
 }

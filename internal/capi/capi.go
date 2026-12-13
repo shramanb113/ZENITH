@@ -42,6 +42,9 @@ type openOpts struct {
 // Open opens (or creates) the index at path (":memory:" for a temporary one)
 // and returns a handle. optsJSON may be empty.
 func Open(path, optsJSON string) (int64, error) {
+	if strings.TrimSpace(path) == "" {
+		return 0, badArg("path must not be empty (use \":memory:\" for an in-memory index)")
+	}
 	var o openOpts
 	if err := decode(optsJSON, &o); err != nil {
 		return 0, err
@@ -106,10 +109,10 @@ type BatchDoc struct {
 // AddMany stores every document in one atomic step: all of them are stored or,
 // if any is invalid, none. It is the fast way to load many documents, since the
 // log is written and flushed once for the whole batch.
-func AddMany(h int64, docs []BatchDoc) error {
+func AddMany(h int64, docs []BatchDoc) (int, error) {
 	db, err := lookup(h)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	texts := make(map[string]string, len(docs))
 	attrs := make(map[string]zenith.Attrs, len(docs))
@@ -118,12 +121,15 @@ func AddMany(h int64, docs []BatchDoc) error {
 		if len(d.Attrs) > 0 && string(d.Attrs) != "null" {
 			var a zenith.Attrs
 			if err := decode(string(d.Attrs), &a); err != nil {
-				return err
+				return 0, err
 			}
 			attrs[d.ID] = a
 		}
 	}
-	return db.AddTransactionWithAttrs(context.Background(), texts, attrs)
+	if err := db.AddTransactionWithAttrs(context.Background(), texts, attrs); err != nil {
+		return 0, err
+	}
+	return len(texts), nil
 }
 
 // Delete removes a document; an unknown id is not an error.

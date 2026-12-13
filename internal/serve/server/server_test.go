@@ -124,3 +124,43 @@ func TestFileIndexer_IndexesPDFAtomicallyAndConfined(t *testing.T) {
 		t.Fatal("a path outside the root must be refused")
 	}
 }
+
+// Re-indexing a file that now yields fewer chunks must not leave the old
+// chunks of the earlier version searchable.
+func TestFileIndexer_ReindexDropsChunksOfTheEarlierVersion(t *testing.T) {
+	db, err := zenith.Open(":memory:", zenith.WithBM25Only())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root := t.TempDir()
+	data, err := os.ReadFile("../../ingest/pdf/testdata/multipage.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "m.pdf"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := server.NewFileIndexer(db, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	n, err := fi.Index(ctx, "m", filepath.Join(root, "m.pdf"), nil)
+	if err != nil || n == 0 {
+		t.Fatalf("Index = %d, %v", n, err)
+	}
+	// An earlier, longer version left a chunk the new extraction does not have.
+	if err := db.Add(ctx, "m#p99#c0", "ghost page from an older version"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fi.Index(ctx, "m", filepath.Join(root, "m.pdf"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, _ := db.Get("m#p99#c0"); found {
+		t.Fatal("a chunk the new version does not have is still indexed")
+	}
+	if got := len(db.IDs("m#")); got != n {
+		t.Fatalf("index holds %d chunks of m, want %d", got, n)
+	}
+}

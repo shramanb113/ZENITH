@@ -104,6 +104,8 @@ class Database:
         spath = os.fspath(path)
         if not isinstance(spath, str):
             raise InvalidArgumentError("path must be a str or os.PathLike")
+        if not spath.strip():
+            raise InvalidArgumentError('path must not be empty (use ":memory:" for an in-memory index)')
         if spath != ":memory:":
             spath = os.path.abspath(os.path.expanduser(spath))
         handle = _native.call("open", path=spath, options=options)["handle"]
@@ -154,19 +156,27 @@ class Database:
         """Return ``{"id", "text", "attrs"}``; raises NotFoundError if absent."""
         return _native.call("get", handle=self._handle(), id=_text("id", id))
 
-    def search(self, query: str, limit: int = 10, filter: Optional[dict] = None,
-               min_relevance: float = 0.0) -> List[Dict[str, Any]]:
+    def search(self, query: str, limit: Optional[int] = None, filter: Optional[dict] = None,
+               min_relevance: float = 0.0, sort: Optional[str] = None,
+               desc: bool = False) -> List[Dict[str, Any]]:
         """Best matches first: ``[{"id", "score", "relevance", "text", "attrs"}]``.
 
         ``relevance`` (0-1) is how likely the result truly answers the query, unlike
         ``score``, which only ranks results against each other. ``min_relevance=0.5``
-        hides results that do not actually match.
+        hides results that do not actually match. ``limit`` defaults to the ``limit`` given to
+        ``open`` (10 if none). ``sort="year"`` orders by that attribute instead of by score
+        (``desc=True`` for largest first); documents without it come last.
         """
-        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
             raise InvalidArgumentError("limit must be a positive integer")
         if isinstance(min_relevance, bool) or not isinstance(min_relevance, (int, float)) or not 0 <= min_relevance <= 1:
             raise InvalidArgumentError("min_relevance must be a number between 0 and 1")
-        opts: Dict[str, Any] = {"limit": limit}
+        opts: Dict[str, Any] = {}
+        if limit is not None:
+            opts["limit"] = limit
+        if sort is not None:
+            opts["sort"] = _text("sort", sort)
+            opts["desc"] = bool(desc)
         if min_relevance:
             opts["min_relevance"] = min_relevance
         if filter:
@@ -182,6 +192,9 @@ class Database:
         """
         if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1:
             raise InvalidArgumentError("max_tokens must be a positive integer")
+        if (isinstance(diversity, bool) or not isinstance(diversity, (int, float))
+                or not 0 <= diversity <= 1):
+            raise InvalidArgumentError("diversity must be a number between 0 and 1")
         opts: Dict[str, Any] = {"max_tokens": max_tokens, "diversity": float(diversity)}
         if isinstance(min_relevance, bool) or not isinstance(min_relevance, (int, float)) or min_relevance > 1:
             raise InvalidArgumentError("min_relevance must be a number up to 1")

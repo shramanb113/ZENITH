@@ -116,3 +116,33 @@ func TestCall_MalformedFilterIsAnInvalidArgument(t *testing.T) {
 		}
 	}
 }
+
+func TestCall_AddManyCountsDistinctDocuments(t *testing.T) {
+	h := open(t)
+	r := capi.Call("add_many", fmt.Sprintf(`{"handle":%d,"docs":[{"id":"a","text":"x one"},{"id":"a","text":"x two"}]}`, h))
+	if !strings.Contains(r, `"result":1`) {
+		t.Fatalf("two documents with one id are one document: %s", r)
+	}
+}
+
+func TestCall_OpenRefusesAnEmptyPath(t *testing.T) {
+	r := capi.Call("open", `{"path":""}`)
+	if !strings.Contains(r, `"code":"invalid_argument"`) {
+		t.Fatalf("an empty path must be refused, got %s", r)
+	}
+}
+
+func TestCall_SearchHonoursTheOpenLimitWhenNoneIsGiven(t *testing.T) {
+	h, err := capi.Open(":memory:", `{"bm25_only":true,"limit":2}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer capi.Close(h)
+	for i := 0; i < 5; i++ {
+		capi.Add(h, fmt.Sprintf("d%d", i), "shared word", "")
+	}
+	r := capi.Call("search", fmt.Sprintf(`{"handle":%d,"query":"shared"}`, h))
+	if strings.Count(r, `"id":`) != 2 {
+		t.Fatalf("limit 2 from open should apply: %s", r)
+	}
+}

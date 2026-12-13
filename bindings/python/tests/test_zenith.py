@@ -57,6 +57,36 @@ class RoundTrip(unittest.TestCase):
             with self.assertRaises(zenith.InvalidArgumentError):
                 db.add_many([("x",)])
 
+    def test_open_limit_applies_when_search_gives_none(self):
+        with zenith.open(bm25_only=True, limit=2) as db:
+            for i in range(5):
+                db.add(f"d{i}", "shared word")
+            self.assertEqual(len(db.search("shared")), 2)
+            self.assertEqual(len(db.search("shared", limit=4)), 4)
+
+    def test_empty_path_is_refused(self):
+        with self.assertRaises(zenith.InvalidArgumentError):
+            zenith.open("")
+
+    def test_diversity_is_validated(self):
+        with zenith.open(bm25_only=True) as db:
+            db.add("a", "alpha")
+            for bad in ("abc", -1, 2, float("nan")):
+                with self.assertRaises(zenith.InvalidArgumentError):
+                    db.retrieve("alpha", diversity=bad)
+
+    def test_search_can_sort_by_an_attribute(self):
+        with zenith.open(bm25_only=True) as db:
+            db.add("a", "shared word", year=2020)
+            db.add("b", "shared word", year=2024)
+            db.add("c", "shared word", year=2022)
+            self.assertEqual([h["id"] for h in db.search("shared", sort="year", desc=True)], ["b", "c", "a"])
+            self.assertEqual([h["id"] for h in db.search("shared", sort="year")], ["a", "c", "b"])
+
+    def test_add_many_counts_distinct_documents(self):
+        with zenith.open(bm25_only=True) as db:
+            self.assertEqual(db.add_many([("a", "x one"), ("a", "x two")]), 1)
+
     def test_errors_are_exceptions(self):
         with zenith.open(bm25_only=True) as db:
             with self.assertRaises(zenith.ZenithError):

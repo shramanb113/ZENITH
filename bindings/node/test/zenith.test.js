@@ -140,3 +140,30 @@ test('addMany stores everything or nothing, with attributes', () => {
   assert.throws(() => db.addMany([['x']]), zenith.InvalidArgumentError);
   db.close();
 });
+
+test('the open limit applies when search gives none', () => {
+  const db = open(':memory:', { limit: 2 });
+  for (let i = 0; i < 5; i++) db.add(`d${i}`, 'shared word');
+  assert.equal(db.search('shared').length, 2);
+  assert.equal(db.search('shared', { limit: 4 }).length, 4);
+  db.close();
+});
+
+test('an empty path, bad diversity and counted duplicates', () => {
+  assert.throws(() => zenith.open(''), zenith.InvalidArgumentError);
+  const db = open();
+  db.add('a', 'alpha');
+  for (const bad of ['abc', -1, 2, NaN]) assert.throws(() => db.retrieve('alpha', { diversity: bad }), zenith.InvalidArgumentError);
+  assert.equal(db.addMany([['a', 'x one'], ['a', 'x two']]), 1);
+  db.close();
+});
+
+test('search can sort by an attribute', () => {
+  const db = open();
+  db.add('a', 'shared word', { year: 2020 });
+  db.add('b', 'shared word', { year: 2024 });
+  db.add('c', 'shared word', { year: 2022 });
+  assert.deepEqual(db.search('shared', { sort: 'year', desc: true }).map((h) => h.id), ['b', 'c', 'a']);
+  assert.deepEqual(db.search('shared', { sort: 'year' }).map((h) => h.id), ['a', 'c', 'b']);
+  db.close();
+});

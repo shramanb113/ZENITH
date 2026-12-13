@@ -21,6 +21,7 @@ type Store interface {
 	AddWithAttrs(ctx context.Context, id, text string, attrs zenith.Attrs) error
 	AddTransactionWithAttrs(ctx context.Context, docs map[string]string, attrs map[string]zenith.Attrs) error
 	RemoveBatch(ctx context.Context, ids []string) error
+	IDs(prefix string) []string
 	Delete(ctx context.Context, id string) error
 	Get(id string) (text string, found bool, err error)
 	GetAttrs(id string) (zenith.Attrs, error)

@@ -28,7 +28,7 @@ const maxIngestMemory = 1 << 20
 // collection — the file-ingest counterpart to PUT .../docs, which only
 // accepts pre-extracted {id, text, attrs} and has no way to hand ZENITH a
 // raw PDF or image. Form fields: "id" (required — the document ID chunks
-// are derived from, e.g. "doc1||p1||c0||text||..." for a PDF), "attrs"
+// are derived from, e.g. "doc1#p1#c0" for a PDF), "attrs"
 // (optional JSON object, applied to every resulting chunk).
 func (s *Server) ingestCollection(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
@@ -92,7 +92,8 @@ func (s *Server) ingestCollection(w http.ResponseWriter, r *http.Request) {
 	}
 	extracted, ocrErr, err := files.ExtractWithOCRStatus(tmpPath, ext, docID)
 	if err != nil {
-		writeColErr(w, http.StatusBadRequest, "invalid_request", "could not parse file: "+err.Error())
+		s.cfg.Log.Warn("ingest: could not parse upload", "collection", id, "doc", docID, "err", err)
+		writeColErr(w, http.StatusBadRequest, "invalid_request", "could not read this file: it may be corrupt, encrypted or not a valid "+strings.TrimPrefix(ext, "."))
 		return
 	}
 	if ocrErr != nil {
@@ -127,6 +128,12 @@ func (s *Server) ingestCollection(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.colErr(w, err)
 		return
+	}
+	if n, err := s.cfg.Collections.DropStale(r.Context(), id, docID+"#", docs); err != nil {
+		s.colErr(w, err)
+		return
+	} else if n > 0 {
+		s.cfg.Log.Info("collection ingest: dropped chunks of the earlier version", "id", id, "doc", docID, "chunks", n)
 	}
 	s.cfg.Log.Info("collection ingest", "id", id, "doc", docID, "chunks", len(docs), "ms", time.Since(start).Milliseconds())
 	writeJSON(w, http.StatusOK, map[string]int{"upserted": res.Upserted, "new": res.New, "doc_count": res.DocCount})

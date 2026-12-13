@@ -287,7 +287,7 @@ func (db *DB) Add(ctx context.Context, id, text string) error {
 func (db *DB) AddWithAttrs(ctx context.Context, id, text string, attrs Attrs) error {
 	ia, err := toIndexAttrs(attrs)
 	if err != nil {
-		return err
+		return fmt.Errorf("zenith: %w", err)
 	}
 	return db.add(ctx, id, text, ia)
 }
@@ -365,7 +365,7 @@ func (db *DB) AddBatchWithAttrs(ctx context.Context, docs map[string]string, att
 	for id, a := range attrs {
 		ia, err := toIndexAttrs(a)
 		if err != nil {
-			return fmt.Errorf("attrs for %q: %w", id, err)
+			return fmt.Errorf("zenith: attrs for %q: %w", id, err)
 		}
 		converted[id] = ia
 	}

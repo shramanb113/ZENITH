@@ -62,6 +62,19 @@ func (f *FileIndexer) Index(ctx context.Context, docID, filePath string, attrs m
 	if err := f.store.AddTransactionWithAttrs(ctx, docs, docAttrs); err != nil {
 		return 0, fmt.Errorf("pdf: index %s: %w", docID, err)
 	}
+	// A shorter version of the file must not leave its old pages searchable.
+	// The new chunks are in first, so a failure here loses nothing.
+	var stale []string
+	for _, id := range f.store.IDs(docID + "#") {
+		if _, kept := docs[id]; !kept {
+			stale = append(stale, id)
+		}
+	}
+	if len(stale) > 0 {
+		if err := f.store.RemoveBatch(ctx, stale); err != nil {
+			return len(docs), fmt.Errorf("pdf: remove old chunks of %s: %w", docID, err)
+		}
+	}
 	return len(docs), nil
 }
 

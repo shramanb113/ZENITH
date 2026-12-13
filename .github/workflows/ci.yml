@@ -25,7 +25,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24.1"
+          go-version-file: go.mod
           cache: true
 
       # windows-latest has no C compiler preinstalled; the other runners do.
@@ -112,7 +112,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24.1"
+          go-version-file: go.mod
           cache: true
 
       - name: Crash recovery, layered-vs-in-memory equivalence, golden files, migration
@@ -145,7 +145,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24.1"
+          go-version-file: go.mod
           cache: true
 
       - name: Lexical latency / recall gate
