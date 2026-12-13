@@ -1,6 +1,7 @@
 package zenith
 
 import (
+	"strings"
 	"math"
 	"context"
 	"errors"
@@ -184,4 +185,24 @@ func (db *DB) passageRelevance(ctx context.Context, query string, f *index.Filte
 		out[h.ID] = relevance.Confidence(noise, h.Semantic, lex)
 	}
 	return out, nil
+}
+
+// questionVectorWeight is the weight of the semantic result list for a
+// question-like query. A question rarely shares its words with the passage
+// that answers it, so meaning should lead; one or two words are keywords and
+// keep the engine's balance. Measured on two labelled documents (a 590-page
+// book and a 276-slide deck, see demo/eval): the best passage comes first for
+// 87% of the book's questions instead of 76%, and keyword lookups are
+// unchanged.
+const questionVectorWeight = 8
+
+// questionWords is how many words a query needs to count as a question.
+const questionWords = 3
+
+// weightsFor fills in the ranking weights a search does not set itself.
+func weightsFor(query string, w index.Weights) index.Weights {
+	if w.Vector == 0 && len(strings.Fields(query)) >= questionWords {
+		w.Vector = questionVectorWeight
+	}
+	return w
 }

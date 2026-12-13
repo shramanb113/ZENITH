@@ -1,11 +1,12 @@
 """Score ZENITH's relevance on the labelled "Database Internals" question set.
 
-    python demo/eval/run_eval.py "path/to/Database Internals.pdf" [threshold]
+    python demo/eval/run_eval.py database_internals "path/to/Database Internals.pdf" [threshold] [-v]
+    python demo/eval/run_eval.py linux_basics "path/to/Linux-Basics-Course-Study-Guide-1-1.pdf"
 
 Reports, at the threshold (default 0.5):
   answered     positive questions where at least one result clears the bar
   top-1 right  positive questions whose best result is on a correct page
-  precision    of the results shown for positive questions, how many are on a correct page
+  precision    of the first three results shown for each answerable question, how many are on a correct page
   rejected     negative questions where nothing clears the bar (higher is better)
 """
 import os
@@ -15,7 +16,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
-from database_internals import NEGATIVE, POSITIVE  # noqa: E402
+import importlib  # noqa: E402
 import pdf_search  # noqa: E402
 from pypdf import PdfReader  # noqa: E402
 
@@ -46,6 +47,9 @@ def section_ranges(pdf):
 def pages_for(ranges, titles):
     out = []
     for t in titles:
+        if isinstance(t, tuple):
+            out.append(t)
+            continue
         exact = [rs for name, rs in ranges.items() if name == t or re.fullmatch(r"\d+\. " + re.escape(t), name)]
         hit = exact or [rs for name, rs in ranges.items() if name.startswith(t)]
         if not hit:
@@ -56,9 +60,11 @@ def pages_for(ranges, titles):
 
 
 def main():
-    pdf = sys.argv[1]
-    bar = float(sys.argv[2]) if len(sys.argv) > 2 else 0.5
-    ranges = section_ranges(pdf)
+    spec = importlib.import_module(sys.argv[1])
+    POSITIVE, NEGATIVE = spec.POSITIVE, spec.NEGATIVE
+    pdf = sys.argv[2]
+    bar = float(sys.argv[3]) if len(sys.argv) > 3 and not sys.argv[3].startswith("-") else 0.5
+    ranges = section_ranges(pdf) if any(isinstance(t, str) for _, ts in POSITIVE for t in ts) else {}
     with pdf_search.open_index(pdf) as db:
         answered = top1 = shown = shown_ok = 0
         misses, wrong_top = [], []
@@ -75,7 +81,7 @@ def main():
                 top1 += 1
             elif good:
                 wrong_top.append((q, good[0]["attrs"]["page"], round(good[0]["relevance"], 2)))
-            for h in good:
+            for h in good[:3]:
                 shown += 1
                 shown_ok += ok(h["attrs"]["page"])
         rejected, leaks = 0, []
@@ -90,7 +96,7 @@ def main():
     print(f"threshold {bar}")
     print(f"  answered     {answered}/{n}   ({answered / n:.0%})")
     print(f"  top-1 right  {top1}/{n}   ({top1 / n:.0%})")
-    print(f"  precision    {shown_ok}/{shown}   ({shown_ok / max(shown, 1):.0%} of shown results are on a correct page)")
+    print(f"  precision@3  {shown_ok}/{shown}   ({shown_ok / max(shown, 1):.0%} of the top three shown are on a correct page)")
     print(f"  rejected     {rejected}/{m}   ({rejected / m:.0%} of unanswerable questions correctly return nothing)")
     if "-v" in sys.argv:
         print("\nmissed (nothing >= bar):", *[f"\n   {q!r} best={r:.2f}" for q, r in misses])
