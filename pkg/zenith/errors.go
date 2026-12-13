@@ -26,3 +26,16 @@ var (
 	ErrIncompatibleVersion = errors.New("zenith: index file uses an older on-disk format — convert it with `zenith migrate <file>` (or zenith.Migrate), or delete it and re-index")
 	ErrEmbedderMismatch    = errors.New("zenith: index file was written with a different embedder — delete it and re-index, or reopen with the original embedder")
 )
+
+// IsInvalidInput reports whether err means the caller sent something the
+// library will never accept (a bad id, option, filter, attribute or an empty
+// document), as opposed to a server-side failure. Servers use it to answer
+// with a client error instead of an internal one.
+func IsInvalidInput(err error) bool {
+	for _, target := range []error{ErrInvalidID, ErrIDTooLong, ErrEmptyDocument, ErrInvalidAttrs, ErrInvalidOption, ErrInvalidFilter} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
+}

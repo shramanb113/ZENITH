@@ -73,3 +73,9 @@ A document whose source file no longer exists. Pruning removes it; indexing a fo
 
 **In sync**
 An index is in sync with a folder when it holds exactly the documents of the files currently there, no more and no fewer.
+
+**Skipped file**
+A file indexing deliberately left out because it cannot make a useful document. It is reported with the reason, not counted as a failure.
+
+**Not indexable**
+The reasons a file is skipped: it is empty, it looks like a binary file, or it is larger than 32 MB.

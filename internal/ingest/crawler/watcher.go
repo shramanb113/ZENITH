@@ -359,7 +359,12 @@ func (w *Watcher) indexFile(ctx context.Context, path string) error {
 		// doesn't leave stale chunks from its earlier, longer content behind.
 		if pr, ok := w.indexer.(PrefixRemover); ok {
 			if _, err := pr.RemoveByIDPrefix(ctx, chunkIDPrefix(absPath)); err != nil {
-				slog.Warn("crawler: clearing old chunks before re-index failed", "path", absPath, "error", err)
+				// Indexing on top of chunks we could not clear would mix two versions of the file.
+				slog.Warn("crawler: clearing old chunks before re-index failed, leaving the file as it was", "path", absPath, "error", err)
+				if w.onFileError != nil {
+					w.onFileError(absPath, err)
+				}
+				return nil
 			}
 		}
 		_, ferr := fi.Index(ctx, absPath, absPath)

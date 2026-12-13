@@ -3,7 +3,6 @@ package server
 import (
 	"math"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 
@@ -415,8 +414,4 @@ const defaultSearchLimit = 10
 
 // isInvalidInput reports whether err is the caller's fault (a bad id, text or
 // attribute) rather than the server's.
-func isInvalidInput(err error) bool {
-	return errors.Is(err, zenith.ErrInvalidID) || errors.Is(err, zenith.ErrIDTooLong) ||
-		errors.Is(err, zenith.ErrEmptyDocument) || errors.Is(err, zenith.ErrInvalidAttrs) ||
-		errors.Is(err, zenith.ErrInvalidOption) || errors.Is(err, zenith.ErrInvalidFilter)
-}
+func isInvalidInput(err error) bool { return zenith.IsInvalidInput(err) }

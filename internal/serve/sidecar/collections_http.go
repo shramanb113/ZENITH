@@ -67,9 +67,7 @@ func (s *Server) colErr(w http.ResponseWriter, err error) {
 		writeColErr(w, http.StatusForbidden, "collection_limit", err.Error())
 	case errors.Is(err, collections.ErrShuttingDown), errors.Is(err, zenith.ErrLocked), errors.Is(err, zenith.ErrClosed):
 		writeColErr(w, http.StatusServiceUnavailable, "unavailable", err.Error())
-	case errors.Is(err, zenith.ErrInvalidID), errors.Is(err, zenith.ErrIDTooLong),
-		errors.Is(err, zenith.ErrEmptyDocument), errors.Is(err, zenith.ErrInvalidAttrs),
-		errors.Is(err, zenith.ErrInvalidOption):
+	case zenith.IsInvalidInput(err):
 		writeColErr(w, http.StatusBadRequest, "invalid_request", err.Error())
 	default:
 		s.cfg.Log.Error("collections: request failed", "error", err)
