@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // extractToTemp returns the path of the bundled library, written once to a
@@ -68,14 +69,20 @@ func extractShared(dir string, b []byte, name string) (string, error) {
 		}
 		return "", cerr
 	}
-	if err := os.Rename(tmp, final); err != nil {
-		os.Remove(tmp)
-		// Another process may have won the race (and on Windows may hold the
-		// file open, which makes the rename fail): an intact file is fine.
-		if intact() {
+	// Renaming onto a file another process is reading or replacing can fail
+	// briefly (notably on Windows); an intact copy appearing meanwhile is just
+	// as good, so retry for a moment before giving up.
+	var rerr error
+	for attempt := 0; attempt < 50; attempt++ {
+		if rerr = os.Rename(tmp, final); rerr == nil {
 			return final, nil
 		}
-		return "", fmt.Errorf("install %s: %w", final, err)
+		if intact() {
+			os.Remove(tmp)
+			return final, nil
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	return final, nil
+	os.Remove(tmp)
+	return "", fmt.Errorf("install %s: %w", final, rerr)
 }

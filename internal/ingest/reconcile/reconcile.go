@@ -1,0 +1,126 @@
+// Package reconcile makes an index converge to the files on disk.
+//
+// Indexing adds and updates documents, but nothing in it notices a file that
+// was deleted or moved away, so its documents would stay searchable forever.
+// Sweep finds the documents whose source file is gone and removes them.
+package reconcile
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// Store is the part of an index a sweep needs.
+type Store interface {
+	// IDs lists the ids that start with prefix.
+	IDs(prefix string) []string
+	// RemoveBatch deletes every id or none of them.
+	RemoveBatch(ctx context.Context, ids []string) error
+}
+
+// Result says what a sweep found.
+type Result struct {
+	Checked     int      // documents under the root that were examined
+	GoneSources []string // files that no longer exist
+	RemovedDocs int      // documents removed on their account
+}
+
+// SourceOf returns the file a document was made from. A plain file is stored
+// under its own path; a PDF or image is stored as one document per chunk,
+// "<path>#p3#c1". File names may themselves contain '#', so the suffix is
+// peeled off one '#' at a time until a path that exists is found. When none
+// exists the longest candidate that is not a chunk suffix is the source that
+// has gone: the id up to its first chunk marker ("#p<digits>" or "#ocr").
+func SourceOf(id string, exists func(string) bool) (source string, found bool) {
+	cand := id
+	for {
+		if exists(cand) {
+			return cand, true
+		}
+		i := strings.LastIndex(cand, "#")
+		if i <= 0 {
+			break
+		}
+		cand = cand[:i]
+	}
+	return missingSource(id), false
+}
+
+// missingSource names the vanished file for reporting: the id with its chunk
+// suffix removed.
+func missingSource(id string) string {
+	for i := 0; i < len(id); i++ {
+		if id[i] != '#' {
+			continue
+		}
+		rest := id[i+1:]
+		if strings.HasPrefix(rest, "ocr") || (len(rest) > 1 && rest[0] == 'p' && rest[1] >= '0' && rest[1] <= '9') {
+			return id[:i]
+		}
+	}
+	return id
+}
+
+// Sweep removes every document under root whose source file no longer exists.
+// exists reports whether a path is present on disk. Documents outside root
+// (including ids that are not paths) are never touched, and neither is
+// anything when the root is empty or the filesystem root, since either would
+// match nearly everything. All of one sweep's removals are a single batch.
+func Sweep(ctx context.Context, st Store, root string, exists func(string) bool) (Result, error) {
+	var res Result
+	if strings.TrimSpace(root) == "" {
+		return res, errors.New("reconcile: empty root")
+	}
+	root = filepath.Clean(root)
+	if root == string(filepath.Separator) || root == filepath.VolumeName(root)+string(filepath.Separator) || root == "." {
+		return res, fmt.Errorf("reconcile: refusing to sweep %q", root)
+	}
+	// "/docs" must not claim "/docs2/x": only paths below root+separator.
+	// Ids use the path separator the OS gave them, so match both spellings.
+	prefix := root + string(filepath.Separator)
+	candidates := st.IDs(prefix)
+	if alt := filepath.ToSlash(prefix); alt != prefix {
+		candidates = append(candidates, st.IDs(alt)...)
+	}
+
+	cache := map[string]bool{}
+	cached := func(p string) bool {
+		if v, ok := cache[p]; ok {
+			return v
+		}
+		v := exists(p)
+		cache[p] = v
+		return v
+	}
+
+	gone := map[string]bool{}
+	var remove []string
+	seen := map[string]bool{}
+	for _, id := range candidates {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		res.Checked++
+		if src, found := SourceOf(id, cached); !found {
+			gone[src] = true
+			remove = append(remove, id)
+		}
+	}
+	for s := range gone {
+		res.GoneSources = append(res.GoneSources, s)
+	}
+	sort.Strings(res.GoneSources)
+	if len(remove) == 0 {
+		return res, nil
+	}
+	if err := st.RemoveBatch(ctx, remove); err != nil {
+		return res, fmt.Errorf("reconcile: remove documents of vanished files: %w", err)
+	}
+	res.RemovedDocs = len(remove)
+	return res, nil
+}

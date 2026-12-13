@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/store/storage/wal"
@@ -96,4 +97,18 @@ func (db *DB) RemoveByPrefix(ctx context.Context, prefix string) (int, error) {
 		return 0, err
 	}
 	return len(ids), nil
+}
+
+// IDs lists the ids of the live documents that start with prefix ("" for all),
+// sorted. Use it to see what an index holds, for example to find the documents
+// of files that no longer exist.
+func (db *DB) IDs(prefix string) []string {
+	if db == nil || db.closed.Load() {
+		return nil
+	}
+	db.mu.RLock()
+	ids := db.engine.IDsWithPrefix(prefix)
+	db.mu.RUnlock()
+	sort.Strings(ids)
+	return ids
 }

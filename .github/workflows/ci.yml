@@ -72,13 +72,25 @@ jobs:
         run: go vet ./...
 
       # The race detector requires cgo; the cgo=0 leg runs a plain test pass instead.
+      # Failures are echoed as annotations so they show on the run summary page
+      # (job logs need a sign-in; annotations do not).
       - name: Test (race)
         if: matrix.cgo == '1'
-        run: go test -race ./...
+        shell: bash
+        run: |
+          status=0
+          go test -race ./... 2>&1 | tee test.log || status=${PIPESTATUS[0]}
+          grep -E '^(--- FAIL|FAIL|panic:|WARNING: DATA RACE)|_test\.go:[0-9]+:' test.log | head -40 | while IFS= read -r l; do echo "::error::${l}"; done
+          exit $status
 
       - name: Test
         if: matrix.cgo == '0'
-        run: go test ./...
+        shell: bash
+        run: |
+          status=0
+          go test ./... 2>&1 | tee test.log || status=${PIPESTATUS[0]}
+          grep -E '^(--- FAIL|FAIL|panic:)|_test\.go:[0-9]+:' test.log | head -40 | while IFS= read -r l; do echo "::error::${l}"; done
+          exit $status
 
   # Crash safety and format compatibility: kill -9 fault injection, the golden
   # files written by earlier releases, and the migration path. These also run in

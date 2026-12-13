@@ -91,8 +91,17 @@ func ImportJournal(ctx context.Context, dir string, dst Target) (Result, error) 
 	if _, err := os.Stat(retired); err == nil {
 		retired = fmt.Sprintf("%s.%d", retired, time.Now().Unix())
 	}
-	if err := os.Rename(dir, retired); err != nil {
-		return res, fmt.Errorf("legacyimport: retire journal: %w", err)
+	// The store has just closed; on Windows its files can stay locked for a
+	// moment, so retry the rename before reporting a failure.
+	var rerr error
+	for attempt := 0; attempt < 50; attempt++ {
+		if rerr = os.Rename(dir, retired); rerr == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if rerr != nil {
+		return res, fmt.Errorf("legacyimport: retire journal: %w", rerr)
 	}
 	res.Retired = retired
 	return res, nil
