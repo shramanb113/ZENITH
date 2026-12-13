@@ -384,3 +384,32 @@ func makeNWords(n int) []string {
 	}
 	return words
 }
+
+// A root reached through a symlink (macOS /var -> /private/var, a linked data
+// directory) must still accept the files inside it. Only the file was being
+// resolved, so every legitimate path looked as if it escaped.
+func TestResolveWithinRoot_RootThatIsItselfASymlink(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("cannot create symlinks here:", err)
+	}
+	file := filepath.Join(real, "doc.pdf")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// File named through the real path, root named through the link, and the
+	// other way round: both are inside the root.
+	if _, err := ResolveWithinRoot(link, file); err != nil {
+		t.Errorf("real file path with a symlinked root: %v", err)
+	}
+	if _, err := ResolveWithinRoot(real, filepath.Join(link, "doc.pdf")); err != nil {
+		t.Errorf("symlinked file path with a real root: %v", err)
+	}
+	// And a genuine escape is still refused.
+	outside := filepath.Join(t.TempDir(), "other.pdf")
+	os.WriteFile(outside, []byte("x"), 0o644)
+	if _, err := ResolveWithinRoot(link, outside); err == nil {
+		t.Error("a file outside the root must be refused")
+	}
+}

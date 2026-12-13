@@ -92,6 +92,11 @@ func ResolveWithinRoot(root, filePath string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve path: %w", err)
 	}
+	// The root can itself be reached through a symlink (macOS /var is
+	// /private/var) or a Windows short name; compare like with like.
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
 	rel, err := filepath.Rel(root, resolved)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("path %q is outside the allowed root", filePath)
