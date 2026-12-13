@@ -66,3 +66,19 @@ func TestDiversify_UsesInjectedSimilarity(t *testing.T) {
 		t.Fatalf("got %s, want a,c", ids(got))
 	}
 }
+
+func TestDropNearDuplicates_KeepsTheBestOfEachCluster(t *testing.T) {
+	hits := []Hit{
+		{ID: "a", Text: "refund within thirty days to the original payment method"},
+		{ID: "b", Text: "refund within thirty days to the original payment method today"},
+		{ID: "c", Text: "shipping takes five business days"},
+		{ID: "d", Text: "refund within thirty days to the original payment method online"},
+	}
+	got := DropNearDuplicates(hits, 0.8, nil)
+	if ids(got) != "a,c" {
+		t.Fatalf("got %v, want a then c", ids(got))
+	}
+	if len(DropNearDuplicates(hits, 0, nil)) != len(hits) {
+		t.Error("threshold 0 must disable dropping")
+	}
+}

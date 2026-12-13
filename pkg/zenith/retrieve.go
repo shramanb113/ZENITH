@@ -31,6 +31,10 @@ type RetrieveOptions struct {
 	// values penalise passages that repeat ones already chosen. 0 means the
 	// default, 0.5. Use a tiny positive value (not 0) for maximum variety.
 	Diversity float64
+	// DuplicateThreshold is the word-overlap similarity (0-1) at which a
+	// passage counts as a repeat of a better-ranked one and is dropped. 0 means
+	// the default, 0.8; a negative value keeps every passage.
+	DuplicateThreshold float64
 }
 
 // Retrieve searches like Search, then turns the hits into prompt material:
@@ -60,6 +64,9 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	}
 	if ro.Diversity <= 0 {
 		ro.Diversity = 0.5
+	}
+	if ro.DuplicateThreshold == 0 {
+		ro.DuplicateThreshold = 0.8
 	}
 
 	so := &searchOptions{limit: db.opts.limit}
@@ -103,6 +110,7 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		})
 	}
 
+	hits = retrieval.DropNearDuplicates(hits, ro.DuplicateThreshold, nil)
 	hits = retrieval.Diversify(hits, len(hits), ro.Diversity, nil)
 	return retrieval.Assemble(hits, retrieval.Budget{MaxTokens: ro.MaxTokens, Count: ro.CountTokens}), nil
 }

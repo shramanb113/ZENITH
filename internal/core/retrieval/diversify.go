@@ -86,3 +86,30 @@ func Diversify(hits []Hit, k int, lambda float64, sim Similarity) []Hit {
 	}
 	return out
 }
+
+// DropNearDuplicates removes every hit whose similarity to an earlier kept hit
+// is at least threshold, so the best-ranked passage of each cluster of
+// repeats survives. Order is preserved. A threshold <= 0 disables dropping; a
+// nil sim uses JaccardSimilarity.
+func DropNearDuplicates(hits []Hit, threshold float64, sim Similarity) []Hit {
+	if threshold <= 0 || len(hits) < 2 {
+		return hits
+	}
+	if sim == nil {
+		sim = JaccardSimilarity
+	}
+	kept := make([]Hit, 0, len(hits))
+	for _, h := range hits {
+		dup := false
+		for _, k := range kept {
+			if sim(h, k) >= threshold {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			kept = append(kept, h)
+		}
+	}
+	return kept
+}
