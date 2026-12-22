@@ -108,7 +108,7 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		return PromptContext{}, ErrClosed
 	}
 
-	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), so.weights)
+	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), weightsFor(query, so.weights))
 	if err != nil {
 		return PromptContext{}, fmt.Errorf("zenith: %w", err)
 	}
