@@ -10,10 +10,10 @@ import (
 type TokenType int
 
 const (
-	WORD    TokenType = iota
-	SYNONYM           // produced by the built-in synonym table
-	RESOLVED          // the query term completed from the vocabulary
-	USER_SYNONYM      // produced by a synonym the user loaded
+	WORD         TokenType = iota
+	SYNONYM                // produced by the built-in synonym table
+	RESOLVED               // the query term completed from the vocabulary
+	USER_SYNONYM           // produced by a synonym the user loaded
 )
 
 // Token is a single unit of analysis with position and type metadata.
