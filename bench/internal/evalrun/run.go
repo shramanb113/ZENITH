@@ -36,6 +36,7 @@ type Options struct {
 	Model      string   // embedding model id; "" = the bundled default
 	Configs    []string // bm25, dense, hybrid, hybrid-w<N>, q-w<N>, rerank, retrieve
 	MaxQueries int      // 0 = all; otherwise the first N in id order
+	Chunking   zenith.ChunkOptions // how long documents and files are cut; zero = as shipped
 	Log        func(format string, args ...any)
 }
 
@@ -176,7 +177,7 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 // that a query's latency includes embedding it, and the query cache is off so
 // that no result is replayed.
 func open(o Options, c config, path string) (*zenith.DB, error) {
-	opts := []zenith.Option{zenith.WithQueryCacheSize(0), zenith.WithCacheSize(0), zenith.WithoutWordVectors()}
+	opts := []zenith.Option{zenith.WithQueryCacheSize(0), zenith.WithCacheSize(0), zenith.WithoutWordVectors(), zenith.WithChunking(o.Chunking)}
 	if c.bm25 {
 		opts = append(opts, zenith.WithBM25Only())
 	} else {

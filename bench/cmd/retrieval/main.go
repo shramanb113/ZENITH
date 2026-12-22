@@ -16,6 +16,7 @@ import (
 	"github.com/shramanb113/ZENITH/bench/internal/dataset"
 	"github.com/shramanb113/ZENITH/bench/internal/evalrun"
 	"github.com/shramanb113/ZENITH/bench/internal/sysinfo"
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
 func main() {
@@ -35,6 +36,11 @@ func run() error {
 	model := flag.String("model", "", "embedding model id (default: the bundled one)")
 	maxQ := flag.Int("max-queries", 0, "score only the first N queries (0 = all)")
 	out := flag.String("out", "", "write the report, with per-query scores, to this JSON file")
+	var chunking zenith.ChunkOptions
+	flag.IntVar(&chunking.MaxTokens, "chunk-tokens", 0, "tokens per passage (0 = as shipped)")
+	flag.IntVar(&chunking.Window, "window", 0, "tokens the model reads (0 = its default)")
+	flag.BoolVar(&chunking.NoContext, "no-context", false, "embed passages without their path and heading")
+	flag.BoolVar(&chunking.Disabled, "whole", false, "do not measure passages against the model; with -chunk-tokens 1000000 files stay whole")
 	compare := flag.Bool("compare", false, "compare two reports: -compare before.json after.json")
 	flag.Parse()
 
@@ -66,7 +72,7 @@ func run() error {
 		}
 		score = func() (*evalrun.Report, error) {
 			return evalrun.RunFiles(context.Background(), evalrun.FileOptions{
-				Code: set, WorkDir: *work, ModelsDir: *models, Model: *model,
+				Code: set, Chunking: chunking, WorkDir: *work, ModelsDir: *models, Model: *model,
 				Configs: strings.Split(*configs, ","), MaxQueries: *maxQ, Log: logf,
 			})
 		}
@@ -77,7 +83,7 @@ func run() error {
 		}
 		score = func() (*evalrun.Report, error) {
 			return evalrun.Run(context.Background(), evalrun.Options{
-				Set: set, WorkDir: *work, ModelsDir: *models, Model: *model,
+				Set: set, Chunking: chunking, WorkDir: *work, ModelsDir: *models, Model: *model,
 				Configs: strings.Split(*configs, ","), MaxQueries: *maxQ, Log: logf,
 			})
 		}

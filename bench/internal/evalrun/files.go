@@ -33,6 +33,7 @@ type FileOptions struct {
 	Configs    []string
 	MaxQueries int
 	Log        func(format string, args ...any)
+	Chunking   zenith.ChunkOptions // as Options.Chunking
 }
 
 // RunFiles indexes every snapshot's files with AddFile and scores each config
@@ -68,7 +69,7 @@ func RunFiles(ctx context.Context, o FileOptions) (*Report, error) {
 		model = "bundled default"
 	}
 	rep := &Report{Dataset: o.Code.Name, Split: o.Code.Split, Model: model}
-	opts := Options{Model: o.Model, ModelsDir: o.ModelsDir}
+	opts := Options{Model: o.Model, ModelsDir: o.ModelsDir, Chunking: o.Chunking}
 
 	type built struct {
 		paths   map[string]string // snapshot -> database
