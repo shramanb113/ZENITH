@@ -24,6 +24,8 @@ puts relevance at 0.9 or more.
 | Pseudo-relevance feedback (re-search with the query nudged toward its own top results) | Right page first fell by 1 to 2 on both documents. Not kept. |
 | Cross-encoder reranking of the whole shortlist | Better on the book, much worse on the deck (37 to 29 right first). Off by default. |
 | Raising `min_relevance` to 0.85 | Deck rejects 90% to 97% but hard paraphrases fall from 5 to 2. No free lunch. |
+| A lower question weight (2, 3, 4 or 6 instead of 8) | Gains SciFact recall (up to +0.017 at 2) and loses first-result rate on both books (up to 9 points). Not kept; see `EVAL.md`. |
+| The built-in synonym table | No measurable benefit on SciFact, NFCorpus or either book, and three rare synonyms could outrank the typed word. Off by default. |
 
 What did move the numbers: calibrating against the index itself, discounting
 partial keyword matches the meaning model does not back, and weighting meaning

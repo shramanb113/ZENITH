@@ -116,3 +116,33 @@ of the same. The margin between 8 and 6 is too small to matter.
 Read it with two cautions. 8 was first chosen on the two book sets, so their scores favour it. And
 the public sets prefer 2 on recall, which matters more to `Retrieve`, where several passages are
 passed on. Keeping one weight means accepting that.
+
+## After Phase 1 (commit 630b529; reranker runs at 44488bf)
+
+Same sets, queries and commands as the baseline.
+
+| set | config | nDCG@10 before → after | Recall@10 before → after | p50 ms |
+|---|---|---|---|---|
+| SciFact | shipped `Search` | 0.7285 → 0.7287 | 0.8412 → 0.8412 | 10.5 |
+| SciFact | shipped `Retrieve` | 0.6937 → 0.6962 | 0.7904 → 0.7854 | 25.7 |
+| SciFact | keyword only | 0.6887 → 0.6877 | 0.8202 → 0.8202 | 7.0 |
+| NFCorpus | shipped `Search` | 0.3619 → 0.3618 | 0.1765 → 0.1764 | 7.0 |
+| NFCorpus | shipped `Retrieve` | 0.3189 → 0.3181 | 0.1442 → 0.1462 | 13.7 |
+| NFCorpus | keyword only | 0.3323 → 0.3323 | 0.1606 → 0.1606 | 2.5 |
+
+Change with 95% paired-bootstrap interval, for the configs that moved:
+
+| set | config | nDCG@10 | Recall@10 | MRR@10 |
+|---|---|---|---|---|
+| SciFact | `Retrieve` | +0.0025 [-0.0093, +0.0142] | -0.0050 [-0.0233, +0.0125] | +0.0045 [-0.0091, +0.0181] |
+| NFCorpus | `Retrieve` | -0.0008 [-0.0047, +0.0030] | +0.0020 [+0.0006, +0.0036] | -0.0102 [-0.0220, +0.0014] |
+
+**No set shows a significant loss.** Turning the built-in synonyms off moved nothing outside noise.
+`Retrieve` moving to the question weight did not cost what `Search` loses on the train split: it
+reads the best window of each passage and drops near-duplicates, so its list is not `Search`'s.
+
+Book sets after: identical to the baseline, except precision@3 on the Linux guide (68% → 69%).
+
+`Retrieve` still scores below `Search` on both public sets. It returns passages within a token
+budget after trimming, filtering by relevance and diversifying; which of those costs the most has
+not been measured.
