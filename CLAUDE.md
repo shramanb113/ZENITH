@@ -119,6 +119,10 @@ All tuneable parameters live in `internal/core/config/config.go` (`DefaultConfig
 
 `internal/core/chunkid` is the one definition (`doc#c4`, `doc#p3#c1`, `doc#p3#img2`, `doc#ocr#c1`, `doc#ocr3#c1`; it also reads the older `doc||p3||c1||...`). A caller's own id can have the same shape, so `pkg/zenith` treats a `#` id as a chunk only when its attributes confirm it (`source`, `_page` or `_chunk`): `Retrieve` then cites the file as `Source` and `Search` fills `Result.Chunks`. `Search` does not group `#` chunks by file.
 
+### Long documents
+
+`internal/ingest/chunk` cuts text the embedding model cannot read whole (gte-small: window 256, budget 254, target 200 tokens), at structure first (headings, declarations, paragraphs, lines, sentences). Passages are exact slices, so they concatenate back to the source. `Add` documents become parts `doc||c<i>`; callers cannot use `||` in an id, and every method that takes or returns an id deals in the caller's id (`Get` rejoins the parts, `Count` and `IDs` report documents, `Search` returns one result per document with the best part's position). Files go through `AddFile`, whose passage ids are `#...` ids and stay separate results. Position attributes: `_part`, `_start`, `_end`, `_line`, `_line_end`, `_heading`; files also `_chunk`, `_page`, `_image`, `_bbox`, `_source`. The embedded text carries the file path and heading; the stored text does not. Writes embed outside `db.mu`. Without CGo there is no model and no vectors are stored: `Add` keeps text whole and `AddFile` sizes passages by an estimate. `DB.StaleLayout` reports documents stored before passages; `zenith index` re-indexes them once.
+
 ### Retrieval evaluation
 
 `bench/cmd/retrieval` scores ZENITH through `pkg/zenith` on BEIR sets; commands, baselines and the weight sweep are in `design/EVAL.md`. `addDocs` sorts each batch by id before embedding, because the int8 model's vectors depend on batch mates; keep it, or builds stop being repeatable.

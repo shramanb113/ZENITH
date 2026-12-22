@@ -232,6 +232,21 @@ The zero-argument happy path uses the embedded ONNX model automatically. Functio
 
 ---
 
+### Long documents and files
+
+The embedding model reads about 256 tokens. A longer document is cut into passages that each fit, so that search covers all of it.
+
+- `Add`, `AddBatch` and the other add calls keep your id. `Get` returns the whole text, `Search` returns one result per document, and `Count` counts documents. `Result.Chunks` says where the matching passage sits (byte offsets, lines, heading).
+- `AddFile` adds a PDF, text file or image as passages with ids such as `notes.md#c2` or `manual.pdf#p3#c1`. Adding the same file again replaces it in one step.
+- `FileID(id)` names the file; an id ending in `#p<number>` or `#ocr<number>` is refused. `FileSource(name)` sets the `source` attribute, for a temporary copy of an upload.
+- `WithChunking(ChunkOptions{MaxTokens: n})` changes the passage size; `Disabled: true` stores `Add` documents whole, and the model then reads only their beginning.
+
+Passages carry these attributes: `source`; `_start`, `_end`, `_line`, `_line_end`, `_heading` (position); `_chunk`, `_page`, `_bbox`, `_image`, `_source` (files). Leave names beginning with `_` to ZENITH; they are not refused, but it reads them.
+
+**Re-indexing an older index.** Documents added before passages existed were embedded from their beginning only. `zenith index` re-indexes files once by itself, and `zenith doctor` reports what is left. Library, MCP and HTTP users add those documents again; `DB.StaleLayout(sample)` counts them.
+
+---
+
 ## How Embedding Works
 
 ZENITH ships the `gte-small` embedding model (int8 ONNX, ~34 MB) **baked into the binary** via `go:embed`. Inference runs in-process via `yalue/onnxruntime_go` — no Python, no network hop, no separate process.
