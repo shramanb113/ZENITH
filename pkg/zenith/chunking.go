@@ -121,6 +121,13 @@ func (db *DB) storedIDs(id string) []string {
 	}
 }
 
+// commitOptions adjusts a commit.
+type commitOptions struct {
+	atomic bool
+	embeds map[string]string // id → what to embed, for documents stored whole
+	drop   func() []string   // further stored ids to delete, read under db.mu
+}
+
 // planLocked decides what storing d means: its passages, and the passages of
 // the version it replaces that must go.
 func (db *DB) planLocked(d index.BatchDoc) docWrite {
@@ -140,7 +147,7 @@ func (db *DB) planLocked(d index.BatchDoc) docWrite {
 
 // commit stores docs, which are validated and sorted by id. With atomic set,
 // all of them are one log entry; otherwise each document is all or nothing.
-func (db *DB) commit(ctx context.Context, docs []index.BatchDoc, atomic bool) error {
+func (db *DB) commit(ctx context.Context, docs []index.BatchDoc, o commitOptions) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.closed.Load() {
@@ -154,6 +161,9 @@ func (db *DB) commit(ctx context.Context, docs []index.BatchDoc, atomic bool) er
 	var texts []string
 	for i, d := range docs {
 		writes[i] = db.planLocked(d)
+		if e := o.embeds[d.ID]; e != "" && len(writes[i].puts) == 1 && writes[i].puts[0].ID == d.ID {
+			writes[i].embed[0] = e
+		}
 		texts = append(texts, writes[i].embed...)
 	}
 
@@ -186,7 +196,12 @@ func (db *DB) commit(ctx context.Context, docs []index.BatchDoc, atomic bool) er
 			n++
 		}
 	}
-	return db.writeLocked(ctx, writes, atomic)
+	if o.drop != nil {
+		if dels := o.drop(); len(dels) > 0 {
+			writes = append(writes, docWrite{dels: dels})
+		}
+	}
+	return db.writeLocked(ctx, writes, o.atomic)
 }
 
 // writeLocked logs the writes and applies them. Caller holds db.mu.

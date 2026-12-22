@@ -1,7 +1,6 @@
 package pdf
 
 import (
-	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 	"context"
 	"fmt"
 	"os"
@@ -13,12 +12,11 @@ import (
 	lpdf "github.com/ledongthuc/pdf"
 	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
 	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/ingest/chunk"
 )
 
-const (
-	chunkWords   = 300
-	chunkOverlap = 50
-)
+// defaultChunkTokens is the passage size used when no splitter is given.
+const defaultChunkTokens = 200
 
 // PDFIndexer extracts text from PDF files and indexes them into the engine.
 // The engine's wired embedder handles vector computation automatically.
@@ -119,7 +117,15 @@ type Chunk struct {
 	Page  int    // 1-based page number
 	Index int    // 0-based index within Kind on this page
 	Kind  string // "text" or "image"
-	Text  string
+	Text  string // a slice of the page's text, for Kind=="text"
+
+	// Where Text sits in its page's text, and what to embed for it (Text
+	// preceded by its context). Set for Kind=="text".
+	Start, End    int
+	Line, LineEnd int
+	Heading       string
+	Embed         string
+
 	// BBox fields are only meaningful for Kind=="text" (the chunk's
 	// position on the page); an "image" chunk's bbox is not computed — no
 	// demand yet to highlight an embedded image's own page position.
@@ -146,7 +152,12 @@ func (c Chunk) ID(docID string) string {
 // SetAllowedRoot's confinement or want the result persisted do that
 // themselves (Index wraps this for the local-engine path; internal/serve/sidecar's
 // file-ingest route wraps it for the collections path).
-func ExtractChunks(filePath string) ([]Chunk, error) {
+func ExtractChunks(filePath string, split func(page string) []chunk.Chunk) ([]Chunk, error) {
+	if split == nil {
+		split = func(page string) []chunk.Chunk {
+			return chunk.Split(page, chunk.Options{MaxTokens: defaultChunkTokens, NoContext: true})
+		}
+	}
 	f, r, err := lpdf.Open(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("pdf: open %s: %w", filePath, err)
@@ -160,12 +171,18 @@ func ExtractChunks(filePath string) ([]Chunk, error) {
 			continue
 		}
 		if text, err := page.GetPlainText(nil); err == nil && strings.TrimSpace(text) != "" {
-			ranges := splitChunkRanges(text)
-			boxes := pageChunkBoxes(page, ranges)
-			for chunkIdx, cr := range ranges {
-				bx := boxes[chunkIdx]
+			var parts []chunk.Chunk
+			for _, c := range split(text) {
+				if strings.TrimSpace(c.Text) != "" {
+					parts = append(parts, c)
+				}
+			}
+			boxes := pageChunkBoxes(page, wordRanges(text, parts), len(strings.Fields(text)))
+			for i, c := range parts {
+				bx := boxes[i]
 				chunks = append(chunks, Chunk{
-					Page: pageNum, Index: chunkIdx, Kind: "text", Text: cr.text,
+					Page: pageNum, Index: i, Kind: "text", Text: c.Text,
+					Start: c.Start, End: c.End, Line: c.Line, LineEnd: c.LineEnd, Heading: c.Heading, Embed: c.Embed,
 					BBoxX: bx.x, BBoxY: bx.y, BBoxW: bx.w, BBoxH: bx.h,
 				})
 			}
@@ -188,7 +205,7 @@ func (p *PDFIndexer) Index(ctx context.Context, docID, filePath string, attrs in
 		filePath = resolved
 	}
 
-	chunks, err := ExtractChunks(filePath)
+	chunks, err := ExtractChunks(filePath, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -207,40 +224,40 @@ func (p *PDFIndexer) Index(ctx context.Context, docID, filePath string, attrs in
 	return len(docs), nil
 }
 
-// chunkRange is one chunk's text together with the half-open [Start, End)
-// word-index range (indexing into strings.Fields(text) of the page the
-// chunk came from) it was built from. The index range lets pageChunkBoxes
-// line up each chunk with the same slice of the page's position-tagged
-// word stream.
-type chunkRange struct {
-	text       string
-	start, end int
-}
+// wordRange is the half-open range of indexes into strings.Fields(page) that
+// a chunk's words occupy, used to find the chunk's box on the page.
+type wordRange struct{ start, end int }
 
-// splitChunkRanges implements the 300-word/50-overlap windowing and also
-// records, for each chunk, the word-index range it was built from.
-func splitChunkRanges(text string) []chunkRange {
-	spans := retrieval.Window(text, chunkWords, chunkOverlap)
-	if spans == nil {
-		return nil
+// wordRanges places each chunk among the words of the page it was cut from. A
+// word cut in two belongs to both chunks.
+func wordRanges(page string, chunks []chunk.Chunk) []wordRange {
+	var words []wordRange // byte ranges of the page's words
+	start := -1
+	for i, r := range page {
+		switch space := unicode.IsSpace(r); {
+		case space && start >= 0:
+			words = append(words, wordRange{start, i})
+			start = -1
+		case !space && start < 0:
+			start = i
+		}
 	}
-	ranges := make([]chunkRange, len(spans))
-	for i, sp := range spans {
-		ranges[i] = chunkRange{text: sp.Text, start: sp.Start, end: sp.End}
+	if start >= 0 {
+		words = append(words, wordRange{start, len(page)})
 	}
-	return ranges
-}
-
-func splitChunks(text string) []string {
-	ranges := splitChunkRanges(text)
-	if ranges == nil {
-		return nil
+	out := make([]wordRange, len(chunks))
+	first := 0
+	for i, c := range chunks {
+		for first < len(words) && words[first].end <= c.Start {
+			first++
+		}
+		last := first
+		for last < len(words) && words[last].start < c.End {
+			last++
+		}
+		out[i] = wordRange{first, last}
 	}
-	chunks := make([]string, len(ranges))
-	for i, r := range ranges {
-		chunks[i] = r.text
-	}
-	return chunks
+	return out
 }
 
 // bbox is a chunk's bounding box on its page, in the same units emitted in
@@ -401,7 +418,7 @@ func unionBox(words []contentWord, pageHeight float64) bbox {
 //     aborting indexing of the rest of the PDF.
 //
 // The returned slice is always len(ranges) long and index-aligned with it.
-func pageChunkBoxes(page lpdf.Page, ranges []chunkRange) []bbox {
+func pageChunkBoxes(page lpdf.Page, ranges []wordRange, total int) []bbox {
 	zero := make([]bbox, len(ranges))
 	if len(ranges) == 0 {
 		return zero
@@ -420,10 +437,8 @@ func pageChunkBoxes(page lpdf.Page, ranges []chunkRange) []bbox {
 			return
 		}
 		words := contentWords(page.Content())
-		// ranges is non-empty and built so its last entry's end is always
-		// the total word count from strings.Fields(text); comparing
-		// against it is equivalent to recomputing that count.
-		if len(words) != ranges[len(ranges)-1].end {
+		// total is the word count of the text that was chunked.
+		if len(words) != total {
 			return
 		}
 		out := make([]bbox, len(ranges))
@@ -434,8 +449,3 @@ func pageChunkBoxes(page lpdf.Page, ranges []chunkRange) []bbox {
 	}()
 	return boxes
 }
-
-// SplitPassages cuts text into the overlapping word windows PDF pages are
-// cut into (300 words, 50 overlap), for callers indexing other kinds of file
-// the same way.
-func SplitPassages(text string) []string { return splitChunks(text) }

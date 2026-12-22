@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,8 +16,7 @@ import (
 // Extraction is dispatched by file extension:
 //
 //	.txt .md .log .csv .json .yaml .yml  → raw UTF-8 content
-//	.go                                  → package name, type/func/var identifiers, comments
-//	.py .ts .js .jsx .tsx .rs .java .c .cpp .h → raw source (tokeniser handles the rest)
+//	.go .py .ts .js .jsx .tsx .rs .java .c .cpp .h → raw source (tokeniser handles the rest)
 //	.html .htm                           → tag-stripped visible text
 //	.pdf                                 → unsupported (returns ErrUnsupported)
 //
@@ -28,14 +24,12 @@ import (
 func ExtractText(path string) (string, error) {
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
-	case ".go":
-		return extractGo(path)
 	case ".html", ".htm":
 		return extractHTML(path)
 	case ".pdf":
-		return "", fmt.Errorf("%w: .pdf requires the Nerve sidecar", ErrUnsupported)
+		return "", fmt.Errorf("%w: .pdf is read by the PDF extractor", ErrUnsupported)
 	case ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".tif":
-		return "", fmt.Errorf("%w: image files require the Nerve sidecar", ErrUnsupported)
+		return "", fmt.Errorf("%w: image files are read by the image extractor", ErrUnsupported)
 	default:
 		return extractRaw(path)
 	}
@@ -109,51 +103,6 @@ func looksBinary(data []byte) bool {
 		head = head[:8192]
 	}
 	return bytes.IndexByte(head, 0) >= 0
-}
-
-// extractGo uses the Go AST to extract the most search-relevant parts of a
-// source file: package declaration, exported and unexported identifiers
-// (types, functions, methods, variables, constants), and all comments.
-// This produces much higher quality index content than raw source because it
-// omits noise (punctuation, keywords) while preserving semantic tokens.
-func extractGo(path string) (string, error) {
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
-	if err != nil {
-		// Fall back to raw source on parse error (e.g. build-constrained files).
-		return extractRaw(path)
-	}
-
-	var sb strings.Builder
-
-	// Package name.
-	sb.WriteString(f.Name.Name)
-	sb.WriteByte('\n')
-
-	// Doc comments on the file itself.
-	for _, cg := range f.Comments {
-		for _, c := range cg.List {
-			text := strings.TrimPrefix(c.Text, "//")
-			text = strings.TrimPrefix(text, "/*")
-			text = strings.TrimSuffix(text, "*/")
-			sb.WriteString(strings.TrimSpace(text))
-			sb.WriteByte('\n')
-		}
-	}
-
-	// Walk declarations to collect identifiers.
-	ast.Inspect(f, func(n ast.Node) bool {
-		switch v := n.(type) {
-		case *ast.Ident:
-			if v.Name != "_" {
-				sb.WriteString(v.Name)
-				sb.WriteByte(' ')
-			}
-		}
-		return true
-	})
-
-	return sb.String(), nil
 }
 
 // extractHTML strips HTML tags and returns the visible text content.

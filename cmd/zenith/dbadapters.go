@@ -58,7 +58,7 @@ type dbFileIndexer struct {
 
 func (f dbFileIndexer) Index(ctx context.Context, docID, filePath string) (int, error) {
 	ext := strings.ToLower(filepath.Ext(filePath))
-	extracted, ocrErr, err := files.ExtractWithOCRStatus(filePath, ext, docID)
+	extracted, ocrErr, err := files.ExtractWithOCRStatus(filePath, ext, docID, nil)
 	if err != nil {
 		return 0, err
 	}

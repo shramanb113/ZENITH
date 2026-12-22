@@ -238,7 +238,7 @@ func TestExtractChunks_EmbeddedImage_NoOCRYieldsNoImageChunksButNoError(t *testi
 		t.Fatalf("writing test PDF: %v", err)
 	}
 
-	chunks, err := ExtractChunks(path)
+	chunks, err := ExtractChunks(path, nil)
 	if err != nil {
 		t.Fatalf("ExtractChunks: %v", err)
 	}

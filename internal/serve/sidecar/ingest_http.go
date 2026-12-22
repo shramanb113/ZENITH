@@ -90,7 +90,7 @@ func (s *Server) ingestCollection(w http.ResponseWriter, r *http.Request) {
 		writeColErr(w, http.StatusBadRequest, "invalid_request", "unsupported file type: "+ext)
 		return
 	}
-	extracted, ocrErr, err := files.ExtractWithOCRStatus(tmpPath, ext, docID)
+	extracted, ocrErr, err := files.ExtractWithOCRStatus(tmpPath, ext, docID, nil)
 	if err != nil {
 		s.cfg.Log.Warn("ingest: could not parse upload", "collection", id, "doc", docID, "err", err)
 		writeColErr(w, http.StatusBadRequest, "invalid_request", "could not read this file: it may be corrupt, encrypted or not a valid "+strings.TrimPrefix(ext, "."))

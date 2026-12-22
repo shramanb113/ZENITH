@@ -39,7 +39,7 @@ func (f *FileIndexer) Index(ctx context.Context, docID, filePath string, attrs m
 	if err != nil {
 		return 0, fmt.Errorf("pdf: %w", err)
 	}
-	extracted, err := files.Extract(resolved, ".pdf", docID)
+	extracted, err := files.Extract(resolved, ".pdf", docID, nil)
 	if err != nil {
 		return 0, err
 	}

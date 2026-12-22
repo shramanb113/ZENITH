@@ -2,6 +2,9 @@ package files_test
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,7 +15,7 @@ import (
 // where a chunk sits is carried as attributes, so every surface that stores
 // the result (HTTP ingest, gRPC IndexPDF) can use it as-is.
 func TestExtract_PDFYieldsStorableChunks(t *testing.T) {
-	docs, err := files.Extract("../pdf/testdata/multipage.pdf", ".pdf", "report")
+	docs, err := files.Extract("../pdf/testdata/multipage.pdf", ".pdf", "report", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,8 +41,35 @@ func TestExtract_PDFYieldsStorableChunks(t *testing.T) {
 }
 
 func TestExtract_UnsupportedTypeIsReported(t *testing.T) {
-	_, err := files.Extract("whatever.xyz", ".xyz", "d")
+	_, err := files.Extract("whatever.xyz", ".xyz", "d", nil)
 	if !errors.Is(err, files.ErrUnsupported) {
 		t.Fatalf("got %v, want ErrUnsupported", err)
+	}
+}
+
+func TestExtract_TextPassagesCarryPositions(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 80; i++ {
+		b.WriteString("## Part\n\nalpha beta gamma delta epsilon zeta eta theta\n")
+	}
+	path := filepath.Join(t.TempDir(), "doc.md")
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := files.Extract(path, ".md", "doc.md", nil)
+	if err != nil || len(docs) < 2 {
+		t.Fatalf("%d docs, %v", len(docs), err)
+	}
+	var got strings.Builder
+	for i, d := range docs {
+		a := d.Attrs
+		if d.ID != fmt.Sprintf("doc.md#c%d", i) || a["source"] != "doc.md" || a["_chunk"] != i ||
+			a["_start"] != got.Len() || a["_end"] != got.Len()+len(d.Text) || a["_line"].(int) < 1 {
+			t.Fatalf("doc %d: %q %v", i, d.ID, a)
+		}
+		got.WriteString(d.Text)
+	}
+	if got.String() != b.String() {
+		t.Fatal("passages do not rebuild the file")
 	}
 }

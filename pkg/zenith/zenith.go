@@ -324,7 +324,7 @@ func (db *DB) add(ctx context.Context, id, text string, attrs index.Attrs) (err 
 	}
 	text = sanitiseText(text)
 
-	return db.commit(ctx, []index.BatchDoc{{ID: id, Text: text, Attrs: attrs}}, false)
+	return db.commit(ctx, []index.BatchDoc{{ID: id, Text: text, Attrs: attrs}}, commitOptions{})
 }
 
 // AddBatch indexes all documents in docs in a single FST rebuild pass.
@@ -384,7 +384,7 @@ func (db *DB) addDocs(ctx context.Context, docs map[string]string, attrs map[str
 	// on the others in its batch: sort so that the same documents always embed,
 	// and therefore rank, the same way.
 	slices.SortFunc(batch, func(a, b index.BatchDoc) int { return strings.Compare(a.ID, b.ID) })
-	return db.commit(ctx, batch, atomic)
+	return db.commit(ctx, batch, commitOptions{atomic: atomic})
 }
 
 // Search executes a hybrid lexical + fuzzy + semantic query.

@@ -197,3 +197,17 @@ func bytesRepeat(b byte, n int) []byte {
 	}
 	return out
 }
+
+// Go source is indexed as written, so that messages inside string literals can
+// be found.
+func TestExtractText_GoIsRawSource(t *testing.T) {
+	src := "package lease\n\nvar errRevoked = errors.New(\"zorblax lease revoked: status 401\")\n"
+	path := filepath.Join(t.TempDir(), "lease.go")
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ExtractText(path)
+	if err != nil || got != src {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
