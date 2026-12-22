@@ -29,7 +29,7 @@ func run() error {
 	data := flag.String("data", "", "collection directory (corpus.jsonl, queries.jsonl, qrels/)")
 	split := flag.String("split", "test", "qrels file: test, dev or train")
 	work := flag.String("work", os.TempDir(), "where to build indexes")
-	configs := flag.String("config", "bm25,dense,hybrid,hybrid-w2,retrieve", "comma-separated: bm25, dense, hybrid, hybrid-wN, rerank, retrieve")
+	configs := flag.String("config", "bm25,dense,hybrid,hybrid-w2,retrieve", "comma-separated: bm25, dense, hybrid, hybrid-wN, q-wN, rerank, retrieve")
 	models := flag.String("models", "", "models directory, for the reranker")
 	model := flag.String("model", "", "embedding model id (default: the bundled one)")
 	maxQ := flag.Int("max-queries", 0, "score only the first N queries (0 = all)")
