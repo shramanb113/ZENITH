@@ -41,7 +41,7 @@ func WithChunking(c ChunkOptions) Option {
 }
 
 // Attributes that place a part in its document.
-var positionAttrs = []string{"_start", "_end", "_line", "_line_end", "_heading"}
+var positionAttrs = []string{"_start", "_end", "_line", "_line_end", "_heading", "_part"}
 
 // partStats counts stored parts and the documents they make up, so that Count
 // can report documents. It is computed on first use and then kept current by
@@ -90,6 +90,7 @@ func (db *DB) split(d index.BatchDoc) (puts []index.BatchDoc, embed []string) {
 		number := func(name string, n int) {
 			attrs[name] = index.AttrValue{Kind: index.AttrNumber, N: float64(n)}
 		}
+		number("_part", i)
 		number("_start", c.Start)
 		number("_end", c.End)
 		number("_line", c.Line)

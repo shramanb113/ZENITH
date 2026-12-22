@@ -17,6 +17,10 @@ type Result struct {
 	// well above the embedding model's background similarity raises it. Filled
 	// for the results Search returns.
 	Relevance float64
+
+	// best is the stored id of the highest-ranked passage behind this result:
+	// ID itself, or one part of a long document.
+	best string
 }
 
 // FacetCount is how many matching documents carry one value of a faceted
@@ -50,8 +54,15 @@ type TermMatch struct {
 
 // Chunk holds page and position metadata for a result from a chunked document.
 type Chunk struct {
-	Page            int
-	Index           int
-	BboxX, BboxY    float32
-	BboxW, BboxH    float32
+	Page         int
+	Index        int
+	BboxX, BboxY float32
+	BboxW, BboxH float32
+
+	// Where the passage sits in the document it was cut from: byte offsets and
+	// 1-based lines, and the heading it is under. Set for long documents stored
+	// in parts and for file passages that record their position.
+	Start, End    int
+	Line, LineEnd int
+	Heading       string
 }

@@ -448,7 +448,16 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 		}
 	}
 	if len(facetFields) > 0 {
-		f, err := db.engine.FacetCounts(ids, facetFields, topK)
+		// One id per document, so a document in parts is counted once.
+		seen := make(map[string]bool, len(ids))
+		var one []string
+		for _, id := range ids {
+			if doc, _ := parseChunkID(id); !seen[doc] {
+				seen[doc] = true
+				one = append(one, id)
+			}
+		}
+		f, err := db.engine.FacetCounts(one, facetFields, topK)
 		if err != nil {
 			return nil, nil, fmt.Errorf("zenith: %w", err)
 		}
@@ -501,10 +510,15 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 	// Attributes are looked up for the returned page only, not for every
 	// candidate buildResults/buildExplained saw.
 	for i := range out {
-		attrs := db.engine.GetAttrs(out[i].ID)
+		attrs := db.engine.GetAttrs(out[i].passage())
 		out[i].Attrs = Attrs(index.AttrsToAny(attrs))
 		if ref, ok := fileChunk(out[i].ID, attrs); ok && out[i].Chunks == nil {
 			out[i].Chunks = []Chunk{{Page: ref.Page, Index: ref.Index}}
+			placeChunk(&out[i].Chunks[0], attrs)
+			continue
+		}
+		for j, c := range out[i].Chunks {
+			placeChunk(&out[i].Chunks[j], db.engine.GetAttrs(chunkid.Part(out[i].ID, c.Index)))
 		}
 	}
 	return out, facets, nil
@@ -529,7 +543,8 @@ func (db *DB) Facets(fields []string, topK int) (facets Facets, err error) {
 	if db.closed.Load() {
 		return nil, ErrClosed
 	}
-	f, err := db.engine.CorpusFacetCounts(fields, topK)
+	// Parts after a document's first are left out, so it counts once.
+	f, err := db.engine.CorpusFacetCountsExcept(fields, topK, "_part")
 	if err != nil {
 		return nil, fmt.Errorf("zenith: %w", err)
 	}
@@ -933,13 +948,28 @@ func (db *DB) sortResultsByAttribute(results []Result, field string, desc bool) 
 	tmp := make([]index.SearchResponse, len(results))
 	byID := make(map[string]Result, len(results))
 	for i, r := range results {
-		tmp[i] = index.SearchResponse{ID: r.ID, Score: r.Score}
-		byID[r.ID] = r
+		tmp[i] = index.SearchResponse{ID: r.passage(), Score: r.Score}
+		byID[r.passage()] = r
 	}
 	db.engine.SortByAttribute(tmp, field, desc)
 	for i, t := range tmp {
 		results[i] = byID[t.ID]
 	}
+}
+
+// passage is the stored id whose attributes describe the result.
+func (r Result) passage() string {
+	if r.best != "" {
+		return r.best
+	}
+	return r.ID
+}
+
+// placeChunk fills a chunk's position from its passage's attributes.
+func placeChunk(c *Chunk, a index.Attrs) {
+	c.Start, c.End = int(a["_start"].N), int(a["_end"].N)
+	c.Line, c.LineEnd = int(a["_line"].N), int(a["_line_end"].N)
+	c.Heading = a["_heading"].S
 }
 
 func buildResults(raw []index.SearchResponse, limit int) []Result {
@@ -957,6 +987,7 @@ func buildResults(raw []index.SearchResponse, limit int) []Result {
 	type entry struct {
 		score  float64
 		chunks []Chunk
+		best   string
 	}
 	seen := make(map[string]*entry, len(raw))
 
@@ -966,13 +997,13 @@ func buildResults(raw []index.SearchResponse, limit int) []Result {
 
 		if e, exists := seen[origID]; exists {
 			if norm > e.score {
-				e.score = norm
+				e.score, e.best = norm, r.ID
 			}
 			if chunk != nil {
 				e.chunks = append(e.chunks, *chunk)
 			}
 		} else {
-			e := &entry{score: norm}
+			e := &entry{score: norm, best: r.ID}
 			if chunk != nil {
 				e.chunks = []Chunk{*chunk}
 			}
@@ -986,6 +1017,7 @@ func buildResults(raw []index.SearchResponse, limit int) []Result {
 			ID:     id,
 			Score:  e.score,
 			Chunks: e.chunks,
+			best:   e.best,
 		})
 	}
 
@@ -1003,19 +1035,39 @@ func buildResults(raw []index.SearchResponse, limit int) []Result {
 }
 
 func buildExplained(terms []string, hits []index.ExplainHit, raw []index.SearchResponse, limit int) []Result {
-	scores := make(map[string]float64, len(raw))
+	docs := make(map[string]Result, len(raw))
 	for _, r := range buildResults(raw, 0) {
-		scores[r.ID] = r.Score
+		docs[r.ID] = r
 	}
-	out := make([]Result, 0, len(hits))
+	// A document in parts is explained by its best passage, in the position of
+	// the first of its passages.
+	signals := make(map[string]index.ExplainHit, len(hits))
+	var order []string
 	for _, h := range hits {
+		id, _ := parseChunkID(h.ID)
+		if _, seen := signals[id]; !seen {
+			order = append(order, id)
+			signals[id] = h
+		} else if h.ID == docs[id].best {
+			signals[id] = h
+		}
+	}
+	out := make([]Result, 0, len(order))
+	for _, id := range order {
+		h := signals[id]
 		tm := make([]TermMatch, len(h.Terms))
 		for i, t := range h.Terms {
 			tm[i] = TermMatch{Term: t.Term, Matched: t.Matched, Dist: t.Dist, Synonym: t.Synonym}
 		}
-		out = append(out, Result{ID: h.ID, Score: scores[h.ID], Signals: &Signals{
+		r := docs[id]
+		r.ID = id
+		if r.best == "" {
+			r.best = h.ID
+		}
+		r.Signals = &Signals{
 			QueryTerms: append([]string(nil), terms...), Lexical: h.Lexical, Semantic: h.Semantic, Terms: tm,
-		}})
+		}
+		out = append(out, r)
 	}
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
