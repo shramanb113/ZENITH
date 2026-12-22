@@ -64,3 +64,25 @@ func TestCompare(t *testing.T) {
 		t.Error("different query sets must not be compared")
 	}
 }
+
+// A sweep has to weigh queries the way the library does, or it tunes a rule
+// nobody runs: q-wN applies the weight to questions only.
+func TestQuestionWeightConfig(t *testing.T) {
+	c, err := parseConfig("q-w4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.weightFor("how long are logs kept"); got != 4 {
+		t.Errorf("question weight = %v, want 4", got)
+	}
+	if got := c.weightFor("log retention"); got != 0 {
+		t.Errorf("keyword weight = %v, want the shipped default (0)", got)
+	}
+	all, err := parseConfig("hybrid-w4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := all.weightFor("log retention"); got != 4 {
+		t.Errorf("hybrid-w4 weight = %v, want 4 for every query", got)
+	}
+}

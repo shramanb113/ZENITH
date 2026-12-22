@@ -34,7 +34,7 @@ type Options struct {
 	WorkDir    string   // indexes are built here, replacing any left by an earlier run
 	ModelsDir  string   // where the reranker (and a non-bundled Model) live
 	Model      string   // embedding model id; "" = the bundled default
-	Configs    []string // bm25, dense, hybrid, hybrid-w<N>, rerank, retrieve
+	Configs    []string // bm25, dense, hybrid, hybrid-w<N>, q-w<N>, rerank, retrieve
 	MaxQueries int      // 0 = all; otherwise the first N in id order
 	Log        func(format string, args ...any)
 }
@@ -71,6 +71,15 @@ type config struct {
 	rerank      bool
 	retrieve    bool
 	vector      float64 // 0 = shipped default
+	questions   bool    // vector applies to questions only, as the library's own weight does
+}
+
+// weightFor is the vector weight to set for one query; 0 keeps the shipped one.
+func (c config) weightFor(query string) float64 {
+	if c.questions && len(strings.Fields(query)) < 3 {
+		return 0
+	}
+	return c.vector
 }
 
 func parseConfig(name string) (config, error) {
@@ -92,6 +101,12 @@ func parseConfig(name string) (config, error) {
 			return c, fmt.Errorf("config %q: want hybrid-w<positive number>", name)
 		}
 		c.vector, c.label = w, "Search, vector weight "+strconv.FormatFloat(w, 'g', -1, 64)
+	case strings.HasPrefix(name, "q-w"):
+		w, err := strconv.ParseFloat(strings.TrimPrefix(name, "q-w"), 64)
+		if err != nil || w <= 0 {
+			return c, fmt.Errorf("config %q: want q-w<positive number>", name)
+		}
+		c.vector, c.questions, c.label = w, true, "Search, question weight "+strconv.FormatFloat(w, 'g', -1, 64)
 	default:
 		return c, fmt.Errorf("unknown config %q", name)
 	}
@@ -232,8 +247,8 @@ func score(ctx context.Context, o Options, c config, path string, ids []string) 
 
 	search := func(query string) (ranked []string, tokens int, err error) {
 		var opts []zenith.SearchOption
-		if c.vector > 0 {
-			opts = append(opts, zenith.WithWeights(c.vector, 0, 0))
+		if w := c.weightFor(query); w > 0 {
+			opts = append(opts, zenith.WithWeights(w, 0, 0))
 		}
 		if c.retrieve {
 			pc, err := db.Retrieve(ctx, query, zenith.RetrieveOptions{MaxTokens: 2000}, opts...)
