@@ -28,6 +28,7 @@ func main() {
 func run() error {
 	data := flag.String("data", "", "collection directory (corpus.jsonl, queries.jsonl, qrels/)")
 	split := flag.String("split", "test", "qrels file: test, dev or train")
+	code := flag.String("code", "", "code collection directory (snapshots/, queries.jsonl, qrels/), instead of -data")
 	work := flag.String("work", os.TempDir(), "where to build indexes")
 	configs := flag.String("config", "bm25,dense,hybrid,hybrid-w2,retrieve", "comma-separated: bm25, dense, hybrid, hybrid-wN, q-wN, rerank, retrieve")
 	models := flag.String("models", "", "models directory, for the reranker")
@@ -53,22 +54,39 @@ func run() error {
 		fmt.Print(s)
 		return err
 	}
-	if *data == "" {
-		return fmt.Errorf("-data is required")
+	if (*data == "") == (*code == "") {
+		return fmt.Errorf("exactly one of -data and -code is required")
 	}
-	set, err := dataset.LoadBEIR(*data, *split)
-	if err != nil {
-		return err
+	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
+	var score func() (*evalrun.Report, error)
+	if *code != "" {
+		set, err := dataset.LoadCode(*code, *split)
+		if err != nil {
+			return err
+		}
+		score = func() (*evalrun.Report, error) {
+			return evalrun.RunFiles(context.Background(), evalrun.FileOptions{
+				Code: set, WorkDir: *work, ModelsDir: *models, Model: *model,
+				Configs: strings.Split(*configs, ","), MaxQueries: *maxQ, Log: logf,
+			})
+		}
+	} else {
+		set, err := dataset.LoadBEIR(*data, *split)
+		if err != nil {
+			return err
+		}
+		score = func() (*evalrun.Report, error) {
+			return evalrun.Run(context.Background(), evalrun.Options{
+				Set: set, WorkDir: *work, ModelsDir: *models, Model: *model,
+				Configs: strings.Split(*configs, ","), MaxQueries: *maxQ, Log: logf,
+			})
+		}
 	}
 	if err := os.MkdirAll(*work, 0o755); err != nil {
 		return err
 	}
 	revision := commit() // before the run: files may be edited while it works
-	rep, err := evalrun.Run(context.Background(), evalrun.Options{
-		Set: set, WorkDir: *work, ModelsDir: *models, Model: *model,
-		Configs: strings.Split(*configs, ","), MaxQueries: *maxQ,
-		Log: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) },
-	})
+	rep, err := score()
 	if err != nil {
 		return err
 	}

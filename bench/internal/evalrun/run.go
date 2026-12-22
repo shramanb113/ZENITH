@@ -256,7 +256,7 @@ func score(ctx context.Context, o Options, c config, path string, ids []string) 
 				return nil, 0, err
 			}
 			for _, cit := range pc.Citations {
-				ranked = append(ranked, cit.ID)
+				ranked = appendNew(ranked, cit.Source)
 			}
 			return ranked, pc.Tokens, nil
 		}
@@ -270,45 +270,7 @@ func score(ctx context.Context, o Options, c config, path string, ids []string) 
 		return ranked, 0, nil
 	}
 
-	// Warm-up: the first pass pages the index in and is thrown away.
-	for _, id := range ids {
-		if _, _, err := search(o.Set.Queries[id]); err != nil {
-			return res, err
-		}
-	}
-
-	res = ConfigResult{Name: c.name, Label: c.label, QueryIDs: ids, Mean: map[string]float64{}, PerQuery: map[string][]float64{}}
-	lat := make([]time.Duration, 0, len(ids))
-	found := 0
-	for _, id := range ids {
-		start := time.Now()
-		ranked, tokens, err := search(o.Set.Queries[id])
-		lat = append(lat, time.Since(start))
-		if err != nil {
-			return res, err
-		}
-		found += len(ranked)
-		res.Tokens += float64(tokens)
-		rel := o.Set.Qrels[id]
-		for name, v := range map[string]float64{
-			NDCG10:     metrics.NDCG(ranked, rel, 10),
-			Recall10:   metrics.Recall(ranked, rel, 10),
-			Precision3: metrics.Precision(ranked, rel, 3),
-			MRR10:      metrics.MRR(ranked, rel, 10),
-			Hit10:      metrics.Hit(ranked, rel, 10),
-		} {
-			res.PerQuery[name] = append(res.PerQuery[name], v)
-			res.Mean[name] += v / float64(len(ids))
-		}
-	}
-	if found == 0 {
-		return res, fmt.Errorf("no query returned any result")
-	}
-	res.Tokens /= float64(len(ids))
-	p50, p95, p99 := metrics.Percentiles(lat)
-	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
-	res.P50, res.P95, res.P99 = ms(p50), ms(p95), ms(p99)
-	return res, nil
+	return measure(c, ids, o.Set.Queries, o.Set.Qrels, func(_ string, query string) ([]string, int, error) { return search(query) })
 }
 
 // Compare prints, for every config both reports have, the change from a to b in
@@ -338,4 +300,57 @@ func Compare(a, b *Report) (string, error) {
 		return "", fmt.Errorf("the two reports share no config")
 	}
 	return sb.String(), nil
+}
+
+// measure runs every query twice, the first time to page the index in, and
+// scores and times the second.
+func measure(c config, ids []string, queries map[string]string, qrels map[string]metrics.Rel,
+	search func(id, query string) (ranked []string, tokens int, err error)) (res ConfigResult, err error) {
+	// Warm-up: the first pass pages the index in and is thrown away.
+	for _, id := range ids {
+		if _, _, err := search(id, queries[id]); err != nil {
+			return res, err
+		}
+	}
+
+	res = ConfigResult{Name: c.name, Label: c.label, QueryIDs: ids, Mean: map[string]float64{}, PerQuery: map[string][]float64{}}
+	lat := make([]time.Duration, 0, len(ids))
+	found := 0
+	for _, id := range ids {
+		start := time.Now()
+		ranked, tokens, err := search(id, queries[id])
+		lat = append(lat, time.Since(start))
+		if err != nil {
+			return res, err
+		}
+		found += len(ranked)
+		res.Tokens += float64(tokens)
+		rel := qrels[id]
+		for name, v := range map[string]float64{
+			NDCG10:     metrics.NDCG(ranked, rel, 10),
+			Recall10:   metrics.Recall(ranked, rel, 10),
+			Precision3: metrics.Precision(ranked, rel, 3),
+			MRR10:      metrics.MRR(ranked, rel, 10),
+			Hit10:      metrics.Hit(ranked, rel, 10),
+		} {
+			res.PerQuery[name] = append(res.PerQuery[name], v)
+			res.Mean[name] += v / float64(len(ids))
+		}
+	}
+	if found == 0 {
+		return res, fmt.Errorf("no query returned any result")
+	}
+	res.Tokens /= float64(len(ids))
+	p50, p95, p99 := metrics.Percentiles(lat)
+	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
+	res.P50, res.P95, res.P99 = ms(p50), ms(p95), ms(p99)
+	return res, nil
+}
+
+// appendNew appends id unless it is already listed.
+func appendNew(ids []string, id string) []string {
+	if slices.Contains(ids, id) {
+		return ids
+	}
+	return append(ids, id)
 }
