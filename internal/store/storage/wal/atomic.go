@@ -22,6 +22,19 @@ func (w *WAL) AppendAtomic(ctx context.Context, records []*Record) (uint64, erro
 	return w.Append(ctx, &Record{Op: OpTypeBatch, Value: val})
 }
 
+// BatchRecord frames records as one entry for AppendBatch, so that several
+// documents can be logged with one fsync while each group stays all or nothing.
+func BatchRecord(records []*Record) (*Record, error) {
+	if len(records) == 0 {
+		return nil, errors.New("wal: empty batch")
+	}
+	val, err := encodeBatchValue(records)
+	if err != nil {
+		return nil, err
+	}
+	return &Record{Op: OpTypeBatch, Value: val}, nil
+}
+
 // Expand returns the records a log entry stands for: the entry itself for a
 // Put or Delete, its members (in order) for a batch. Members carry the
 // entry's sequence number.

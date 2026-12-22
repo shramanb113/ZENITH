@@ -33,6 +33,7 @@ import (
 	"unicode"
 
 	"github.com/shramanb113/ZENITH/internal/core/analysis"
+	"github.com/shramanb113/ZENITH/internal/core/chunkid"
 	"github.com/shramanb113/ZENITH/internal/core/config"
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/index"
@@ -1118,6 +1119,9 @@ func normaliseScore(score, maxScore float64) float64 {
 //
 // Documents without chunks return the ID unchanged and a nil Chunk.
 func parseChunkID(rawID string) (string, *Chunk) {
+	if ref, ok := chunkid.Parse(rawID); ok && ref.Kind == "part" {
+		return ref.Doc, &Chunk{Index: ref.Index}
+	}
 	idx := strings.Index(rawID, "||")
 	if idx < 0 {
 		return rawID, nil

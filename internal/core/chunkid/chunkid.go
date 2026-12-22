@@ -14,12 +14,14 @@ type Ref struct {
 	Doc   string // the file or document the chunk came from
 	Page  int    // 0 = none
 	Index int
-	Kind  string // "", "img" or "ocr"
+	Kind  string // "", "img", "ocr" or "part"
 }
 
 // String is the id the chunk is stored under.
 func (r Ref) String() string {
 	switch {
+	case r.Kind == "part":
+		return Part(r.Doc, r.Index)
 	case r.Kind == "img":
 		return fmt.Sprintf("%s#p%d#img%d", r.Doc, r.Page, r.Index)
 	case r.Kind == "ocr" && r.Page > 0:
@@ -33,12 +35,19 @@ func (r Ref) String() string {
 	}
 }
 
+// Part is the id of piece i of a document that was too long to embed whole.
+// Callers cannot use "||" in an id, so it cannot collide with one of theirs.
+func Part(doc string, i int) string {
+	return fmt.Sprintf("%s||c%d", doc, i)
+}
+
 // Every pattern is anchored at the end and tried longest first, so that a file
 // name containing '#' keeps it.
 var (
 	paged  = regexp.MustCompile(`^(.+)#p(\d+)#(c|img)(\d+)$`)
 	ocr    = regexp.MustCompile(`^(.+)#ocr(\d*)#c(\d+)$`)
 	plain  = regexp.MustCompile(`^(.+)#c(\d+)$`)
+	part   = regexp.MustCompile(`^c(\d+)$`)
 	legacy = regexp.MustCompile(`^(.+?)\|\|p(\d+)\|\|c(\d+)(?:\|\|.*)?$`)
 )
 
@@ -46,7 +55,10 @@ var (
 // one. A caller's own id can have the same shape, so a '#' id is only a chunk
 // when the document's attributes say ZENITH cut it from a file.
 func Parse(id string) (Ref, bool) {
-	if strings.Contains(id, "||") {
+	if doc, rest, ok := strings.Cut(id, "||"); ok {
+		if m := part.FindStringSubmatch(rest); m != nil && doc != "" {
+			return Ref{Doc: doc, Index: number(m[1]), Kind: "part"}, true
+		}
 		m := legacy.FindStringSubmatch(id)
 		if m == nil {
 			return Ref{}, false
