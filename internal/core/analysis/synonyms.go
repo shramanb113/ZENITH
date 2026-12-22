@@ -134,13 +134,34 @@ var synonymMap = map[string][]string{
 	"cpu":       {"processor", "comput", "core"},
 }
 
-// Synonyms returns the synonym list for a stemmed term.
+// userSynonyms holds what LoadSynonyms read. It is kept apart from the built-in
+// table because a user's own list is explicit intent, and is weighted as such.
+var userSynonyms = map[string][]string{}
+
+// Synonyms returns every synonym of a stemmed term, built-in and user-loaded.
 // Returns nil if no synonyms are registered.
 // Thread-safe.
 func Synonyms(stemmedTerm string) []string {
+	builtin, user := QuerySynonyms(stemmedTerm)
+	if len(user) == 0 {
+		return builtin
+	}
+	out := slices.Clone(user)
+	for _, s := range builtin {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// QuerySynonyms returns the two sources of synonyms separately, because search
+// weights them differently. The slices must not be modified.
+// Thread-safe.
+func QuerySynonyms(stemmedTerm string) (builtin, user []string) {
 	synMu.RLock()
 	defer synMu.RUnlock()
-	return synonymMap[stemmedTerm]
+	return synonymMap[stemmedTerm], userSynonyms[stemmedTerm]
 }
 
 // ExpandWithSynonyms takes a slice of stemmed query tokens and returns
@@ -157,7 +178,7 @@ func ExpandWithSynonyms(tokens []string) []string {
 			seen[tok] = struct{}{}
 			result = append(result, tok)
 		}
-		for _, syn := range synonymMap[tok] {
+		for _, syn := range append(slices.Clone(userSynonyms[tok]), synonymMap[tok]...) {
 			if _, exists := seen[syn]; !exists {
 				seen[syn] = struct{}{}
 				result = append(result, syn)
@@ -190,7 +211,7 @@ func commentIndex(s string) int {
 	return -1
 }
 
-// LoadSynonyms merges a synonyms file into the query-time synonym table. Each side is analysed
+// LoadSynonyms adds a synonyms file to the user's query-time synonym table. Each side is analysed
 // with a (stemmed / Indic-folded) and must yield exactly one term. Call it before serving queries;
 // it is safe but pointless to call concurrently with searches.
 func LoadSynonyms(r io.Reader, a *StandardAnalyzer) (int, error) {
@@ -199,10 +220,10 @@ func LoadSynonyms(r io.Reader, a *StandardAnalyzer) (int, error) {
 	synMu.Lock()
 	defer synMu.Unlock()
 	add := func(from, to string) {
-		if slices.Contains(synonymMap[from], to) {
+		if slices.Contains(userSynonyms[from], to) {
 			return
 		}
-		synonymMap[from] = append(synonymMap[from], to)
+		userSynonyms[from] = append(userSynonyms[from], to)
 		added++
 	}
 	for sc.Scan() {

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/shramanb113/ZENITH/internal/core/analysis"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -75,11 +76,14 @@ func TestExplainFuzzyTerm(t *testing.T) {
 }
 
 func TestExplainSynonymTerm(t *testing.T) {
-	// "latency" → "latenc", whose built-in synonyms include "delay".
-	db := openBM25(t, map[string]string{"0": "huge delay today"})
-	r := find(explain(t, db, "latency"), "0")
-	if r == nil || len(r.Signals.Terms) != 1 || !r.Signals.Terms[0].Synonym || r.Signals.Terms[0].Matched != "delay" {
-		t.Fatalf("want synonym hit on delay, got %+v", r)
+	// A synonym the user loaded; the built-in table is off by default.
+	if _, err := analysis.LoadSynonyms(strings.NewReader("qzlag -> qzstall"), analysis.NewStandardAnalyzer()); err != nil {
+		t.Fatal(err)
+	}
+	db := openBM25(t, map[string]string{"0": "huge qzstall today"})
+	r := find(explain(t, db, "qzlag"), "0")
+	if r == nil || len(r.Signals.Terms) != 1 || !r.Signals.Terms[0].Synonym || r.Signals.Terms[0].Matched != "qzstall" {
+		t.Fatalf("want synonym hit on qzstall, got %+v", r)
 	}
 }
 

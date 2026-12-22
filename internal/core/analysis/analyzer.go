@@ -11,7 +11,9 @@ type TokenType int
 
 const (
 	WORD    TokenType = iota
-	SYNONYM           // produced by synonym expansion
+	SYNONYM           // produced by the built-in synonym table
+	RESOLVED          // the query term completed from the vocabulary
+	USER_SYNONYM      // produced by a synonym the user loaded
 )
 
 // Token is a single unit of analysis with position and type metadata.
@@ -267,20 +269,34 @@ func (a *StandardAnalyzer) AnalyzeQuery(query string) []Token {
 	for _, t := range baseTokens {
 		addCandidate(t)
 	}
+	resolvedSet := make(map[string]bool)
 	for _, t := range baseTokens {
 		if resolved := a.resolveTerm(t); resolved != t {
 			addCandidate(resolved)
+			resolvedSet[resolved] = true
 		}
 	}
-	for _, t := range ExpandWithSynonyms(baseTokens) {
-		addCandidate(t)
+	userSet := make(map[string]bool)
+	for _, t := range baseTokens {
+		builtin, user := QuerySynonyms(t)
+		for _, s := range user {
+			userSet[s] = true
+			addCandidate(s)
+		}
+		for _, s := range builtin {
+			addCandidate(s)
+		}
 	}
 
 	tokens := make([]Token, 0, len(candidates))
 	for pos, term := range candidates {
-		typ := WORD
-		if _, isBase := baseSet[term]; !isBase {
-			typ = SYNONYM
+		typ := SYNONYM
+		if _, isBase := baseSet[term]; isBase {
+			typ = WORD
+		} else if resolvedSet[term] {
+			typ = RESOLVED
+		} else if userSet[term] {
+			typ = USER_SYNONYM
 		}
 		tokens = append(tokens, Token{
 			Term:     term,
