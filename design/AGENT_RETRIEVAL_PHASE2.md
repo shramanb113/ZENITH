@@ -1,6 +1,6 @@
 # Phase 2 plan: every word reaches the index
 
-Status: **draft for the maintainer's review.** Spec: [AGENT_RETRIEVAL.md](AGENT_RETRIEVAL.md), sections 4.1, 4.4, 4.5, 8 and 9 (Phase 2). The format follows [AGENT_RETRIEVAL_PHASE1.md](AGENT_RETRIEVAL_PHASE1.md). It is written so an implementing session can work through it in order without auditing the code again.
+Status: **approved by the maintainer, 2026-12-22** (all recommendations). Not started. Downloading the code corpus (Task 12) still needs a separate OK. Spec: [AGENT_RETRIEVAL.md](AGENT_RETRIEVAL.md), sections 4.1, 4.4, 4.5, 8 and 9 (Phase 2). The format follows [AGENT_RETRIEVAL_PHASE1.md](AGENT_RETRIEVAL_PHASE1.md). It is written so an implementing session can work through it in order without auditing the code again.
 
 **Goal:** the embedder sees every word that is stored. Code and markdown keep their text, structure and line numbers. A user who added one document still gets one result under the id they chose.
 
