@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
+	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
-	"github.com/shramanb113/ZENITH/internal/store/storage/wal"
 )
 
 // AddTransaction indexes every document in docs or none of them.
@@ -49,6 +49,9 @@ func (db *DB) RemoveBatch(ctx context.Context, ids []string) (err error) {
 		if id == "" {
 			return ErrInvalidID
 		}
+		if _, part := isPart(id); part {
+			return fmt.Errorf("%w: %q names part of a document; delete the document", ErrInvalidID, id)
+		}
 	}
 
 	db.mu.Lock()
@@ -60,22 +63,16 @@ func (db *DB) RemoveBatch(ctx context.Context, ids []string) (err error) {
 		return ErrReadOnly
 	}
 
-	if db.docWAL != nil {
-		recs := make([]*wal.Record, len(ids))
-		for i, id := range ids {
-			recs[i] = &wal.Record{Op: wal.OpTypeDelete, Key: []byte(id)}
-		}
-		if _, err = db.docWAL.AppendAtomic(ctx, recs); err != nil {
-			return fmt.Errorf("zenith: wal: %w", err)
-		}
-	}
+	var stored []string
 	for _, id := range ids {
-		if err = db.engine.Remove(ctx, id); err != nil {
-			return fmt.Errorf("zenith: %w", err)
+		if at := db.storedIDs(id); len(at) > 0 {
+			stored = append(stored, at...)
+		} else {
+			stored = append(stored, id)
 		}
 	}
-	db.checkpointIfWALTooLarge()
-	return nil
+	slices.Sort(stored)
+	return db.removeLocked(ctx, slices.Compact(stored))
 }
 
 // RemoveByPrefix deletes every document whose id starts with prefix, as one
@@ -96,19 +93,27 @@ func (db *DB) RemoveByPrefix(ctx context.Context, prefix string) (n int, err err
 	if prefix == "" {
 		return 0, fmt.Errorf("%w: empty prefix would remove every document", ErrInvalidOption)
 	}
+	if strings.Contains(prefix, "||") {
+		return 0, fmt.Errorf("%w: a prefix cannot contain \"||\"", ErrInvalidOption)
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
 	if db.closed.Load() {
 		return 0, ErrClosed
 	}
-	db.mu.RLock()
+	if db.opts.readOnly {
+		return 0, ErrReadOnly
+	}
 	ids := db.engine.IDsWithPrefix(prefix)
-	db.mu.RUnlock()
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	if err := db.RemoveBatch(ctx, ids); err != nil {
+	slices.Sort(ids)
+	n = len(documentIDs(ids, ""))
+	if err := db.removeLocked(ctx, ids); err != nil {
 		return 0, err
 	}
-	return len(ids), nil
+	return n, nil
 }
 
 // IDs lists the ids of the live documents that start with prefix ("" for all),
@@ -127,6 +132,5 @@ func (db *DB) IDs(prefix string) (out []string) {
 	db.mu.RLock()
 	ids := db.engine.IDsWithPrefix(prefix)
 	db.mu.RUnlock()
-	sort.Strings(ids)
-	return ids
+	return documentIDs(ids, prefix)
 }

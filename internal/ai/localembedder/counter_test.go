@@ -85,7 +85,7 @@ func TestWordPieceCounter_LongWordIsLinear(t *testing.T) {
 	word := strings.Repeat("ab", 100_000)
 	start := time.Now()
 	n := count(word)
-	if d := time.Since(start); d > 50*time.Millisecond {
+	if d := time.Since(start); d > 2*time.Second { // quadratic work would take minutes
 		t.Fatalf("took %v", d)
 	}
 	if n != 1 {

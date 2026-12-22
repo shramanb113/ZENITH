@@ -1,0 +1,342 @@
+package zenith
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/shramanb113/ZENITH/internal/core/chunkid"
+	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/ingest/chunk"
+	"github.com/shramanb113/ZENITH/internal/store/storage/wal"
+)
+
+// A document longer than the embedding model's window is stored in parts, each
+// short enough for the model to read whole, under ids "<id>||c<n>". Callers
+// cannot use "||" in an id, so parts never collide with their documents, and
+// every method that takes or returns a document id deals in the caller's id.
+
+// defaultChunkTokens is the size a long document is cut to.
+const defaultChunkTokens = 200
+
+// ChunkOptions controls how a document too long for the embedding model is cut.
+type ChunkOptions struct {
+	MaxTokens int  // tokens per part; 0 = 200, never more than the model reads
+	Window    int  // tokens the model reads; 0 = its default. Experimental.
+	NoContext bool // embed parts without their heading. Experimental.
+	Disabled  bool // store every document whole, however long
+}
+
+// WithChunking changes how long documents are cut into parts.
+func WithChunking(c ChunkOptions) Option {
+	return func(o *options) error {
+		if c.MaxTokens < 0 || c.Window < 0 {
+			return fmt.Errorf("%w: chunk sizes cannot be negative", ErrInvalidOption)
+		}
+		o.chunking = c
+		return nil
+	}
+}
+
+// Attributes that place a part in its document.
+var positionAttrs = []string{"_start", "_end", "_line", "_line_end", "_heading"}
+
+// partStats counts stored parts and the documents they make up, so that Count
+// can report documents. It is computed on first use and then kept current by
+// the write path, which holds db.mu exclusively.
+type partStats struct {
+	mu          sync.Mutex
+	known       bool
+	parts, docs int
+}
+
+// isPart reports whether id names a part of a document.
+func isPart(id string) (chunkid.Ref, bool) {
+	ref, ok := chunkid.Parse(id)
+	return ref, ok && ref.Kind == "part"
+}
+
+// docWrite is one document's change: passages to store and stored ids to drop.
+type docWrite struct {
+	puts  []index.BatchDoc
+	embed []string // what each put is embedded from
+	dels  []string
+}
+
+// split cuts d into parts if the model cannot read it whole.
+func (db *DB) split(d index.BatchDoc) (puts []index.BatchDoc, embed []string) {
+	if db.counter == nil || db.counter.CountTokens(d.Text) <= db.counter.TokenBudget() {
+		return []index.BatchDoc{d}, []string{d.Text}
+	}
+	budget := db.counter.TokenBudget()
+	max := db.opts.chunking.MaxTokens
+	if max == 0 {
+		max = defaultChunkTokens
+	}
+	lang := chunk.LangOf(d.ID)
+	if lang == chunk.Prose {
+		lang = chunk.Markdown // headings are the commonest structure in added text
+	}
+	for i, c := range chunk.Split(d.Text, chunk.Options{
+		MaxTokens: min(max, budget), Window: budget, Count: db.counter.CountTokens,
+		Lang: lang, NoContext: db.opts.chunking.NoContext,
+	}) {
+		attrs := make(index.Attrs, len(d.Attrs)+len(positionAttrs))
+		for k, v := range d.Attrs {
+			attrs[k] = v
+		}
+		number := func(name string, n int) {
+			attrs[name] = index.AttrValue{Kind: index.AttrNumber, N: float64(n)}
+		}
+		number("_start", c.Start)
+		number("_end", c.End)
+		number("_line", c.Line)
+		number("_line_end", c.LineEnd)
+		delete(attrs, "_heading")
+		if c.Heading != "" {
+			attrs["_heading"] = index.AttrValue{Kind: index.AttrString, S: c.Heading}
+		}
+		puts = append(puts, index.BatchDoc{ID: chunkid.Part(d.ID, i), Text: c.Text, Attrs: attrs})
+		embed = append(embed, c.Embed)
+	}
+	return puts, embed
+}
+
+// storedIDs lists the ids the document id occupies: itself, or its parts.
+// Caller holds db.mu.
+func (db *DB) storedIDs(id string) []string {
+	var out []string
+	if _, ok := db.engine.GetText(id); ok {
+		out = append(out, id)
+	}
+	for i := 0; ; i++ {
+		part := chunkid.Part(id, i)
+		if _, ok := db.engine.GetText(part); !ok {
+			return out
+		}
+		out = append(out, part)
+	}
+}
+
+// planLocked decides what storing d means: its passages, and the passages of
+// the version it replaces that must go.
+func (db *DB) planLocked(d index.BatchDoc) docWrite {
+	var w docWrite
+	w.puts, w.embed = db.split(d)
+	keep := make(map[string]bool, len(w.puts))
+	for _, p := range w.puts {
+		keep[p.ID] = true
+	}
+	for _, id := range db.storedIDs(d.ID) {
+		if !keep[id] {
+			w.dels = append(w.dels, id)
+		}
+	}
+	return w
+}
+
+// commit stores docs, which are validated and sorted by id. With atomic set,
+// all of them are one log entry; otherwise each document is all or nothing.
+func (db *DB) commit(ctx context.Context, docs []index.BatchDoc, atomic bool) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if db.closed.Load() {
+		return ErrClosed
+	}
+	if db.opts.readOnly {
+		return ErrReadOnly
+	}
+
+	writes := make([]docWrite, len(docs))
+	var texts []string
+	for i, d := range docs {
+		writes[i] = db.planLocked(d)
+		texts = append(texts, writes[i].embed...)
+	}
+
+	if db.opts.memoryLimitBytes > 0 {
+		fresh := 0
+		for _, w := range writes {
+			for _, p := range w.puts {
+				if _, exists := db.engine.GetText(p.ID); !exists {
+					fresh++
+				}
+			}
+		}
+		if db.estimatedBytesLocked(fresh) > db.opts.memoryLimitBytes {
+			return ErrIndexFull
+		}
+	}
+
+	// Embed once, outside the log write, and reuse the vectors both for the
+	// log (so replay never re-embeds) and for indexing.
+	var vecs [][]float32
+	if len(texts) == 1 {
+		vecs = [][]float32{db.engine.EmbedText(ctx, texts[0])}
+	} else {
+		vecs = db.engine.EmbedTexts(ctx, texts)
+	}
+	n := 0
+	for _, w := range writes {
+		for j := range w.puts {
+			w.puts[j].Vector = vecs[n]
+			n++
+		}
+	}
+	return db.writeLocked(ctx, writes, atomic)
+}
+
+// writeLocked logs the writes and applies them. Caller holds db.mu.
+func (db *DB) writeLocked(ctx context.Context, writes []docWrite, atomic bool) error {
+	var puts []index.BatchDoc
+	var dels []string
+	var entries, flat []*wal.Record
+	for _, w := range writes {
+		var recs []*wal.Record
+		for _, id := range w.dels {
+			recs = append(recs, &wal.Record{Op: wal.OpTypeDelete, Key: []byte(id)})
+		}
+		for _, p := range w.puts {
+			recs = append(recs, &wal.Record{Op: wal.OpTypePut, Key: []byte(p.ID), Value: encodeWALValue(p.Text, p.Vector, p.Attrs)})
+		}
+		puts = append(puts, w.puts...)
+		dels = append(dels, w.dels...)
+		flat = append(flat, recs...)
+		if db.docWAL == nil || atomic || len(recs) == 0 {
+			continue
+		}
+		entry := recs[0]
+		if len(recs) > 1 {
+			var err error
+			if entry, err = wal.BatchRecord(recs); err != nil {
+				return fmt.Errorf("zenith: wal: %w", err)
+			}
+		}
+		entries = append(entries, entry)
+	}
+
+	if db.docWAL != nil && len(flat) > 0 {
+		var err error
+		switch {
+		case atomic || len(flat) == 1 && flat[0].Op == wal.OpTypeDelete:
+			if len(flat) == 1 {
+				_, err = db.docWAL.Append(ctx, flat[0])
+			} else {
+				_, err = db.docWAL.AppendAtomic(ctx, flat)
+			}
+		case len(entries) == 1:
+			_, err = db.docWAL.Append(ctx, entries[0])
+		default:
+			_, err = db.docWAL.AppendBatch(ctx, entries)
+		}
+		if err != nil {
+			return fmt.Errorf("zenith: wal: %w", err)
+		}
+	}
+
+	db.countParts(puts, dels)
+	for _, id := range dels {
+		if err := db.engine.Remove(ctx, id); err != nil {
+			return fmt.Errorf("zenith: %w", err)
+		}
+	}
+	switch len(puts) {
+	case 0:
+	case 1:
+		p := puts[0]
+		if err := db.engine.AddWithVectorAttrs(ctx, p.ID, p.Text, p.Vector, p.Attrs); err != nil {
+			return fmt.Errorf("zenith: %w", err)
+		}
+	default:
+		if err := db.engine.AddBatch(ctx, puts); err != nil {
+			return fmt.Errorf("zenith: %w", err)
+		}
+	}
+	db.checkpointIfWALTooLarge()
+	return nil
+}
+
+// countParts keeps the part counts current. It runs before the change is
+// applied, so that it can tell new ids from replaced ones.
+func (db *DB) countParts(puts []index.BatchDoc, dels []string) {
+	if !db.parts.known {
+		return
+	}
+	add := func(id string, delta int) {
+		ref, ok := isPart(id)
+		if !ok {
+			return
+		}
+		if _, exists := db.engine.GetText(id); exists == (delta > 0) {
+			return // replacing a part, or deleting one that is not there
+		}
+		db.parts.parts += delta
+		if ref.Index == 0 {
+			db.parts.docs += delta
+		}
+	}
+	for _, id := range dels {
+		add(id, -1)
+	}
+	for _, p := range puts {
+		add(p.ID, 1)
+	}
+}
+
+// documentCount is the number of documents as callers see them. Caller holds db.mu.
+func (db *DB) documentCount() int {
+	db.parts.mu.Lock()
+	defer db.parts.mu.Unlock()
+	if !db.parts.known {
+		db.parts.parts, db.parts.docs = 0, 0
+		for _, id := range db.engine.IDsWithPrefix("") {
+			if ref, ok := isPart(id); ok {
+				db.parts.parts++
+				if ref.Index == 0 {
+					db.parts.docs++
+				}
+			}
+		}
+		db.parts.known = true
+	}
+	return db.engine.Count() - db.parts.parts + db.parts.docs
+}
+
+// documentIDs turns stored ids into the sorted ids of their documents that
+// start with prefix.
+func documentIDs(stored []string, prefix string) []string {
+	out := make([]string, 0, len(stored))
+	for _, id := range stored {
+		if ref, ok := isPart(id); ok {
+			id = ref.Doc
+		}
+		if strings.HasPrefix(id, prefix) {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// joinParts reassembles a document stored in parts. Caller holds db.mu.
+func (db *DB) joinParts(id string) (string, bool, error) {
+	var b strings.Builder
+	for i := 0; ; i++ {
+		part := chunkid.Part(id, i)
+		text, ok := db.engine.GetText(part)
+		if !ok {
+			return b.String(), i > 0, nil
+		}
+		if at, ok := db.engine.GetAttrs(part)["_start"]; !ok || int(at.N) != b.Len() {
+			return "", false, fmt.Errorf("zenith: document %q is damaged: part %d does not follow part %d", id, i, i-1)
+		}
+		b.WriteString(text)
+	}
+}
+
+// removeLocked deletes stored ids as one log entry.
+func (db *DB) removeLocked(ctx context.Context, ids []string) error {
+	return db.writeLocked(ctx, []docWrite{{dels: ids}}, true)
+}

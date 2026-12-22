@@ -172,5 +172,5 @@ func (db *DB) Count() (n int) {
 	}()
 	db.mu.RLock()
 	defer db.mu.RUnlock()
-	return db.engine.Count()
+	return db.documentCount()
 }

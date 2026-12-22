@@ -67,6 +67,9 @@ type DB struct {
 
 	engine   *index.Engine
 	semantic bool // a working embedding model is active (see Semantic)
+	// counter measures texts against the model's window; nil stores all whole.
+	counter embedding.TokenCounter
+	parts   partStats
 
 	// noise is the embedder's background similarity, measured on first use so
 	// Relevance can tell a real match from the model's usual floor. corpus is
@@ -156,6 +159,9 @@ func Open(path string, opt ...Option) (*DB, error) {
 		engine:   eng,
 		opts:     o,
 		semantic: semantic,
+	}
+	if tc, ok := any(emb).(embedding.TokenCounter); ok && !o.chunking.Disabled && tc.TokenBudget() > 0 {
+		db.counter = tc
 	}
 
 	if o.rerank {
@@ -318,43 +324,7 @@ func (db *DB) add(ctx context.Context, id, text string, attrs index.Attrs) (err 
 	}
 	text = sanitiseText(text)
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	if db.closed.Load() {
-		return ErrClosed
-	}
-	if db.opts.readOnly {
-		return ErrReadOnly
-	}
-
-	if db.opts.memoryLimitBytes > 0 {
-		extra := 1
-		if _, exists := db.engine.GetText(id); exists {
-			extra = 0 // overwriting an existing document, not growing the index
-		}
-		if db.estimatedBytesLocked(extra) > db.opts.memoryLimitBytes {
-			return ErrIndexFull
-		}
-	}
-
-	// Embed once, outside the WAL write, and reuse the vector both for the
-	// WAL record (so a crash-recovery replay doesn't re-embed) and for
-	// indexing (via AddWithVector, instead of Add which would embed again).
-	vec := db.engine.EmbedText(ctx, text)
-
-	if db.docWAL != nil {
-		if _, err = db.docWAL.Append(ctx, &wal.Record{
-			Op: wal.OpTypePut, Key: []byte(id), Value: encodeWALValue(text, vec, attrs),
-		}); err != nil {
-			return fmt.Errorf("zenith: wal: %w", err)
-		}
-	}
-
-	if err = db.engine.AddWithVectorAttrs(ctx, id, text, vec, attrs); err != nil {
-		return fmt.Errorf("zenith: %w", err)
-	}
-	db.checkpointIfWALTooLarge()
-	return nil
+	return db.commit(ctx, []index.BatchDoc{{ID: id, Text: text, Attrs: attrs}}, false)
 }
 
 // AddBatch indexes all documents in docs in a single FST rebuild pass.
@@ -414,60 +384,7 @@ func (db *DB) addDocs(ctx context.Context, docs map[string]string, attrs map[str
 	// on the others in its batch: sort so that the same documents always embed,
 	// and therefore rank, the same way.
 	slices.SortFunc(batch, func(a, b index.BatchDoc) int { return strings.Compare(a.ID, b.ID) })
-
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	if db.closed.Load() {
-		return ErrClosed
-	}
-	if db.opts.readOnly {
-		return ErrReadOnly
-	}
-
-	if db.opts.memoryLimitBytes > 0 {
-		newDocs := 0
-		for _, d := range batch {
-			if _, exists := db.engine.GetText(d.ID); !exists {
-				newDocs++
-			}
-		}
-		if db.estimatedBytesLocked(newDocs) > db.opts.memoryLimitBytes {
-			return ErrIndexFull
-		}
-	}
-
-	// Embed once, outside the WAL write, using the same length-bucketed
-	// batching AddBatch itself would use — batch.Vector is then already
-	// populated, so AddBatch's internal embedDocs skips these entirely.
-	texts := make([]string, len(batch))
-	for i, d := range batch {
-		texts[i] = d.Text
-	}
-	vecs := db.engine.EmbedTexts(ctx, texts)
-	for i := range batch {
-		batch[i].Vector = vecs[i]
-	}
-
-	if db.docWAL != nil {
-		walRecs := make([]*wal.Record, len(batch))
-		for i, d := range batch {
-			walRecs[i] = &wal.Record{Op: wal.OpTypePut, Key: []byte(d.ID), Value: encodeWALValue(d.Text, d.Vector, d.Attrs)}
-		}
-		if atomic {
-			_, err = db.docWAL.AppendAtomic(ctx, walRecs)
-		} else {
-			_, err = db.docWAL.AppendBatch(ctx, walRecs)
-		}
-		if err != nil {
-			return fmt.Errorf("zenith: wal: %w", err)
-		}
-	}
-
-	if err = db.engine.AddBatch(ctx, batch); err != nil {
-		return fmt.Errorf("zenith: %w", err)
-	}
-	db.checkpointIfWALTooLarge()
-	return nil
+	return db.commit(ctx, batch, atomic)
 }
 
 // Search executes a hybrid lexical + fuzzy + semantic query.
@@ -677,7 +594,18 @@ func (db *DB) GetAttrs(id string) (attrs Attrs, err error) {
 	if db.closed.Load() {
 		return nil, ErrClosed
 	}
-	return Attrs(index.AttrsToAny(db.engine.GetAttrs(id))), nil
+	if _, whole := db.engine.GetText(id); whole {
+		return Attrs(index.AttrsToAny(db.engine.GetAttrs(id))), nil
+	}
+	// A document in parts has the attributes its parts share.
+	out := Attrs(index.AttrsToAny(db.engine.GetAttrs(chunkid.Part(id, 0))))
+	for _, name := range positionAttrs {
+		delete(out, name)
+	}
+	if len(out) == 0 {
+		out = nil
+	}
+	return out, nil
 }
 
 // estimatedBytesLocked returns the projected heap usage after adding
@@ -709,8 +637,10 @@ func (db *DB) Get(id string) (text string, found bool, err error) {
 		return "", false, ErrClosed
 	}
 
-	text, found = db.engine.GetText(id)
-	return text, found, nil
+	if text, found = db.engine.GetText(id); found {
+		return text, true, nil
+	}
+	return db.joinParts(id)
 }
 
 // Delete removes a document from the index. Idempotent — deleting a
@@ -729,6 +659,9 @@ func (db *DB) Delete(ctx context.Context, id string) (err error) {
 	if id == "" {
 		return ErrInvalidID
 	}
+	if _, part := isPart(id); part {
+		return fmt.Errorf("%w: %q names part of a document; delete the document", ErrInvalidID, id)
+	}
 
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -739,19 +672,11 @@ func (db *DB) Delete(ctx context.Context, id string) (err error) {
 		return ErrReadOnly
 	}
 
-	if db.docWAL != nil {
-		if _, err = db.docWAL.Append(ctx, &wal.Record{
-			Op: wal.OpTypeDelete, Key: []byte(id),
-		}); err != nil {
-			return fmt.Errorf("zenith: wal: %w", err)
-		}
+	ids := db.storedIDs(id)
+	if len(ids) == 0 {
+		ids = []string{id}
 	}
-
-	if err = db.engine.Remove(ctx, id); err != nil {
-		return fmt.Errorf("zenith: %w", err)
-	}
-	db.checkpointIfWALTooLarge()
-	return nil
+	return db.removeLocked(ctx, ids)
 }
 
 // WAL Put-record Value tags. walValueHasVector (1) is the P0-4 layout
@@ -1161,7 +1086,11 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 		if dir == "" {
 			dir = defaultModelsDir()
 		}
-		m, err := sharedLocalEmbedder(o.model, dir)
+		shared, err := sharedLocalEmbedder(o.model, dir)
+		if err != nil {
+			return nil, fmt.Errorf("zenith: %w", err)
+		}
+		m, err := withWindow(shared, o.chunking.Window)
 		if err != nil {
 			return nil, fmt.Errorf("zenith: %w", err)
 		}
@@ -1177,7 +1106,11 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 		// entirely — pure lexical (BM25 + n-gram + fuzzy) search only.
 		return &nullEmbedder{}, nil
 	}
-	if localEmb, err := sharedLocalEmbedder("", ""); err == nil {
+	if shared, err := sharedLocalEmbedder("", ""); err == nil {
+		localEmb, err := withWindow(shared, o.chunking.Window)
+		if err != nil {
+			return nil, fmt.Errorf("zenith: %w", err)
+		}
 		if o.cacheSize > 0 {
 			if cached, err := embedding.NewCachingEmbedder(localEmb, o.cacheSize); err == nil {
 				return cached, nil
@@ -1186,6 +1119,14 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 		return localEmb, nil
 	}
 	return embedding.NewDeterministicEmbedder(384), nil
+}
+
+// withWindow applies ChunkOptions.Window; 0 keeps the model's own.
+func withWindow(e *localembedder.Embedder, window int) (*localembedder.Embedder, error) {
+	if window == 0 {
+		return e, nil
+	}
+	return e.WithWindow(window)
 }
 
 // defaultModelsDir is where `zenith models pull` installs non-bundled models.

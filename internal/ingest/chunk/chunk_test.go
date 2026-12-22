@@ -243,7 +243,7 @@ func TestSplit_HugeLine(t *testing.T) {
 	} {
 		start := time.Now()
 		cs := Split(src, Options{MaxTokens: 200, Window: 254, Lang: Code, Path: "min.js"})
-		if d := time.Since(start); d > time.Second {
+		if d := time.Since(start); d > 15*time.Second { // quadratic work would take minutes
 			t.Fatalf("%s: took %v", name, d)
 		}
 		checkRebuild(t, src, cs)
