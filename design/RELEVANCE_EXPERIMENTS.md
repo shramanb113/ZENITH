@@ -32,3 +32,29 @@ partial keyword matches the meaning model does not back, and weighting meaning
 more for questions of three or more words. A larger embedding model helps most
 on slide text (`gte-base`: first-result rate 78% to 85%), at three times the
 indexing time.
+
+## Open limit: one sentence inside a long document
+
+Measured after long documents were cut into passages of about 200 tokens. One
+fact sentence was planted in a document about something else and asked for in
+other words.
+
+| | fact passage cosine | Relevance, floor from probes | Relevance, floor from the index |
+|---|---|---|---|
+| Fact sentence alone | 0.86 to 0.92 | about 0.99 | about 0.99 |
+| Inside a 200-token passage of real prose | 0.77 to 0.81 | 0.04 to 0.57 | 0.00 to 0.40 |
+
+A passage has one mean-pooled vector, so the other sentences dilute the fact.
+`Relevance` can stay below the 0.3 that `Retrieve` keeps by default, even when the
+right document ranks first. Across nine such questions `Retrieve` returned the
+fact for 3; before passages it was 0, because the model never read past the first
+256 tokens and keyword matching was all that could find it.
+
+Not changed, with reasons:
+
+- Using the probe floor for a few long documents would also use it for one long
+  book, which is the case the index floor was measured on (AUC 0.945).
+- Smaller passages (120 or 80 tokens) raise Relevance on some questions and
+  lower the first-result rate on others. The size is chosen on dev recall.
+
+Untried: judge Relevance on the best sentence of the leading passages.
