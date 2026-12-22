@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 	"github.com/spf13/cobra"
 
 	"github.com/shramanb113/ZENITH/internal/ingest/image"
@@ -101,6 +102,18 @@ func runDoctor() error {
 		dbPath = doctorFlags.db
 	}
 	checks = append(checks, indexChecks(dbPath)...)
+
+	// Layout. Opened with the model the index records; if that model cannot
+	// load, the index does not open and there is no layout row.
+	if _, err := os.Stat(dbPath); err == nil {
+		var opts []zenith.Option
+		if emb, err := localembedder.NewByID(modelFromIndex(dbPath), modelsDir()); err == nil {
+			opts = append(opts, zenith.WithEmbedder(emb))
+		} else {
+			opts = append(opts, zenith.WithBM25Only())
+		}
+		checks = append(checks, layoutChecks(dbPath, opts...)...)
+	}
 
 	// Auto-start.
 	if on, _ := autostartFn().IsInstalled(); on {

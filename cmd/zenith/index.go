@@ -58,6 +58,9 @@ Supported formats:
 		hashes, _ := fileindex.Open(effectiveFileHashPath())
 		if hashes != nil {
 			defer hashes.Save()
+			if n := hashes.Outdated(); n > 0 {
+				fmt.Printf("  %s  chunk layout changed: re-indexing %d file%s once\n", yellow("!"), n, plural(int64(n)))
+			}
 		}
 
 		start := time.Now()

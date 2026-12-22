@@ -281,6 +281,9 @@ func (m *Manager) openOpts(id string) []zenith.Option {
 
 // acquire returns e with e.life held for read, opening its db lazily if
 // necessary. The caller must call e.life.RUnlock() when done.
+// layoutSample bounds the documents checked for an old layout on open.
+const layoutSample = 1000
+
 func (m *Manager) acquire(id string) (*entry, error) {
 	m.mu.Lock()
 	if m.closed {
@@ -318,6 +321,10 @@ func (m *Manager) acquire(id string) (*entry, error) {
 				return nil, err
 			}
 			e.db = db
+			if stale, checked := db.StaleLayout(layoutSample); stale > 0 {
+				slog.Warn("collection holds documents stored in an older layout; add them again to update them",
+					"collection", id, "stale", stale, "checked", checked)
+			}
 			m.mu.Lock()
 			e.elem = m.openLRU.PushFront(e)
 			e.lastUsed = m.cfg.Now()

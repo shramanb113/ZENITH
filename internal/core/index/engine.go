@@ -642,6 +642,26 @@ func (e *Engine) IDsWithPrefix(prefix string) []string {
 	return ids
 }
 
+// IDsWithPrefixN is IDsWithPrefix that stops after n ids, for callers that only
+// sample the index.
+func (e *Engine) IDsWithPrefixN(prefix string, n int) []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	e.inverted.RLock()
+	defer e.inverted.RUnlock()
+	var ids []string
+	if n <= 0 {
+		return ids
+	}
+	e.eachLiveID(func(id uint64) bool {
+		if orig := e.origID(id); strings.HasPrefix(orig, prefix) {
+			ids = append(ids, orig)
+		}
+		return len(ids) < n
+	})
+	return ids
+}
+
 // Remove deletes all index entries for originalID.
 // Takes Engine.mu.Lock() for its full duration.
 func (e *Engine) Remove(ctx context.Context, originalID string) error {
