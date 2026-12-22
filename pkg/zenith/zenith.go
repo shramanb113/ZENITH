@@ -583,7 +583,11 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 	// Attributes are looked up for the returned page only, not for every
 	// candidate buildResults/buildExplained saw.
 	for i := range out {
-		out[i].Attrs = Attrs(index.AttrsToAny(db.engine.GetAttrs(out[i].ID)))
+		attrs := db.engine.GetAttrs(out[i].ID)
+		out[i].Attrs = Attrs(index.AttrsToAny(attrs))
+		if ref, ok := fileChunk(out[i].ID, attrs); ok && out[i].Chunks == nil {
+			out[i].Chunks = []Chunk{{Page: ref.Page, Index: ref.Index}}
+		}
 	}
 	return out, facets, nil
 }

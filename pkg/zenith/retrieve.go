@@ -141,12 +141,16 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		}
 		parent, _ := parseChunkID(r.ID)
 		text = retrieval.BestPassage(text, query, ro.PassageWords)
+		attrs := db.engine.GetAttrs(r.ID)
+		if ref, ok := fileChunk(r.ID, attrs); ok {
+			parent = ref.Doc
+		}
 		hits = append(hits, retrieval.Hit{
 			ID:     r.ID,
 			Text:   text,
 			Source: parent,
 			Score:  r.Score,
-			Attrs:  index.AttrsToAny(db.engine.GetAttrs(r.ID)),
+			Attrs:  index.AttrsToAny(attrs),
 		})
 	}
 

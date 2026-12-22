@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/shramanb113/ZENITH/internal/core/chunkid"
 	imageindexer "github.com/shramanb113/ZENITH/internal/ingest/image"
 	"github.com/shramanb113/ZENITH/internal/ingest/pdf"
 )
@@ -45,14 +46,14 @@ func ExtractWithOCRStatus(path, ext, docID string) (docs []Doc, ocrErr error, er
 		for _, c := range chunks {
 			if c.Kind == "image" {
 				docs = append(docs, Doc{
-					ID:    fmt.Sprintf("%s#p%d#img%d", docID, c.Page, c.Index),
+					ID:    chunkid.Ref{Doc: docID, Page: c.Page, Index: c.Index, Kind: "img"}.String(),
 					Text:  c.Text,
 					Attrs: map[string]any{"_page": c.Page, "_image": c.Index, "_source": "ocr"},
 				})
 				continue
 			}
 			docs = append(docs, Doc{
-				ID:   fmt.Sprintf("%s#p%d#c%d", docID, c.Page, c.Index),
+				ID:   chunkid.Ref{Doc: docID, Page: c.Page, Index: c.Index}.String(),
 				Text: c.Text,
 				Attrs: map[string]any{
 					"_page": c.Page, "_chunk": c.Index,
@@ -69,7 +70,7 @@ func ExtractWithOCRStatus(path, ext, docID string) (docs []Doc, ocrErr error, er
 				continue
 			}
 			docs = append(docs, Doc{
-				ID:    fmt.Sprintf("%s#ocr#c%d", docID, c.Index),
+				ID:    chunkid.Ref{Doc: docID, Index: c.Index, Kind: "ocr"}.String(),
 				Text:  c.Text,
 				Attrs: map[string]any{"_chunk": c.Index},
 			})

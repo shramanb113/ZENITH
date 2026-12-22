@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/shramanb113/ZENITH/internal/core/chunkid"
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/pdf"
 )
@@ -66,11 +67,11 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 			if strings.TrimSpace(c.Text) == "" {
 				continue
 			}
-			id := fmt.Sprintf("%s#p%d#c%d", o.id, c.Page, c.Index)
+			ref := chunkid.Ref{Doc: o.id, Page: c.Page, Index: c.Index}
 			if c.Kind == "image" {
-				id = fmt.Sprintf("%s#ocr%d#c%d", o.id, c.Page, c.Index)
+				ref.Kind = "ocr"
 			}
-			ps = append(ps, passage{id, c.Text, c.Page})
+			ps = append(ps, passage{ref.String(), c.Text, c.Page})
 		}
 	} else {
 		text, err := crawler.ExtractText(abs)
@@ -78,7 +79,7 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 			return 0, fmt.Errorf("zenith: %s: %w", filepath.Base(abs), err)
 		}
 		for i, t := range pdf.SplitPassages(text) {
-			ps = append(ps, passage{fmt.Sprintf("%s#c%d", o.id, i), t, 0})
+			ps = append(ps, passage{chunkid.Ref{Doc: o.id, Index: i}.String(), t, 0})
 		}
 	}
 	if len(ps) == 0 {
