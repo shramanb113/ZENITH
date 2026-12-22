@@ -218,7 +218,7 @@ func TestTokenizer_Truncation_LongText(t *testing.T) {
 }
 
 func TestTokenizer_Truncation_ExactlyMaxLen(t *testing.T) {
-	// Produce exactly maxLen-2 = 254 tokens so no truncation needed.
+	// Produce exactly defaultWindow-2 = 254 tokens so no truncation needed.
 	tok := mustTokenizer(t)
 	// "a" tokenises to one token each.
 	text := strings.Repeat("a ", 254)

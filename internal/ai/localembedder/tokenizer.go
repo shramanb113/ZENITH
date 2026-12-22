@@ -12,7 +12,17 @@ const (
 	tokenUNK = int64(100)
 	tokenCLS = int64(101)
 	tokenSEP = int64(102)
-	maxLen   = 256
+)
+
+const (
+	// defaultWindow is how many tokens, [CLS] and [SEP] included, an embedder
+	// reads unless WithWindow says otherwise.
+	defaultWindow = 256
+	// rerankMaxLen is the cross-encoder's window.
+	rerankMaxLen = 256
+	// maxWordRunes is BERT's max_input_chars_per_word: a longer word is one
+	// unknown token. It also keeps WordPiece from going quadratic on blobs.
+	maxWordRunes = 100
 )
 
 type tokenizer struct {
@@ -169,6 +179,9 @@ func (t *tokenizer) wordpieceTokenize(text string) []string {
 
 func (t *tokenizer) tokenizeWord(word string) []string {
 	runes := []rune(word)
+	if len(runes) > maxWordRunes {
+		return []string{"[UNK]"}
+	}
 	var sub []string
 	start := 0
 	for start < len(runes) {

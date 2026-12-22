@@ -79,13 +79,13 @@ func (r *Reranker) ScoreBatch(_ context.Context, query string, docs []string) ([
 	rows := make([]row, n)
 	longest := 0
 	for i, doc := range docs {
-		ids, mask, typ := r.tok.encodePair(query, doc, maxLen)
+		ids, mask, typ := r.tok.encodePair(query, doc, rerankMaxLen)
 		rows[i] = row{ids, mask, typ}
 		if len(ids) > longest {
 			longest = len(ids)
 		}
 	}
-	seqLen := seqLenFor(longest)
+	seqLen := seqLenFor(longest, rerankMaxLen)
 
 	flatIDs := make([]int64, n*seqLen)
 	flatMask := make([]int64, n*seqLen)

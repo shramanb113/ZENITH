@@ -40,7 +40,8 @@ func BundledID() string {
 // Embedder implements embedding.Embedder using in-process ONNX inference.
 // All methods are safe for concurrent use.
 type Embedder struct {
-	spec  Spec
+	spec   Spec
+	window int // tokens read per text, [CLS] and [SEP] included
 	tok   *tokenizer
 	model *onnxModel
 	dense *denseLayer // optional trained projection applied after pooling (see spec.DenseURL)
@@ -106,7 +107,7 @@ func newEmbedder(spec Spec, model, vocab, dense []byte) (*Embedder, error) {
 		return nil, fmt.Errorf("localembedder: ort session: %w", err)
 	}
 
-	e := &Embedder{spec: spec, tok: tok, model: m}
+	e := &Embedder{spec: spec, window: defaultWindow, tok: tok, model: m}
 	if len(dense) > 0 {
 		d, err := parseDenseSafetensors(dense)
 		if err != nil {
@@ -130,17 +131,29 @@ func (e *Embedder) hiddenDims() int {
 	return e.spec.Dims
 }
 
+// WithWindow returns an embedder that reads n tokens per text (128 to 512),
+// sharing this one's model session. A text that fits both windows gets the same
+// vector from either. Experimental.
+func (e *Embedder) WithWindow(n int) (*Embedder, error) {
+	if n < 128 || n > 512 {
+		return nil, fmt.Errorf("localembedder: window %d outside 128..512", n)
+	}
+	c := *e
+	c.window = n
+	return &c, nil
+}
+
 // Spec returns the model description this embedder runs.
 func (e *Embedder) Spec() Spec { return e.spec }
 
 // seqLenFor rounds n up to a multiple of 8 (efficient ONNX kernel shapes),
-// capped at maxLen. The model has dynamic sequence axes — padding every input
+// capped at window. The model has dynamic sequence axes — padding every input
 // to a fixed 256 wastes 3–60× compute on typical passages and single words.
-func seqLenFor(n int) int {
+func seqLenFor(n, window int) int {
 	const align = 8
 	l := (n + align - 1) / align * align
-	if l > maxLen {
-		l = maxLen
+	if l > window {
+		l = window
 	}
 	return l
 }
@@ -172,8 +185,8 @@ func (e *Embedder) EmbedQuery(_ context.Context, text string) ([]float32, error)
 }
 
 func (e *Embedder) embedOne(text string) ([]float32, error) {
-	ids := e.tok.encodeIDs(text, maxLen)
-	seqLen := seqLenFor(len(ids))
+	ids := e.tok.encodeIDs(text, e.window)
+	seqLen := seqLenFor(len(ids), e.window)
 
 	flatIDs := make([]int64, seqLen)
 	flatMask := make([]int64, seqLen)
@@ -191,7 +204,7 @@ func (e *Embedder) embedOne(text string) ([]float32, error) {
 }
 
 // EmbedBatch returns embeddings for all texts in a single ONNX forward pass.
-// The batch is padded to the longest sequence it contains, not to maxLen.
+// The batch is padded to the longest sequence it contains, not to the window.
 func (e *Embedder) EmbedBatch(_ context.Context, texts []string) ([][]float32, error) {
 	if len(texts) == 0 {
 		return nil, nil
@@ -200,12 +213,12 @@ func (e *Embedder) EmbedBatch(_ context.Context, texts []string) ([][]float32, e
 	encoded := make([][]int64, n)
 	longest := 0
 	for i, t := range texts {
-		encoded[i] = e.tok.encodeIDs(e.spec.DocPrefix+t, maxLen)
+		encoded[i] = e.tok.encodeIDs(e.spec.DocPrefix+t, e.window)
 		if len(encoded[i]) > longest {
 			longest = len(encoded[i])
 		}
 	}
-	seqLen := seqLenFor(longest)
+	seqLen := seqLenFor(longest, e.window)
 
 	flatIDs := make([]int64, n*seqLen)
 	flatMask := make([]int64, n*seqLen)
@@ -243,4 +256,5 @@ func (e *Embedder) Name() string { return e.spec.IndexName() }
 var (
 	_ embedding.Embedder      = (*Embedder)(nil)
 	_ embedding.QueryEmbedder = (*Embedder)(nil)
+	_ embedding.TokenCounter  = (*Embedder)(nil)
 )
