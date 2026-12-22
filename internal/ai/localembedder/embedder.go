@@ -42,9 +42,9 @@ func BundledID() string {
 type Embedder struct {
 	spec   Spec
 	window int // tokens read per text, [CLS] and [SEP] included
-	tok   *tokenizer
-	model *onnxModel
-	dense *denseLayer // optional trained projection applied after pooling (see spec.DenseURL)
+	tok    *tokenizer
+	model  *onnxModel
+	dense  *denseLayer // optional trained projection applied after pooling (see spec.DenseURL)
 }
 
 // New loads the bundled ONNX model and returns a ready Embedder.
