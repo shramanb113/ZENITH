@@ -1,0 +1,122 @@
+// Command retrieval scores ZENITH on a BEIR-layout collection. See design/EVAL.md.
+//
+//	go run ./cmd/retrieval -data .cache/beir/scifact -config hybrid,retrieve -out scifact.json
+//	go run ./cmd/retrieval -compare before.json after.json
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/shramanb113/ZENITH/bench/internal/dataset"
+	"github.com/shramanb113/ZENITH/bench/internal/evalrun"
+	"github.com/shramanb113/ZENITH/bench/internal/sysinfo"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "retrieval:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	data := flag.String("data", "", "collection directory (corpus.jsonl, queries.jsonl, qrels/)")
+	split := flag.String("split", "test", "qrels file: test, dev or train")
+	work := flag.String("work", os.TempDir(), "where to build indexes")
+	configs := flag.String("config", "bm25,dense,hybrid,hybrid-w2,retrieve", "comma-separated: bm25, dense, hybrid, hybrid-wN, rerank, retrieve")
+	models := flag.String("models", "", "models directory, for the reranker")
+	model := flag.String("model", "", "embedding model id (default: the bundled one)")
+	maxQ := flag.Int("max-queries", 0, "score only the first N queries (0 = all)")
+	out := flag.String("out", "", "write the report, with per-query scores, to this JSON file")
+	compare := flag.Bool("compare", false, "compare two reports: -compare before.json after.json")
+	flag.Parse()
+
+	if *compare {
+		if flag.NArg() != 2 {
+			return fmt.Errorf("-compare needs two report files")
+		}
+		a, err := read(flag.Arg(0))
+		if err != nil {
+			return err
+		}
+		b, err := read(flag.Arg(1))
+		if err != nil {
+			return err
+		}
+		s, err := evalrun.Compare(a, b)
+		fmt.Print(s)
+		return err
+	}
+	if *data == "" {
+		return fmt.Errorf("-data is required")
+	}
+	set, err := dataset.LoadBEIR(*data, *split)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(*work, 0o755); err != nil {
+		return err
+	}
+	rep, err := evalrun.Run(context.Background(), evalrun.Options{
+		Set: set, WorkDir: *work, ModelsDir: *models, Model: *model,
+		Configs: strings.Split(*configs, ","), MaxQueries: *maxQ,
+		Log: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) },
+	})
+	if err != nil {
+		return err
+	}
+	rep.Commit, rep.Machine = commit(), sysinfo.Collect().String()+", "+os.Getenv("PROCESSOR_IDENTIFIER")
+
+	fmt.Printf("%s/%s  %d docs  %d queries  model %s  commit %s\n%s\n\n", rep.Dataset, rep.Split, rep.Docs,
+		len(rep.Results[0].QueryIDs), rep.Model, rep.Commit, rep.Machine)
+	fmt.Println("| config | nDCG@10 | Recall@10 | P@3 | MRR@10 | Hit@10 | p50 ms | p95 ms | p99 ms | index s | MB | tokens |")
+	fmt.Println("|---|---|---|---|---|---|---|---|---|---|---|---|")
+	for _, r := range rep.Results {
+		tokens := ""
+		if r.Tokens > 0 {
+			tokens = fmt.Sprintf("%.0f", r.Tokens)
+		}
+		fmt.Printf("| %s (%s) | %.4f | %.4f | %.4f | %.4f | %.4f | %.1f | %.1f | %.1f | %.0f | %.1f | %s |\n", r.Name, r.Label,
+			r.Mean[evalrun.NDCG10], r.Mean[evalrun.Recall10], r.Mean[evalrun.Precision3], r.Mean[evalrun.MRR10], r.Mean[evalrun.Hit10],
+			r.P50, r.P95, r.P99, r.IndexSeconds, float64(r.Bytes)/1e6, tokens)
+	}
+	if *out != "" {
+		b, err := json.MarshalIndent(rep, "", " ")
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(*out, b, 0o644)
+	}
+	return nil
+}
+
+func read(path string) (*evalrun.Report, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var r evalrun.Report
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &r, nil
+}
+
+// commit is the checked-out commit, marked when tracked files differ from it.
+func commit() string {
+	out, err := exec.Command("git", "rev-parse", "--short", "HEAD").Output()
+	if err != nil {
+		return ""
+	}
+	id := strings.TrimSpace(string(out))
+	if exec.Command("git", "diff", "--quiet", "HEAD").Run() != nil {
+		id += "+changes"
+	}
+	return id
+}
