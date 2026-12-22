@@ -60,9 +60,8 @@ func isPart(id string) (chunkid.Ref, bool) {
 
 // docWrite is one document's change: passages to store and stored ids to drop.
 type docWrite struct {
-	puts  []index.BatchDoc
-	embed []string // what each put is embedded from
-	dels  []string
+	puts []index.BatchDoc
+	dels []string
 }
 
 // split cuts d into parts if the model cannot read it whole.
@@ -124,47 +123,89 @@ func (db *DB) storedIDs(id string) []string {
 // commitOptions adjusts a commit.
 type commitOptions struct {
 	atomic bool
-	embeds map[string]string // id → what to embed, for documents stored whole
+	embeds map[string]string        // id → what to embed, for documents stored whole
 	drop   func() ([]string, error) // further stored ids to delete, read under db.mu
 }
 
-// planLocked decides what storing d means: its passages, and the passages of
-// the version it replaces that must go.
-func (db *DB) planLocked(d index.BatchDoc) docWrite {
-	var w docWrite
-	w.puts, w.embed = db.split(d)
-	keep := make(map[string]bool, len(w.puts))
-	for _, p := range w.puts {
+// dropLocked lists the passages of the version of id that puts does not
+// replace. Caller holds db.mu.
+func (db *DB) dropLocked(id string, puts []index.BatchDoc) []string {
+	keep := make(map[string]bool, len(puts))
+	for _, p := range puts {
 		keep[p.ID] = true
 	}
-	for _, id := range db.storedIDs(d.ID) {
-		if !keep[id] {
-			w.dels = append(w.dels, id)
+	var dels []string
+	for _, stored := range db.storedIDs(id) {
+		if !keep[stored] {
+			dels = append(dels, stored)
 		}
 	}
-	return w
+	return dels
 }
 
-// commit stores docs, which are validated and sorted by id. With atomic set,
-// all of them are one log entry; otherwise each document is all or nothing.
-func (db *DB) commit(ctx context.Context, docs []index.BatchDoc, o commitOptions) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+// writable reports why nothing can be written, if nothing can.
+func (db *DB) writable() error {
 	if db.closed.Load() {
 		return ErrClosed
 	}
 	if db.opts.readOnly {
 		return ErrReadOnly
 	}
+	return nil
+}
+
+// prepare cuts and embeds docs. It takes no part of db.mu, so that reads carry
+// on however much there is to embed. The vectors are computed once and used for
+// both the log (so replay never re-embeds) and the index.
+func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[string]string) ([]docWrite, error) {
+	db.embedding.RLock()
+	defer db.embedding.RUnlock()
+	if err := db.writable(); err != nil {
+		return nil, err
+	}
 
 	writes := make([]docWrite, len(docs))
 	var texts []string
 	for i, d := range docs {
-		writes[i] = db.planLocked(d)
-		if e := o.embeds[d.ID]; e != "" && len(writes[i].puts) == 1 && writes[i].puts[0].ID == d.ID {
-			writes[i].embed[0] = e
+		puts, embed := db.split(d)
+		if e := embeds[d.ID]; e != "" && len(puts) == 1 && puts[0].ID == d.ID {
+			embed[0] = e
 		}
-		texts = append(texts, writes[i].embed...)
+		writes[i] = docWrite{puts: puts}
+		texts = append(texts, embed...)
+	}
+
+	var vecs [][]float32
+	if len(texts) == 1 {
+		vecs = [][]float32{db.engine.EmbedText(ctx, texts[0])}
+	} else {
+		vecs = db.engine.EmbedTexts(ctx, texts)
+	}
+	n := 0
+	for _, w := range writes {
+		for j := range w.puts {
+			w.puts[j].Vector = vecs[n]
+			n++
+		}
+	}
+	return writes, nil
+}
+
+// commit stores docs, which are validated and sorted by id. With atomic set,
+// all of them are one log entry; otherwise each document is all or nothing.
+func (db *DB) commit(ctx context.Context, docs []index.BatchDoc, o commitOptions) error {
+	writes, err := db.prepare(ctx, docs, o.embeds)
+	if err != nil {
+		return err
+	}
+
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if err := db.writable(); err != nil {
+		return err
+	}
+	for i, d := range docs {
+		writes[i].dels = db.dropLocked(d.ID, writes[i].puts)
 	}
 
 	if db.opts.memoryLimitBytes > 0 {
@@ -181,21 +222,6 @@ func (db *DB) commit(ctx context.Context, docs []index.BatchDoc, o commitOptions
 		}
 	}
 
-	// Embed once, outside the log write, and reuse the vectors both for the
-	// log (so replay never re-embeds) and for indexing.
-	var vecs [][]float32
-	if len(texts) == 1 {
-		vecs = [][]float32{db.engine.EmbedText(ctx, texts[0])}
-	} else {
-		vecs = db.engine.EmbedTexts(ctx, texts)
-	}
-	n := 0
-	for _, w := range writes {
-		for j := range w.puts {
-			w.puts[j].Vector = vecs[n]
-			n++
-		}
-	}
 	if o.drop != nil {
 		dels, err := o.drop()
 		if err != nil {
@@ -257,6 +283,9 @@ func (db *DB) writeLocked(ctx context.Context, writes []docWrite, atomic bool) e
 	}
 
 	db.countParts(puts, dels)
+	for _, p := range puts {
+		db.owned.note(p.ID)
+	}
 	for _, id := range dels {
 		if err := db.engine.Remove(ctx, id); err != nil {
 			return fmt.Errorf("zenith: %w", err)

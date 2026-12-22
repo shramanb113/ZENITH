@@ -70,6 +70,11 @@ type DB struct {
 	// counter measures texts against the model's window; nil stores all whole.
 	counter embedding.TokenCounter
 	parts   partStats
+	owned   ownedIndex
+
+	// embedding is held for reading while texts are embedded outside mu, and
+	// for writing by Close, which takes the model away.
+	embedding sync.RWMutex
 
 	// noise is the embedder's background similarity, measured on first use so
 	// Relevance can tell a real match from the model's usual floor. corpus is
@@ -838,6 +843,8 @@ func (db *DB) Close() (err error) {
 			db.ckptStop = nil
 		}
 
+		db.embedding.Lock()
+		defer db.embedding.Unlock()
 		db.mu.Lock()
 		defer db.mu.Unlock()
 

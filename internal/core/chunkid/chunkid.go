@@ -47,7 +47,8 @@ var (
 	paged  = regexp.MustCompile(`^(.+)#p(\d+)#(c|img)(\d+)$`)
 	ocr    = regexp.MustCompile(`^(.+)#ocr(\d*)#c(\d+)$`)
 	plain  = regexp.MustCompile(`^(.+)#c(\d+)$`)
-	part   = regexp.MustCompile(`^c(\d+)$`)
+	part   = regexp.MustCompile(`^(.+)\|\|c(\d+)$`)
+	pageOf = regexp.MustCompile(`#(p\d+|ocr\d*)$`)
 	legacy = regexp.MustCompile(`^(.+?)\|\|p(\d+)\|\|c(\d+)(?:\|\|.*)?$`)
 )
 
@@ -55,9 +56,10 @@ var (
 // one. A caller's own id can have the same shape, so a '#' id is only a chunk
 // when the document's attributes say ZENITH cut it from a file.
 func Parse(id string) (Ref, bool) {
-	if doc, rest, ok := strings.Cut(id, "||"); ok {
-		if m := part.FindStringSubmatch(rest); m != nil && doc != "" {
-			return Ref{Doc: doc, Index: number(m[1]), Kind: "part"}, true
+	if strings.Contains(id, "||") {
+		// The last "||": a document's own id may end in "|".
+		if m := part.FindStringSubmatch(id); m != nil && !strings.Contains(m[1], "||") {
+			return Ref{Doc: m[1], Index: number(m[2]), Kind: "part"}, true
 		}
 		m := legacy.FindStringSubmatch(id)
 		if m == nil {
@@ -79,6 +81,12 @@ func Parse(id string) (Ref, bool) {
 		return Ref{Doc: m[1], Index: number(m[2])}, true
 	}
 	return Ref{}, false
+}
+
+// ReadsAsPage reports whether a file with this id would have passage ids that
+// read as those of one page of another file: "a#p2" + "#c0" is page 2 of "a".
+func ReadsAsPage(file string) bool {
+	return pageOf.MatchString(file)
 }
 
 // number reads digits the patterns have already checked; "" is 0.

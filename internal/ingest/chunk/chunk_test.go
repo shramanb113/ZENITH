@@ -321,3 +321,23 @@ func TestLangOf(t *testing.T) {
 		}
 	}
 }
+
+// A run of text with far more blank space after it than it has bytes must still
+// be cut: the middle of the bytes is in the blank space.
+func TestSplit_FitsBesideLongBlankRuns(t *testing.T) {
+	count := func(s string) int { return len([]rune(strings.Join(strings.Fields(s), ""))) }
+	run, blank := strings.Repeat("中", 400), strings.Repeat("\n", 2000)
+	for name, src := range map[string]string{
+		"blank after":  run + blank,
+		"blank before": blank + run,
+		"mid document": "a\n\n" + run + blank + "b",
+	} {
+		cs := Split(src, Options{MaxTokens: 200, Window: 254, Count: count})
+		checkRebuild(t, src, cs)
+		for i, c := range cs {
+			if n := count(c.Text); n > 200 {
+				t.Errorf("%s: chunk %d holds %d tokens, want at most 200", name, i, n)
+			}
+		}
+	}
+}

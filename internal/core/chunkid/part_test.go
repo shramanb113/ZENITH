@@ -3,7 +3,7 @@ package chunkid
 import "testing"
 
 func TestPart_RoundTrip(t *testing.T) {
-	for _, doc := range []string{"doc", "a#b", "path/to/x.md", "n#c1", "a|b"} {
+	for _, doc := range []string{"doc", "a#b", "path/to/x.md", "n#c1", "a|b", "a|"} {
 		for _, i := range []int{0, 7, 12} {
 			id := Part(doc, i)
 			ref, ok := Parse(id)

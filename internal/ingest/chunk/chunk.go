@@ -133,18 +133,22 @@ func (sp *splitter) split(start, end, level, n int, midWord bool) {
 	}
 }
 
-// halve cuts a run with no usable boundary at the rune nearest its middle.
+// halve cuts a run with no usable boundary at the rune nearest the middle of
+// its text, leaving the blank space at either end out of the reckoning.
 func (sp *splitter) halve(start, end, n int, midWord bool) {
-	mid := start + (end-start)/2
-	for mid > start && !utf8.RuneStart(sp.src[mid]) {
+	run := sp.src[start:end]
+	from := end - len(strings.TrimLeftFunc(run, unicode.IsSpace))
+	to := start + len(strings.TrimRightFunc(run, unicode.IsSpace))
+	mid := from + (to-from)/2
+	for mid > from && !utf8.RuneStart(sp.src[mid]) {
 		mid--
 	}
-	if mid == start { // one rune, or a run of continuation bytes
-		for mid = start + 1; mid < end && !utf8.RuneStart(sp.src[mid]); mid++ {
+	if mid == from { // one rune, or a run of continuation bytes
+		for mid = from + 1; mid < to && !utf8.RuneStart(sp.src[mid]); mid++ {
 		}
 	}
 	// A cut must not leave a whitespace-only side.
-	if mid >= end || isBlank(sp.src[start:mid]) || isBlank(sp.src[mid:end]) {
+	if mid >= to || isBlank(sp.src[start:mid]) || isBlank(sp.src[mid:end]) {
 		sp.pieces = append(sp.pieces, piece{end, n, midWord})
 		return
 	}

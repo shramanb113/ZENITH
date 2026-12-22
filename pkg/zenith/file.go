@@ -91,6 +91,9 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 	if err := validateID(o.id); err != nil {
 		return 0, err
 	}
+	if chunkid.ReadsAsPage(o.id) {
+		return 0, fmt.Errorf("zenith: %w: FileID %q reads as a page of another file", ErrInvalidID, o.id)
+	}
 
 	ext := strings.ToLower(filepath.Ext(abs))
 	if !files.Supports(ext) {
@@ -139,7 +142,7 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 	slices.SortFunc(batch, func(a, b index.BatchDoc) int { return strings.Compare(a.ID, b.ID) })
 
 	err = db.commit(ctx, batch, commitOptions{atomic: true, embeds: embeds, drop: func() ([]string, error) {
-		stale := db.staleLocked(o.id, keep)
+		stale := db.staleLocked(o.id, o.source, keep)
 		if o.maxNew == nil {
 			return stale, nil
 		}
@@ -162,20 +165,26 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 
 // staleLocked lists what is stored for an earlier version of the file id and
 // is not being written again. Only passages that ZENITH cut from a file count:
-// a caller's own "id#..." documents stay. Caller holds db.mu.
-func (db *DB) staleLocked(id string, keep map[string]bool) []string {
+// a caller's own "id#..." documents stay. source is what this file is being
+// indexed as. Caller holds db.mu exclusively.
+func (db *DB) staleLocked(id, source string, keep map[string]bool) []string {
 	var stale []string
-	for _, doc := range documentIDs(db.engine.IDsWithPrefix(id+"#"), id+"#") {
+	owned := db.ownedLocked(id)
+	for doc := range owned {
 		if keep[doc] {
+			continue
+		}
+		stored := db.storedIDs(doc)
+		if len(stored) == 0 {
+			delete(owned, doc) // deleted since it was recorded
 			continue
 		}
 		attrs := db.engine.GetAttrs(doc)
 		if _, whole := db.engine.GetText(doc); !whole {
 			attrs = db.engine.GetAttrs(chunkid.Part(doc, 0))
 		}
-		// ref.Doc: "a#b#c0" belongs to the file "a#b", not to "a".
-		if ref, ok := fileChunk(doc, attrs); ok && ref.Doc == id {
-			stale = append(stale, db.storedIDs(doc)...)
+		if cutByAddFile(attrs, source) {
+			stale = append(stale, stored...)
 		}
 	}
 	// An image with no readable text is stored under the file's id itself.
@@ -184,6 +193,19 @@ func (db *DB) staleLocked(id string, keep map[string]bool) []string {
 	}
 	slices.Sort(stale)
 	return stale
+}
+
+// cutByAddFile reports whether attrs are those of a passage cut from a file.
+// "source" alone is not enough, as callers use that name themselves; passages
+// stored before positions were recorded carry the file's own path there.
+func cutByAddFile(attrs index.Attrs, source string) bool {
+	for _, name := range []string{"_start", "_chunk", "_page", "_image", "_source"} {
+		if _, has := attrs[name]; has {
+			return true
+		}
+	}
+	at, has := attrs["source"]
+	return has && at.S == source
 }
 
 // fileSplitter cuts files to the size the embedding model reads.
