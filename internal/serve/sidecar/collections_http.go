@@ -442,13 +442,14 @@ func firstSpans(ana *analysis.StandardAnalyzer, text string) map[string]span {
 // retrieveCollection serves POST /v1/collections/{id}/retrieve: the best
 // passages for a question, de-duplicated, packed into a token budget and
 // numbered, ready to paste into a prompt. Body: {"query", "max_tokens",
-// "diversity", "filter"}.
+// "diversity", "min_relevance", "filter"}.
 func (s *Server) retrieveCollection(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {
 		Query     string          `json:"query"`
 		MaxTokens int             `json:"max_tokens"`
 		Diversity float64         `json:"diversity"`
+		MinRel    float64         `json:"min_relevance"` // as in MCP: 0 = 0.3, -1 keeps all
 		Filter    json.RawMessage `json:"filter"`
 	}
 	if !decodeCol(w, r, &req) {
@@ -468,7 +469,7 @@ func (s *Server) retrieveCollection(w http.ResponseWriter, r *http.Request) {
 		opts = append(opts, zenith.WithFilter(f))
 	}
 	pc, err := s.cfg.Collections.Retrieve(r.Context(), id, req.Query,
-		zenith.RetrieveOptions{MaxTokens: req.MaxTokens, Diversity: req.Diversity}, opts...)
+		zenith.RetrieveOptions{MaxTokens: req.MaxTokens, Diversity: req.Diversity, MinRelevance: req.MinRel}, opts...)
 	if err != nil {
 		s.colErr(w, err)
 		return
