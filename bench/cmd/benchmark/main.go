@@ -19,7 +19,7 @@ import (
 
 	"github.com/shramanb113/ZENITH/bench/internal/corpus"
 	"github.com/shramanb113/ZENITH/bench/internal/engines"
-	"github.com/shramanb113/ZENITH/bench/internal/serve/metrics"
+	"github.com/shramanb113/ZENITH/bench/internal/metrics"
 	"github.com/shramanb113/ZENITH/bench/internal/queryset"
 	"github.com/shramanb113/ZENITH/bench/internal/report"
 	"github.com/shramanb113/ZENITH/bench/internal/sysinfo"
