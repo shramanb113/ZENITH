@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -408,6 +409,10 @@ func (db *DB) addDocs(ctx context.Context, docs map[string]string, attrs map[str
 		}
 		batch = append(batch, index.BatchDoc{ID: id, Text: sanitiseText(text), Attrs: attrs[id]})
 	}
+	// Map order is random, and a quantized model's output for one text depends
+	// on the others in its batch: sort so that the same documents always embed,
+	// and therefore rank, the same way.
+	slices.SortFunc(batch, func(a, b index.BatchDoc) int { return strings.Compare(a.ID, b.ID) })
 
 	db.mu.Lock()
 	defer db.mu.Unlock()
