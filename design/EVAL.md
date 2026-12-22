@@ -146,3 +146,14 @@ Book sets after: identical to the baseline, except precision@3 on the Linux guid
 `Retrieve` still scores below `Search` on both public sets. It returns passages within a token
 budget after trimming, filtering by relevance and diversifying; which of those costs the most has
 not been measured.
+
+## Phase 2 baseline
+
+Commit `c89c86e` is the baseline for Phase 2: the last state before documents are cut into
+passages the model can read whole. Compare later runs against a build of that commit.
+
+`-code DIR` scores a code collection (`snapshots/<id>/`, `queries.jsonl`, `qrels/`) by file:
+
+```bash
+cd bench && go run ./cmd/retrieval -code .cache/code/<name> -split dev -config hybrid,retrieve -out code.json
+```

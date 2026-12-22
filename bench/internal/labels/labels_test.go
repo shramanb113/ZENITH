@@ -9,15 +9,15 @@ import (
 
 func TestFixedIssues(t *testing.T) {
 	for msg, want := range map[string][]int{
-		"Fixes #12":                    {12},
-		"closes #3, #4":                {3, 4},
-		"Resolved: #7 and #8":          {7, 8},
-		"fix #1\n\nalso closes #2":     {1, 2},
-		"Fixes #5, fixes #5":           {5},
-		"see #9":                       nil,
-		"fixes other/repo#5":           nil,
-		"prefixes #10 are not a fix":   nil,
-		"This fixes the bug in #11":    nil,
+		"Fixes #12":                  {12},
+		"closes #3, #4":              {3, 4},
+		"Resolved: #7 and #8":        {7, 8},
+		"fix #1\n\nalso closes #2":   {1, 2},
+		"Fixes #5, fixes #5":         {5},
+		"see #9":                     nil,
+		"fixes other/repo#5":         nil,
+		"prefixes #10 are not a fix": nil,
+		"This fixes the bug in #11":  nil,
 	} {
 		if got := FixedIssues(msg); !reflect.DeepEqual(got, want) {
 			t.Errorf("FixedIssues(%q) = %v, want %v", msg, got, want)
