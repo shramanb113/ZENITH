@@ -479,7 +479,7 @@ Every document mutation (`index`, `watch`, `serve`, `txn add/remove`) is durably
 | BM25 + TF-IDF scoring | Active | |
 | Edge n-gram prefix search | Active | |
 | Phonetic matching (Soundex) | Active | |
-| Synonym expansion | Active | |
+| Synonym expansion | Active for `--synonyms` files | the built-in English table is off by default |
 | FST term dictionary | Active | Rebuilt after every flush |
 | RRF hybrid ranking | Active | |
 | ONNX embedder (embedded, in-process) | Active | gte-small (default) / all-MiniLM-L6-v2 / bge-small-en-v1.5, int8, CGo |
@@ -517,7 +517,7 @@ Pebble survives in exactly one place: the embedding cache (`<db>.embcache`), whi
 
 ## Search Pipeline
 
-**Lexical:** inverted index with BM25 and TF-IDF scoring, Porter2 stemming, edge n-grams, phonetic matching (Soundex), synonym expansion.
+**Lexical:** inverted index with BM25 and TF-IDF scoring, Porter2 stemming, edge n-grams, phonetic matching (Soundex), synonym expansion (your own `--synonyms` file; the built-in table is off by default).
 
 **Fuzzy:** a Levenshtein automaton walking the FST (cost proportional to the matches, not the vocabulary). The allowed edit distance scales with word length — 2–3 letter words match exactly, 4–5 letters tolerate one edit, longer words two (`FuzzyMaxDist`, `FuzzyByLength` in `internal/core/config/config.go`). A fixed distance of 2 on every word made short words match hundreds of unrelated terms; on MS MARCO the length rule (with a cap on very common prefixes) cut median lexical latency from 201 ms to 43 ms with Recall@10 unchanged (0.830) and typo-query recall no worse (0.550 → 0.553).
 
