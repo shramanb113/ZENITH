@@ -30,7 +30,7 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-latest, goos: linux, goarch: amd64, ext: "" }
-          - { os: macos-latest, goos: darwin, goarch: arm64, ext: "" }
+          - { os: macos-26, goos: darwin, goarch: arm64, ext: "" }
           # macos-13 (the old free Intel image) can't run Node24, which every
           # JS-based action now requires since GitHub removed Node20 on
           # 2026-09-23 — that silently stalled this leg. There's no rolling
@@ -40,9 +40,9 @@ jobs:
           - { os: macos-26-intel, goos: darwin, goarch: amd64, ext: "" }
           - { os: windows-latest, goos: windows, goarch: amd64, ext: ".exe" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
@@ -100,7 +100,7 @@ jobs:
             tar -czf "../${name}.tar.gz" "zenith${{ matrix.ext }}" -C .. LICENSE README.md
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: full-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
@@ -111,9 +111,9 @@ jobs:
     name: lexical (no CGo) / all platforms
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
@@ -150,7 +150,7 @@ jobs:
           cat doctor.json
           grep -A1 '"name": "embedder"' doctor.json | grep -q '"status": "warn"'
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: lexical
           path: out/*
@@ -161,7 +161,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
