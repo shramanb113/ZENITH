@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -44,18 +45,20 @@ var ErrUnsupported = fmt.Errorf("extractor: unsupported file type")
 // accepted; binary/media formats are rejected so that Remove events for image,
 // archive, or other binary files are silently ignored by the Watcher.
 func SupportedExt(ext string) bool {
-	switch strings.ToLower(ext) {
-	case ".txt", ".md", ".log", ".csv",
-		".json", ".yaml", ".yml",
-		".go",
-		".py", ".ts", ".js", ".jsx", ".tsx", ".rs", ".java", ".c", ".cpp", ".h",
-		".html", ".htm",
-		".pdf",
-		".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".tif":
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(supportedExts, strings.ToLower(ext))
+}
+
+// SupportedExts lists the extensions SupportedExt accepts.
+func SupportedExts() []string { return slices.Clone(supportedExts) }
+
+var supportedExts = []string{
+	".txt", ".md", ".log", ".csv",
+	".json", ".yaml", ".yml",
+	".go",
+	".py", ".ts", ".js", ".jsx", ".tsx", ".rs", ".java", ".c", ".cpp", ".h",
+	".html", ".htm",
+	".pdf",
+	".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".tif",
 }
 
 // ─── Implementations ─────────────────────────────────────────────────────────

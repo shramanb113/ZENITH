@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/shramanb113/ZENITH/internal/core/chunkid"
 )
 
 // Store is the part of an index a sweep needs.
@@ -53,14 +55,8 @@ func SourceOf(id string, exists func(string) bool) (source string, found bool) {
 // missingSource names the vanished file for reporting: the id with its chunk
 // suffix removed.
 func missingSource(id string) string {
-	for i := 0; i < len(id); i++ {
-		if id[i] != '#' {
-			continue
-		}
-		rest := id[i+1:]
-		if strings.HasPrefix(rest, "ocr") || (len(rest) > 1 && rest[0] == 'p' && rest[1] >= '0' && rest[1] <= '9') {
-			return id[:i]
-		}
+	if ref, ok := chunkid.Parse(id); ok {
+		return ref.Doc
 	}
 	return id
 }

@@ -151,7 +151,7 @@ func TestFileIndexer_ReindexDropsChunksOfTheEarlierVersion(t *testing.T) {
 		t.Fatalf("Index = %d, %v", n, err)
 	}
 	// An earlier, longer version left a chunk the new extraction does not have.
-	if err := db.Add(ctx, "m#p99#c0", "ghost page from an older version"); err != nil {
+	if err := db.AddWithAttrs(ctx, "m#p99#c0", "ghost page from an older version", zenith.Attrs{"_page": 99, "source": "m"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fi.Index(ctx, "m", filepath.Join(root, "m.pdf"), nil); err != nil {
@@ -162,5 +162,52 @@ func TestFileIndexer_ReindexDropsChunksOfTheEarlierVersion(t *testing.T) {
 	}
 	if got := len(db.IDs("m#")); got != n {
 		t.Fatalf("index holds %d chunks of m, want %d", got, n)
+	}
+}
+
+// filesSpy records what the indexer asks of its store.
+type filesSpy struct {
+	*zenith.DB
+	calls int
+}
+
+func (s *filesSpy) AddFile(ctx context.Context, path string, opts ...zenith.FileOption) (int, error) {
+	s.calls++
+	return s.DB.AddFile(ctx, path, opts...)
+}
+
+func TestFileIndexer_UsesAddFile(t *testing.T) {
+	db, err := zenith.Open(":memory:", zenith.WithBM25Only())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root := t.TempDir()
+	data, err := os.ReadFile("../../ingest/pdf/testdata/multipage.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "m.pdf"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spy := &filesSpy{DB: db}
+	fi, err := server.NewFileIndexer(spy, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	n, err := fi.Index(ctx, "m", filepath.Join(root, "m.pdf"), map[string]any{"tenant": "acme"})
+	if err != nil || n == 0 || spy.calls != 1 {
+		t.Fatalf("Index = %d, %v, %d AddFile calls", n, err, spy.calls)
+	}
+	a, err := db.GetAttrs("m#p1#c0")
+	if err != nil || a["tenant"] != "acme" || a["source"] != "m" {
+		t.Fatalf("attrs %v, %v", a, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "notes.txt"), []byte("plain"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fi.Index(ctx, "n", filepath.Join(root, "notes.txt"), nil); err == nil {
+		t.Fatal("IndexPDF must refuse a file that is not a PDF")
 	}
 }

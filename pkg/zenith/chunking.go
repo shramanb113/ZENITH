@@ -125,7 +125,7 @@ func (db *DB) storedIDs(id string) []string {
 type commitOptions struct {
 	atomic bool
 	embeds map[string]string // id → what to embed, for documents stored whole
-	drop   func() []string   // further stored ids to delete, read under db.mu
+	drop   func() ([]string, error) // further stored ids to delete, read under db.mu
 }
 
 // planLocked decides what storing d means: its passages, and the passages of
@@ -197,7 +197,11 @@ func (db *DB) commit(ctx context.Context, docs []index.BatchDoc, o commitOptions
 		}
 	}
 	if o.drop != nil {
-		if dels := o.drop(); len(dels) > 0 {
+		dels, err := o.drop()
+		if err != nil {
+			return err
+		}
+		if len(dels) > 0 {
 			writes = append(writes, docWrite{dels: dels})
 		}
 	}
@@ -355,4 +359,15 @@ func (db *DB) joinParts(id string) (string, bool, error) {
 // removeLocked deletes stored ids as one log entry.
 func (db *DB) removeLocked(ctx context.Context, ids []string) error {
 	return db.writeLocked(ctx, []docWrite{{dels: ids}}, true)
+}
+
+// Passages reports how many pieces the document id is stored as: 0 if it is not
+// stored, 1 if it is whole, more if it was too long to embed in one.
+func (db *DB) Passages(id string) int {
+	if db == nil || db.closed.Load() {
+		return 0
+	}
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	return len(db.storedIDs(id))
 }

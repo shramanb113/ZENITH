@@ -2,18 +2,20 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
-	"github.com/shramanb113/ZENITH/internal/ingest/files"
+	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/pdf"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
 // FileIndexer is the real PDFIndexer: it reads a PDF from a confined
-// directory and stores every chunk in one atomic transaction, so a PDF is
-// either fully searchable or not there at all.
+// directory and stores it with Store.AddFile, so a PDF is either fully
+// searchable or not there at all.
 type FileIndexer struct {
 	store Store
 	root  string
@@ -33,49 +35,24 @@ func NewFileIndexer(store Store, root string) (*FileIndexer, error) {
 	return &FileIndexer{store: store, root: filepath.Clean(abs)}, nil
 }
 
-// Index stores the PDF's chunks, each carrying attrs plus its position.
+// Index stores the PDF's passages, each carrying attrs plus its position.
+// A PDF with no text stores nothing.
 func (f *FileIndexer) Index(ctx context.Context, docID, filePath string, attrs map[string]any) (int, error) {
 	resolved, err := pdf.ResolveWithinRoot(f.root, filePath)
 	if err != nil {
 		return 0, fmt.Errorf("pdf: %w", err)
 	}
-	extracted, err := files.Extract(resolved, ".pdf", docID, nil)
-	if err != nil {
-		return 0, err
+	if !strings.EqualFold(filepath.Ext(resolved), ".pdf") {
+		return 0, fmt.Errorf("pdf: %q is not a .pdf file", filepath.Base(resolved))
 	}
-	if len(extracted) == 0 {
+	n, err := f.store.AddFile(ctx, resolved, zenith.FileID(docID), zenith.FileSource(docID), zenith.FileAttrs(attrs))
+	if errors.Is(err, crawler.ErrNotIndexable) {
 		return 0, nil
 	}
-	docs := make(map[string]string, len(extracted))
-	docAttrs := make(map[string]zenith.Attrs, len(extracted))
-	for _, d := range extracted {
-		docs[d.ID] = d.Text
-		merged := make(zenith.Attrs, len(attrs)+len(d.Attrs))
-		for k, v := range attrs {
-			merged[k] = v
-		}
-		for k, v := range d.Attrs {
-			merged[k] = v
-		}
-		docAttrs[d.ID] = merged
-	}
-	if err := f.store.AddTransactionWithAttrs(ctx, docs, docAttrs); err != nil {
+	if err != nil {
 		return 0, fmt.Errorf("pdf: index %s: %w", docID, err)
 	}
-	// A shorter version of the file must not leave its old pages searchable.
-	// The new chunks are in first, so a failure here loses nothing.
-	var stale []string
-	for _, id := range f.store.IDs(docID + "#") {
-		if _, kept := docs[id]; !kept {
-			stale = append(stale, id)
-		}
-	}
-	if len(stale) > 0 {
-		if err := f.store.RemoveBatch(ctx, stale); err != nil {
-			return len(docs), fmt.Errorf("pdf: remove old chunks of %s: %w", docID, err)
-		}
-	}
-	return len(docs), nil
+	return n, nil
 }
 
 func mkdirAll(p string) error { return os.MkdirAll(p, 0o755) }

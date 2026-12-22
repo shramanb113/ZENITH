@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/shramanb113/ZENITH/internal/core/chunkid"
 	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
 )
 
@@ -20,6 +21,7 @@ func writeFile(t *testing.T, path, text string) {
 	}
 }
 
+// searchIDs is the files (or documents) a search finds, whatever passage matched.
 func searchIDs(t *testing.T, term string) map[string]bool {
 	t.Helper()
 	db, _, teardown, err := buildDB()
@@ -33,6 +35,9 @@ func searchIDs(t *testing.T, term string) map[string]bool {
 	}
 	out := map[string]bool{}
 	for _, r := range rs {
+		if ref, ok := chunkid.Parse(r.ID); ok {
+			r.ID = ref.Doc
+		}
 		out[r.ID] = true
 	}
 	return out
@@ -161,5 +166,58 @@ func TestIndex_SkipsUnindexableFilesInsteadOfFailingThem(t *testing.T) {
 		if !strings.Contains(s, "empty") && !strings.Contains(s, "binary") {
 			t.Errorf("a skip must say why, got %q", s)
 		}
+	}
+}
+
+// Text files are stored as passages that know their file, replacing the single
+// document an earlier release stored, and an emptied file loses them.
+func TestIndexDirectory_TextFilesBecomePassages(t *testing.T) {
+	withTestCLIFlags(t)
+	docs := t.TempDir()
+	md, src := filepath.Join(docs, "guide.md"), filepath.Join(docs, "lease.go")
+	writeFile(t, md, "# Guide\n\nzebra stripes are unique\n")
+	writeFile(t, src, "package lease\n\nvar msg = \"zorblax lease revoked\"\n")
+
+	func() {
+		db, _, teardown, err := buildDB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer teardown()
+		if err := db.Add(context.Background(), md, "zebra as one whole document"); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	if s := runIndex(t, docs); s.Indexed != 2 || s.Failed != 0 {
+		t.Fatalf("first run = %+v", s)
+	}
+	if got := searchIDs(t, "zorblax"); !got[src] {
+		t.Fatalf("go string not found as a passage: %v", got)
+	}
+	if got := searchIDs(t, "zebra"); !got[md] {
+		t.Fatalf("old whole document kept: %v", got)
+	}
+	func() {
+		db, _, teardown, err := buildDB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer teardown()
+		if _, found, _ := db.Get(md); found {
+			t.Fatal("the old whole document is still there")
+		}
+		a, err := db.GetAttrs(md + "#c0")
+		if err != nil || a["source"] != md {
+			t.Fatalf("attrs %v, %v", a, err)
+		}
+	}()
+
+	writeFile(t, md, "")
+	if s := runIndex(t, docs); s.Skipped != 1 {
+		t.Fatalf("emptied file = %+v", s)
+	}
+	if got := searchIDs(t, "zebra"); len(got) != 0 {
+		t.Fatalf("emptied file still searchable: %v", got)
 	}
 }

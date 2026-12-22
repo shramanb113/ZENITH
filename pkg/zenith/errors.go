@@ -43,3 +43,7 @@ func IsInvalidInput(err error) bool {
 // DefaultFacetTopK is how many values per field a facet request returns when
 // the caller does not say.
 const DefaultFacetTopK = 10
+
+// ErrUnreadableFile means AddFile could not read the file's contents: it is
+// corrupt, encrypted or not what its name says.
+var ErrUnreadableFile = errors.New("zenith: unreadable file")

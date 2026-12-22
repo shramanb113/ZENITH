@@ -22,6 +22,8 @@ type fileOptions struct {
 	id     string
 	source string
 	attrs  Attrs
+	warn   func(error)
+	maxNew *int
 }
 
 // FileID names the file inside the index. The default is its absolute path.
@@ -33,6 +35,14 @@ func FileID(id string) FileOption { return func(o *fileOptions) { o.id = id } }
 // path by default: use it when the path is a temporary copy of an upload. It
 // also gives the id when FileID is absent.
 func FileSource(name string) FileOption { return func(o *fileOptions) { o.source = name } }
+
+// FileOnWarning is told about a problem that did not stop the file from being
+// added, such as an image whose text could not be read.
+func FileOnWarning(fn func(error)) FileOption { return func(o *fileOptions) { o.warn = fn } }
+
+// FileMaxNew refuses the file with ErrIndexFull when adding it would grow the
+// index by more than n passages. Replacing a file counts only the difference.
+func FileMaxNew(n int) FileOption { return func(o *fileOptions) { o.maxNew = &n } }
 
 // FileAttrs attaches attributes to every passage of the file. AddFile also sets
 // "source" (the file's path) and, for a PDF, "page"; those two cannot be overridden.
@@ -75,17 +85,26 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 	} else if o.id == "" {
 		o.id = o.source
 	}
-	if strings.TrimSpace(o.id) == "" || strings.Contains(o.id, "#") {
-		return 0, fmt.Errorf("zenith: %w: FileID must be non-empty and must not contain '#'", ErrInvalidID)
+	if strings.TrimSpace(o.id) == "" {
+		return 0, fmt.Errorf("zenith: %w: FileID must be non-empty", ErrInvalidID)
+	}
+	if err := validateID(o.id); err != nil {
+		return 0, err
 	}
 
 	ext := strings.ToLower(filepath.Ext(abs))
 	if !files.Supports(ext) {
 		ext = ".txt" // any other file that turns out to be text
 	}
-	passages, err := files.Extract(abs, ext, o.id, db.fileSplitter())
-	if err != nil {
+	passages, ocrErr, err := files.ExtractWithOCRStatus(abs, ext, o.id, db.fileSplitter())
+	if errors.Is(err, crawler.ErrNotIndexable) {
 		return 0, fmt.Errorf("zenith: %s: %w", filepath.Base(abs), err)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("zenith: %s: %w: %w", filepath.Base(abs), ErrUnreadableFile, err)
+	}
+	if ocrErr != nil && o.warn != nil {
+		o.warn(ocrErr)
 	}
 	if len(passages) == 0 {
 		return 0, fmt.Errorf("zenith: %s: %w", filepath.Base(abs), crawler.ErrNotIndexable)
@@ -119,8 +138,21 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 	}
 	slices.SortFunc(batch, func(a, b index.BatchDoc) int { return strings.Compare(a.ID, b.ID) })
 
-	err = db.commit(ctx, batch, commitOptions{atomic: true, embeds: embeds, drop: func() []string {
-		return db.staleLocked(o.id, keep)
+	err = db.commit(ctx, batch, commitOptions{atomic: true, embeds: embeds, drop: func() ([]string, error) {
+		stale := db.staleLocked(o.id, keep)
+		if o.maxNew == nil {
+			return stale, nil
+		}
+		grow := -len(documentIDs(stale, ""))
+		for id := range keep {
+			if len(db.storedIDs(id)) == 0 {
+				grow++
+			}
+		}
+		if grow > *o.maxNew {
+			return nil, ErrIndexFull
+		}
+		return stale, nil
 	}})
 	if err != nil {
 		return 0, err
@@ -141,7 +173,8 @@ func (db *DB) staleLocked(id string, keep map[string]bool) []string {
 		if _, whole := db.engine.GetText(doc); !whole {
 			attrs = db.engine.GetAttrs(chunkid.Part(doc, 0))
 		}
-		if _, ok := fileChunk(doc, attrs); ok {
+		// ref.Doc: "a#b#c0" belongs to the file "a#b", not to "a".
+		if ref, ok := fileChunk(doc, attrs); ok && ref.Doc == id {
 			stale = append(stale, db.storedIDs(doc)...)
 		}
 	}

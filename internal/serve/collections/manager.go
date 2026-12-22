@@ -693,40 +693,6 @@ func (m *Manager) Upsert(ctx context.Context, id string, docs map[string]string,
 	return UpsertResult{Upserted: len(docs), New: newIDs, DocCount: e.meta.DocCount}, nil
 }
 
-// DropStale removes the documents of collection id whose ids start with prefix
-// and are not in keep. Re-ingesting a file calls it after the new chunks are in,
-// so a shorter version does not leave its old chunks searchable.
-func (m *Manager) DropStale(ctx context.Context, id, prefix string, keep map[string]string) (int, error) {
-	e, err := m.acquire(id)
-	if err != nil {
-		return 0, err
-	}
-	defer e.life.RUnlock()
-
-	e.writeMu.Lock()
-	defer e.writeMu.Unlock()
-
-	var stale []string
-	for _, did := range e.db.IDs(prefix) {
-		if _, kept := keep[did]; !kept {
-			stale = append(stale, did)
-		}
-	}
-	if len(stale) == 0 {
-		return 0, nil
-	}
-	if err := e.db.RemoveBatch(ctx, stale); err != nil {
-		return 0, err
-	}
-	e.meta.DocCount -= len(stale)
-	if err := writeMeta(e.dir, e.meta); err != nil {
-		return len(stale), err
-	}
-	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.meta.DocCount))
-	metrics.CollectionDocsDeletedTotal.WithLabelValues(id).Add(float64(len(stale)))
-	return len(stale), nil
-}
-
 // DeleteDoc removes one document from id.
 func (m *Manager) DeleteDoc(ctx context.Context, id, docID string) error {
 	e, err := m.acquire(id)
@@ -980,4 +946,45 @@ func (m *Manager) CloseAll() error {
 
 	registeredRoots.Delete(m.rootKey)
 	return errors.Join(errs...)
+}
+
+// AddFile adds or replaces a file in collection id (see zenith.DB.AddFile).
+// Its passages count towards the collection's document quota; replacing a file
+// counts only the difference.
+func (m *Manager) AddFile(ctx context.Context, id, path string, opts ...zenith.FileOption) (UpsertResult, error) {
+	e, err := m.acquire(id)
+	if err != nil {
+		return UpsertResult{}, err
+	}
+	defer e.life.RUnlock()
+
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+
+	// The count is marked inexact until it is written again, in case of a
+	// crash between the two.
+	oldCount := e.meta.DocCount
+	e.meta.Dirty = true
+	if err := writeMeta(e.dir, e.meta); err != nil {
+		e.meta.Dirty = false
+		return UpsertResult{}, err
+	}
+	before := e.db.Count()
+	n, addErr := e.db.AddFile(ctx, path, append(opts, zenith.FileMaxNew(max(e.meta.MaxDocs-oldCount, 0)))...)
+	grew := e.db.Count() - before
+	e.meta.DocCount = oldCount + grew
+	e.meta.Dirty = false
+	if err := writeMeta(e.dir, e.meta); err != nil && addErr == nil {
+		return UpsertResult{}, err
+	}
+	if errors.Is(addErr, zenith.ErrIndexFull) {
+		return UpsertResult{}, ErrQuota
+	}
+	if addErr != nil {
+		return UpsertResult{}, addErr
+	}
+
+	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.meta.DocCount))
+	metrics.CollectionDocsUpsertedTotal.WithLabelValues(id).Add(float64(n))
+	return UpsertResult{Upserted: n, New: max(grew, 0), DocCount: e.meta.DocCount}, nil
 }

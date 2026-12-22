@@ -6,12 +6,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
-	"github.com/shramanb113/ZENITH/internal/ingest/files"
 	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
@@ -47,55 +47,55 @@ func (d dbIndexer) RemoveByIDPrefix(ctx context.Context, prefix string) (int, er
 	return n, nil
 }
 
-// dbFileIndexer is a crawler.FileIndexer for PDFs and images: it extracts the
-// file's chunks and stores them in one atomic transaction, so a file is either
-// fully indexed or not at all.
+// dbFileIndexer is a crawler.FileIndexer for every supported file: AddFile cuts
+// it into passages and replaces the earlier version in one step.
 type dbFileIndexer struct {
 	db    *zenith.DB
 	attrs zenith.Attrs
 	log   *activitylog.Logger
 }
 
+// ReplacesAtomically tells the watcher not to clear a file before indexing it.
+func (dbFileIndexer) ReplacesAtomically() bool { return true }
+
 func (f dbFileIndexer) Index(ctx context.Context, docID, filePath string) (int, error) {
-	ext := strings.ToLower(filepath.Ext(filePath))
-	extracted, ocrErr, err := files.ExtractWithOCRStatus(filePath, ext, docID, nil)
+	n, err := f.db.AddFile(ctx, filePath, zenith.FileID(docID), zenith.FileAttrs(f.attrs),
+		zenith.FileOnWarning(func(err error) {
+			if f.log != nil {
+				f.log.Log("OCR", fmt.Sprintf("%s: %v (kept filename text only)", filepath.Base(filePath), err))
+			}
+		}))
+	if errors.Is(err, crawler.ErrNotIndexable) {
+		// The file was emptied: nothing else will drop what it used to say.
+		if _, rerr := (dbIndexer{db: f.db}).RemoveByIDPrefix(ctx, docID+"#"); rerr != nil {
+			return 0, rerr
+		}
+		return 0, errors.Unwrap(err)
+	}
 	if err != nil {
-		return 0, err
-	}
-	if ocrErr != nil && f.log != nil {
-		f.log.Log("OCR", fmt.Sprintf("%s: %v (kept filename text only)", filepath.Base(filePath), ocrErr))
-	}
-	if len(extracted) == 0 {
-		return 0, nil
-	}
-	docs := make(map[string]string, len(extracted))
-	attrs := make(map[string]zenith.Attrs, len(extracted))
-	for _, d := range extracted {
-		docs[d.ID] = d.Text
-		merged := make(zenith.Attrs, len(f.attrs)+len(d.Attrs))
-		for k, v := range f.attrs {
-			merged[k] = v
-		}
-		for k, v := range d.Attrs {
-			merged[k] = v
-		}
-		attrs[d.ID] = merged
-	}
-	if err := f.db.AddTransactionWithAttrs(ctx, docs, attrs); err != nil {
 		return 0, fmt.Errorf("index %s: %w", filepath.Base(filePath), err)
 	}
-	if f.log != nil {
-		f.log.Log("FILE", fmt.Sprintf("%s -> %d chunk(s) indexed", filepath.Base(filePath), len(docs)))
+	// An earlier release stored a text file as one document under its path.
+	if _, found, _ := f.db.Get(docID); found {
+		a, err := f.db.GetAttrs(docID)
+		if err != nil {
+			return n, err
+		}
+		if a["_source"] != "filename" {
+			if err := f.db.Delete(ctx, docID); err != nil {
+				return n, fmt.Errorf("index %s: remove its earlier copy: %w", filepath.Base(filePath), err)
+			}
+		}
 	}
-	return len(docs), nil
+	if f.log != nil {
+		f.log.Log("FILE", fmt.Sprintf("%s -> %d passage(s) indexed", filepath.Base(filePath), n))
+	}
+	return n, nil
 }
 
-// fileExts are the extensions handled by dbFileIndexer.
-var fileExts = []string{".pdf", ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".tif"}
-
-// registerFileIndexers wires PDF and image extraction into a watcher.
+// registerFileIndexers wires file ingestion into a watcher.
 func registerFileIndexers(w *crawler.Watcher, fi dbFileIndexer) {
-	for _, ext := range fileExts {
+	for _, ext := range crawler.SupportedExts() {
 		w.RegisterFileIndexer(ext, fi)
 	}
 }

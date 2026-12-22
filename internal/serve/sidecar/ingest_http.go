@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/files"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
@@ -90,51 +91,24 @@ func (s *Server) ingestCollection(w http.ResponseWriter, r *http.Request) {
 		writeColErr(w, http.StatusBadRequest, "invalid_request", "unsupported file type: "+ext)
 		return
 	}
-	extracted, ocrErr, err := files.ExtractWithOCRStatus(tmpPath, ext, docID, nil)
-	if err != nil {
+	start := time.Now()
+	res, err := s.cfg.Collections.AddFile(r.Context(), id, tmpPath,
+		zenith.FileID(docID), zenith.FileSource(header.Filename), zenith.FileAttrs(attrs),
+		zenith.FileOnWarning(func(err error) {
+			s.cfg.Log.Warn("ingest: OCR failed, falling back to filename-only", "collection", id, "doc", docID, "err", err)
+		}))
+	switch {
+	case errors.Is(err, zenith.ErrUnreadableFile):
 		s.cfg.Log.Warn("ingest: could not parse upload", "collection", id, "doc", docID, "err", err)
 		writeColErr(w, http.StatusBadRequest, "invalid_request", "could not read this file: it may be corrupt, encrypted or not a valid "+strings.TrimPrefix(ext, "."))
 		return
-	}
-	if ocrErr != nil {
-		s.cfg.Log.Warn("ingest: OCR failed, falling back to filename-only", "collection", id, "doc", docID, "err", ocrErr)
-	}
-	docs := make(map[string]string, len(extracted))
-	attrsMap := make(map[string]zenith.Attrs)
-	for _, d := range extracted {
-		docs[d.ID] = d.Text
-		if len(attrs) == 0 && len(d.Attrs) == 0 {
-			continue
-		}
-		merged := make(zenith.Attrs, len(attrs)+len(d.Attrs))
-		for k, v := range attrs {
-			merged[k] = v
-		}
-		for k, v := range d.Attrs {
-			merged[k] = v
-		}
-		attrsMap[d.ID] = merged
-	}
-	if len(docs) == 0 {
+	case errors.Is(err, crawler.ErrNotIndexable):
 		writeColErr(w, http.StatusBadRequest, "invalid_request", "no text could be extracted from the file")
 		return
-	}
-	if len(attrsMap) == 0 {
-		attrsMap = nil
-	}
-
-	start := time.Now()
-	res, err := s.cfg.Collections.Upsert(r.Context(), id, docs, attrsMap)
-	if err != nil {
+	case err != nil:
 		s.colErr(w, err)
 		return
 	}
-	if n, err := s.cfg.Collections.DropStale(r.Context(), id, docID+"#", docs); err != nil {
-		s.colErr(w, err)
-		return
-	} else if n > 0 {
-		s.cfg.Log.Info("collection ingest: dropped chunks of the earlier version", "id", id, "doc", docID, "chunks", n)
-	}
-	s.cfg.Log.Info("collection ingest", "id", id, "doc", docID, "chunks", len(docs), "ms", time.Since(start).Milliseconds())
+	s.cfg.Log.Info("collection ingest", "id", id, "doc", docID, "chunks", res.Upserted, "ms", time.Since(start).Milliseconds())
 	writeJSON(w, http.StatusOK, map[string]int{"upserted": res.Upserted, "new": res.New, "doc_count": res.DocCount})
 }

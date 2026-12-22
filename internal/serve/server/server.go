@@ -21,7 +21,7 @@ type Store interface {
 	AddWithAttrs(ctx context.Context, id, text string, attrs zenith.Attrs) error
 	AddTransactionWithAttrs(ctx context.Context, docs map[string]string, attrs map[string]zenith.Attrs) error
 	RemoveBatch(ctx context.Context, ids []string) error
-	IDs(prefix string) []string
+	AddFile(ctx context.Context, path string, opts ...zenith.FileOption) (int, error)
 	Delete(ctx context.Context, id string) error
 	Get(id string) (text string, found bool, err error)
 	GetAttrs(id string) (zenith.Attrs, error)
@@ -248,8 +248,12 @@ func (s *ZenithServer) IndexPDF(
 	if err != nil {
 		slog.Error("PDF indexing failed", "id", req.GetDocumentId(), "path", req.GetFilePath(), "error", err)
 		msg := fmt.Sprintf("pdf indexing failed: %v", err)
+		code := codes.Internal
+		if zenith.IsInvalidInput(err) {
+			code = codes.InvalidArgument
+		}
 		return &zenithproto.IndexPDFResponse{Status: false, Message: msg},
-			status.Error(codes.Internal, msg)
+			status.Error(code, msg)
 	}
 
 	slog.Info("PDF indexed", "id", req.GetDocumentId(), "chunks", count)

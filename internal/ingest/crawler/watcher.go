@@ -357,7 +357,10 @@ func (w *Watcher) indexFile(ctx context.Context, path string) error {
 		// Re-indexing (file modified) can produce fewer chunks than the
 		// previous version had; clear the old ones first so a shrunk file
 		// doesn't leave stale chunks from its earlier, longer content behind.
-		if pr, ok := w.indexer.(PrefixRemover); ok {
+		// One that replaces a file in a single step is not cleared first: a
+		// failure between the two would leave the file unsearchable.
+		atomic, _ := fi.(interface{ ReplacesAtomically() bool })
+		if pr, ok := w.indexer.(PrefixRemover); ok && (atomic == nil || !atomic.ReplacesAtomically()) {
 			if _, err := pr.RemoveByIDPrefix(ctx, chunkIDPrefix(absPath)); err != nil {
 				// Indexing on top of chunks we could not clear would mix two versions of the file.
 				slog.Warn("crawler: clearing old chunks before re-index failed, leaving the file as it was", "path", absPath, "error", err)
