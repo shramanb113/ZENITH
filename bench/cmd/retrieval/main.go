@@ -63,6 +63,7 @@ func run() error {
 	if err := os.MkdirAll(*work, 0o755); err != nil {
 		return err
 	}
+	revision := commit() // before the run: files may be edited while it works
 	rep, err := evalrun.Run(context.Background(), evalrun.Options{
 		Set: set, WorkDir: *work, ModelsDir: *models, Model: *model,
 		Configs: strings.Split(*configs, ","), MaxQueries: *maxQ,
@@ -71,7 +72,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	rep.Commit, rep.Machine = commit(), sysinfo.Collect().String()+", "+os.Getenv("PROCESSOR_IDENTIFIER")
+	rep.Commit, rep.Machine = revision, sysinfo.Collect().String()+", "+os.Getenv("PROCESSOR_IDENTIFIER")
 
 	fmt.Printf("%s/%s  %d docs  %d queries  model %s  commit %s\n%s\n\n", rep.Dataset, rep.Split, rep.Docs,
 		len(rep.Results[0].QueryIDs), rep.Model, rep.Commit, rep.Machine)
