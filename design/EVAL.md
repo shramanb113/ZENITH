@@ -86,3 +86,33 @@ the 0.002 the Phase 1 plan asked for; its other figures for `Search` are within 
 
 Vectors still depend on how documents are grouped into calls: adding them one at a time and adding
 them in one batch do not give bit-identical indexes.
+
+## Question weight sweep
+
+The weight of the semantic list for queries of three or more words. Tuned on splits the tables
+above do not use. Rebuild with `-config q-w2,q-w3,q-w4,q-w6,q-w8` on `-split train` (SciFact,
+809 queries) and `-split dev` (NFCorpus, 324 queries), and by changing `questionVectorWeight`,
+rebuilding the C library and running the book sets.
+
+| weight | SciFact nDCG@10 | SciFact Recall@10 | NFCorpus nDCG@10 | NFCorpus Recall@10 | Database book: first right / P@3 | Linux guide: first right / P@3 |
+|---|---|---|---|---|---|---|
+| 2 | 0.7325 | 0.8555 | 0.3462 | 0.1631 | 78% / 61% | 74% / 65% |
+| 3 | 0.7298 | 0.8479 | 0.3470 | 0.1613 | 80% / 62% | 76% / 68% |
+| 4 | 0.7263 | 0.8433 | 0.3445 | 0.1575 | 83% / 62% | 76% / 69% |
+| 6 | 0.7253 | 0.8412 | 0.3457 | 0.1589 | 85% / 62% | 78% / 68% |
+| **8** | 0.7244 | 0.8385 | 0.3485 | 0.1588 | 87% / 62% | 78% / 68% |
+
+Paired bootstrap, 2 against 8 (95% interval):
+
+| set | nDCG@10 | Recall@10 | MRR@10 |
+|---|---|---|---|
+| SciFact train | +0.0082 [-0.0000, +0.0166] | +0.0170 [+0.0047, +0.0303] | +0.0045 [-0.0055, +0.0146] |
+| NFCorpus dev | -0.0023 [-0.0084, +0.0033] | +0.0043 [-0.0027, +0.0134] | -0.0109 [-0.0247, +0.0021] |
+
+**Kept: 8.** The rule was the smallest worst-case loss against the best value on any set. For 8 that
+is 1.7 points of SciFact recall; for 6, 2 points of first-right on the database book; for 2, 9 points
+of the same. The margin between 8 and 6 is too small to matter.
+
+Read it with two cautions. 8 was first chosen on the two book sets, so their scores favour it. And
+the public sets prefer 2 on recall, which matters more to `Retrieve`, where several passages are
+passed on. Keeping one weight means accepting that.

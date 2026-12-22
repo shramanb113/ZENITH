@@ -188,12 +188,15 @@ func (db *DB) passageRelevance(ctx context.Context, query string, f *index.Filte
 }
 
 // questionVectorWeight is the weight of the semantic result list for a
-// question-like query. A question rarely shares its words with the passage
-// that answers it, so meaning should lead; one or two words are keywords and
-// keep the engine's balance. Measured on two labelled documents (a 590-page
-// book and a 276-slide deck, see demo/eval): the best passage comes first for
-// 87% of the book's questions instead of 76%, and keyword lookups are
-// unchanged.
+// question-like query, in Search and Retrieve alike. A question rarely shares
+// its words with the passage that answers it, so meaning should lead; one or
+// two words are keywords and keep the engine's balance.
+//
+// 8 is the value of {2, 3, 4, 6, 8} with the smallest worst-case loss, and it is
+// a trade, not a win everywhere (design/EVAL.md). On two labelled documents it
+// puts the right passage first most often (87% and 78% of questions, against
+// 78% and 74% at 2). On SciFact's train split it gives up recall@10 that 2
+// keeps (0.8385 against 0.8555).
 const questionVectorWeight = 8
 
 // questionWords is how many words a query needs to count as a question.
