@@ -211,18 +211,19 @@ func cutByAddFile(attrs index.Attrs, source string) bool {
 // fileSplitter cuts files to the size the embedding model reads.
 func (db *DB) fileSplitter() files.Splitter {
 	max, window := db.opts.chunking.MaxTokens, 0
-	if max == 0 {
-		max = defaultChunkTokens
-	}
 	var count chunk.Counter
 	if db.counter != nil {
 		window, count = db.counter.TokenBudget(), db.counter.CountTokens
+	}
+	if max == 0 {
+		max = defaultPartSize(window) // no model: window is 0, so 200
+	}
+	if window > 0 {
 		max = min(max, window)
 	}
 	return func(text string, lang chunk.Lang, path string) []chunk.Chunk {
 		return chunk.Split(text, chunk.Options{
 			MaxTokens: max, Window: window, Count: count, Lang: lang, Path: path,
-			NoContext: db.opts.chunking.NoContext,
 		})
 	}
 }

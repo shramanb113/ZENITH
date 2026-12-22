@@ -58,3 +58,16 @@ Not changed, with reasons:
   lower the first-result rate on others. The size is chosen on dev recall.
 
 Untried: judge Relevance on the best sentence of the leading passages.
+
+## Phase 2 passage-size arms that did not win
+
+Numbers are in `EVAL.md`, "After Phase 2".
+
+- **128 tokens:** the same recall as 200 and 400 with twice the index of 400.
+- **Embedding passages without their path and heading:** code recall@10 fell 0.061
+  [-0.092, -0.032]. The `ChunkOptions.NoContext` knob was removed. It did help one slide
+  deck (Linux paraphrases 2 → 3 of 10), so a shorter prefix is worth trying.
+- **200 tokens, window 256:** tied with 400/512 on code dev, behind it on code test, and it lost
+  recall on NFCorpus `Retrieve` and on the Linux guide.
+- **Whole documents, window 512:** not rejected on quality (see `EVAL.md`). It is not the
+  default because a file longer than 512 tokens is cut off and cannot be cited by passage.

@@ -234,7 +234,7 @@ The zero-argument happy path uses the embedded ONNX model automatically. Functio
 
 ### Long documents and files
 
-The embedding model reads about 256 tokens. A longer document is cut into passages that each fit, so that search covers all of it.
+gte-small reads up to 512 tokens. A longer document is cut into passages of up to 400 tokens (200 for a model with a shorter window), so that search covers all of it.
 
 - `Add`, `AddBatch` and the other add calls keep your id. `Get` returns the whole text, `Search` returns one result per document, and `Count` counts documents. `Result.Chunks` says where the matching passage sits (byte offsets, lines, heading).
 - `AddFile` adds a PDF, text file or image as passages with ids such as `notes.md#c2` or `manual.pdf#p3#c1`. Adding the same file again replaces it in one step.

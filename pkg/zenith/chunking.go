@@ -18,14 +18,27 @@ import (
 // cannot use "||" in an id, so parts never collide with their documents, and
 // every method that takes or returns a document id deals in the caller's id.
 
-// defaultChunkTokens is the size a long document is cut to.
-const defaultChunkTokens = 200
+// The default model reads defaultWindow tokens and a long document is cut into
+// parts of wideChunkTokens; a model with a shorter window gets
+// defaultChunkTokens. Measured on restic code search (design/EVAL.md).
+const (
+	defaultWindow      = 512
+	wideChunkTokens    = 400
+	defaultChunkTokens = 200
+)
+
+// defaultPartSize is the part size for a model that reads budget tokens.
+func defaultPartSize(budget int) int {
+	if budget >= wideChunkTokens {
+		return wideChunkTokens
+	}
+	return defaultChunkTokens
+}
 
 // ChunkOptions controls how a document too long for the embedding model is cut.
 type ChunkOptions struct {
-	MaxTokens int  // tokens per part; 0 = 200, never more than the model reads
-	Window    int  // tokens the model reads; 0 = its default. Experimental.
-	NoContext bool // embed parts without their heading. Experimental.
+	MaxTokens int  // tokens per part; 0 = 400, or 200 for a model that reads fewer; never more than it reads
+	Window    int  // tokens the model reads; 0 = 512 for gte-small, else the model's own. Experimental.
 	Disabled  bool // store every document whole, however long
 }
 
@@ -72,7 +85,7 @@ func (db *DB) split(d index.BatchDoc) (puts []index.BatchDoc, embed []string) {
 	budget := db.counter.TokenBudget()
 	max := db.opts.chunking.MaxTokens
 	if max == 0 {
-		max = defaultChunkTokens
+		max = defaultPartSize(budget)
 	}
 	lang := chunk.LangOf(d.ID)
 	if lang == chunk.Prose {
@@ -80,7 +93,7 @@ func (db *DB) split(d index.BatchDoc) (puts []index.BatchDoc, embed []string) {
 	}
 	for i, c := range chunk.Split(d.Text, chunk.Options{
 		MaxTokens: min(max, budget), Window: budget, Count: db.counter.CountTokens,
-		Lang: lang, NoContext: db.opts.chunking.NoContext,
+		Lang: lang,
 	}) {
 		attrs := make(index.Attrs, len(d.Attrs)+len(positionAttrs))
 		for k, v := range d.Attrs {

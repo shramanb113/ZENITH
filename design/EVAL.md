@@ -157,3 +157,76 @@ passages the model can read whole. Compare later runs against a build of that co
 ```bash
 cd bench && go run ./cmd/retrieval -code .cache/code/<name> -split dev -config hybrid,retrieve -out code.json
 ```
+
+## After Phase 2: long documents are cut into passages
+
+Measured 2026-12-23 against the baseline `c89c86e`. The default is **400 tokens per passage with a
+512-token window** for gte-small. A model that reads fewer than 400 tokens gets 200.
+
+### Choosing the size (restic code search)
+
+522 queries from closed restic issues; the answers are the files the fixing commit changed.
+Each query runs on the release before its fix (329 dev, 193 test). A model checked 50 sampled
+labels: 46 right, 3 partial, 1 wrong (`bench/labels/restic/CHECK.md`). All rows are shipped `Search`.
+
+```bash
+cd bench && go run ./cmd/retrieval -code <snapshots> -split dev -config hybrid -out c400.json -chunk-tokens 400 -window 512
+```
+
+| dev arm | nDCG@10 | Recall@10 | MRR@10 | p50 / p95 / p99 ms | index s | MB |
+|---|---|---|---|---|---|---|
+| baseline (whole documents, 256) | 0.1191 | 0.1969 | 0.1176 | 31 / 49 / 77 | 153 | 13.4 |
+| 200 tokens, window 256 | 0.2597 | 0.3802 | 0.2570 | 37 / 41 / 45 | 617 | 38.2 |
+| 128 tokens, window 256 | 0.2504 | 0.3814 | 0.2426 | 42 / 82 / 146 | 687 | 52.8 |
+| **400 tokens, window 512** | 0.2594 | **0.3837** | 0.2582 | 56 / 81 / 102 | 717 | 25.7 |
+| whole documents, window 512 | 0.2930 | 0.3792 | 0.3237 | 55 / 118 / 200 | 179 | 14.1 |
+| 200 tokens, no context prefix | 0.1905 | 0.3193 | 0.1712 | 41 / 65 / 129 | 528 | 38.2 |
+
+Timings are indicative: other work ran on the machine during some arms.
+
+The arm with the highest dev Recall@10 was 400/512. On dev it is not distinguishable from
+200/256 (recall +0.0035 [-0.018, +0.025]). On test:
+
+| test | nDCG@10 | Recall@10 |
+|---|---|---|
+| baseline | 0.1152 | 0.2047 |
+| 200 tokens, window 256 | 0.2369 | 0.3658 |
+| 400 tokens, window 512 | 0.2556 | 0.4052 |
+
+400/512 against the baseline: nDCG@10 +0.140 [+0.106, +0.176], Recall@10 +0.201 [+0.144, +0.258].
+Against 200/256: Recall@10 +0.039 [+0.006, +0.076]. The 200/256 test run was added after the
+first test result, to compare the two sizes on the same queries.
+
+Keeping files whole with a 512 window matches 400/512 on dev recall, ranks better
+(nDCG@10 +0.033 [+0.013, +0.054] over 200/256) and indexes about four times faster. It was not
+run on test. It is worth measuring again before Phase 3 settles the code path.
+
+### Acceptance: no loss on prose, gain on code
+
+400/512 against the baseline, BEIR `test`:
+
+| set | config | nDCG@10 | Recall@10 | change in Recall@10 |
+|---|---|---|---|---|
+| SciFact | `Search` | 0.7287 → 0.7322 | 0.8412 → 0.8462 | +0.0050 [-0.012, +0.023] |
+| SciFact | `Retrieve` | 0.6962 → 0.7209 | 0.7854 → 0.8239 | +0.0385 [+0.015, +0.065] |
+| NFCorpus | `Search` | 0.3618 → 0.3603 | 0.1764 → 0.1772 | +0.0008 [-0.008, +0.011] |
+| NFCorpus | `Retrieve` | 0.3181 → 0.3156 | 0.1462 → 0.1450 | -0.0012 [-0.007, +0.007] |
+
+No interval is entirely below zero, so the rule passes. Keyword search is unchanged.
+
+200/256 failed that rule: NFCorpus `Retrieve` Recall@10 -0.0081 [-0.017, -0.001]. On the dev
+split most of the loss was already in `Search`: ranking passages instead of documents.
+
+The code set from this repository (29 queries, `Retrieve`): Recall@10 0.517 → 0.690
+(+0.172 [+0.034, +0.310]); indexing 55 s → 258 s.
+
+Book sets (threshold 0.5), baseline → 200/256 → 400/512:
+
+| set | answered | top-1 | rejected | paraphrases shown |
+|---|---|---|---|---|
+| Database Internals | 54/54 → 53/54 → 54/54 | 47 → 47 → 46 | 28 → 27 → 28 of 30 | 9 → 8 → 9 of 10 |
+| Linux Basics | 46/46 → 44/46 → 46/46 | 36 → 36 → 36 | 27 → 28 → 27 of 30 | 5 → 2 → 5 of 10 |
+
+On short slides the context prefix (the last four path components) lowers the relevance score,
+and many short passages raise the noise floor the score is measured against. Longer passages
+remove most of the second effect. The first remains.

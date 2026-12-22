@@ -38,6 +38,7 @@ import (
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
+	"github.com/shramanb113/ZENITH/internal/ai/modelspec"
 	"github.com/shramanb113/ZENITH/internal/core/ranking"
 	"github.com/shramanb113/ZENITH/internal/core/relevance"
 	"github.com/shramanb113/ZENITH/internal/ai/reranker"
@@ -1180,8 +1181,12 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 	return embedding.NewDeterministicEmbedder(384), nil
 }
 
-// withWindow applies ChunkOptions.Window; 0 keeps the model's own.
+// withWindow applies ChunkOptions.Window; 0 is defaultWindow for the default
+// model, the only one it was measured on, and the model's own otherwise.
 func withWindow(e *localembedder.Embedder, window int) (*localembedder.Embedder, error) {
+	if window == 0 && e.Spec().ID == modelspec.DefaultID {
+		window = defaultWindow
+	}
 	if window == 0 {
 		return e, nil
 	}
