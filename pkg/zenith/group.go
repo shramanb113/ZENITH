@@ -2,6 +2,7 @@ package zenith
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
 )
@@ -45,6 +46,24 @@ func FuseByDocument(k KeywordAggregate) SearchOption {
 // Experimental.
 func GroupFiles() SearchOption {
 	return func(o *searchOptions) { o.byDocument, o.groupFiles = true, true }
+}
+
+// WithMinMaxFusion fuses the keyword and vector lists by their min-max
+// normalised scores, alpha*vector + (1-alpha)*keyword, instead of by rank. The
+// vector and RRF weights then have no effect, and a document holding one of the
+// query's identifiers (WithIdentBoost, any weight) gets 1 added to its keyword
+// score. An alpha outside 0 to 1 makes Search return an error wrapping
+// ErrInvalidOption.
+//
+// Experimental.
+func WithMinMaxFusion(alpha float64) SearchOption {
+	return func(o *searchOptions) {
+		if !(alpha >= 0 && alpha <= 1) {
+			o.setErr(fmt.Errorf("%w: WithMinMaxFusion(%v)", ErrInvalidOption, alpha))
+			return
+		}
+		o.weights.Fusion = "minmax:" + strconv.FormatFloat(alpha, 'g', -1, 64)
+	}
 }
 
 // rankingWeights are the weights one query is ranked with.

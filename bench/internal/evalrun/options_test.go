@@ -44,7 +44,7 @@ func TestParseOptions_Flags(t *testing.T) {
 	if len(rec) != 10 || rec["min-relevance"] != "0.2" || rec["fusion"] != "minmax:0.5" || rec["group-files"] != "true" || rec["sentence-relevance"] != "8" {
 		t.Errorf("recorded = %v", rec)
 	}
-	for _, bad := range []string{"-fusion nope", "-fusion minmax:x", "-fusion minmax:"} {
+	for _, bad := range []string{"-fusion nope", "-fusion minmax:x", "-fusion minmax:", "-fusion minmax:2", "-fusion minmax:NaN"} {
 		if _, err := ParseOptions(strings.Fields(bad)); err == nil {
 			t.Errorf("%s accepted", bad)
 		}
@@ -128,13 +128,33 @@ func TestKnobs_Grouping(t *testing.T) {
 	}
 }
 
+// -fusion reaches the library, and is refused beside a config whose vector
+// weight it would ignore.
+func TestKnobs_Fusion(t *testing.T) {
+	k := Knobs{Fusion: "minmax:0.3"}
+	if n := len(k.searchOptions()); n != 1 {
+		t.Errorf("%d search options, want 1", n)
+	}
+	if err := k.check([]config{{name: "hybrid"}, {name: "retrieve", retrieve: true}}); err != nil {
+		t.Errorf("fusion refused: %v", err)
+	}
+	for _, name := range []string{"dense", "hybrid-w2", "q-w4"} {
+		c, err := parseConfig(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := k.check([]config{c}); err == nil || !strings.Contains(err.Error(), "-fusion") {
+			t.Errorf("%s with -fusion: err = %v", name, err)
+		}
+	}
+}
+
 // A knob nothing reads must stop the run, or an arm would report the shipped
 // numbers under the knob's name.
 func TestKnobs_UnwiredFailsLoudly(t *testing.T) {
 	all := []config{{name: "retrieve", retrieve: true}, {name: "rerank", rerank: true}}
 	for name, k := range map[string]Knobs{
 		"-sentence-relevance": {SentenceRelevance: -1},
-		"-fusion":             {Fusion: "minmax:0.5"},
 		"-rerank-depth":       {RerankDepth: 10},
 		"-rerank-blend":       {RerankBlend: 1},
 		"-path-parts":         {PathParts: 2},

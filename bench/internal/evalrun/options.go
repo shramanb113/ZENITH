@@ -21,7 +21,7 @@ type Knobs struct {
 	Group             string  // FuseByDocument: "max" or "sum"; "" = per passage
 	GroupFiles        bool    // GroupFiles
 	CandidateDocs     bool    // report the distinct documents in Search's candidate list
-	Fusion            string  // "" (rrf) or "minmax:A"; not wired
+	Fusion            string  // "" (rrf) or "minmax:A" (WithMinMaxFusion)
 	IdentBoost        float64 // WithIdentBoost
 	Reranker          string  // cross-encoder id of the rerank config
 	RerankDepth       int     // not wired
@@ -53,9 +53,8 @@ func BindKnobs(fs *flag.FlagSet, k *Knobs) {
 			k.Fusion = ""
 			return nil
 		}
-		a, ok := strings.CutPrefix(s, "minmax:")
-		if _, err := strconv.ParseFloat(a, 64); !ok || err != nil {
-			return fmt.Errorf("want rrf or minmax:<number>")
+		if _, ok := minMaxAlpha(s); !ok {
+			return fmt.Errorf("want rrf or minmax:<0 to 1>")
 		}
 		k.Fusion = s
 		return nil
@@ -70,6 +69,16 @@ func BindKnobs(fs *flag.FlagSet, k *Knobs) {
 	fs.IntVar(&k.PassageWords, "passage-words", 0, "words Retrieve keeps of a passage (0 = as shipped, negative = all)")
 	fs.IntVar(&k.MaxTokens, "max-tokens", 0, "Retrieve's token budget (0 = 2000)")
 	fs.IntVar(&k.Candidates, "candidates", 0, "search hits Retrieve considers (0 = as shipped)")
+}
+
+// minMaxAlpha reads the alpha of -fusion minmax:A.
+func minMaxAlpha(s string) (float64, bool) {
+	a, ok := strings.CutPrefix(s, "minmax:")
+	if !ok {
+		return 0, false
+	}
+	alpha, err := strconv.ParseFloat(a, 64)
+	return alpha, err == nil && alpha >= 0 && alpha <= 1
 }
 
 // ParseOptions reads the knob flags from args.
@@ -89,7 +98,6 @@ func (k Knobs) check(configs []config) error {
 		set  bool
 	}{
 		{"-sentence-relevance", k.SentenceRelevance != 0},
-		{"-fusion", k.Fusion != ""},
 		{"-rerank-depth", k.RerankDepth != 0},
 		{"-rerank-blend", k.RerankBlend != 0},
 		{"-path-parts", k.PathParts != 0},
@@ -117,6 +125,9 @@ func (k Knobs) check(configs []config) error {
 		if u.set && !slices.ContainsFunc(configs, func(c config) bool { return c.retrieve }) {
 			return fmt.Errorf("%s needs the retrieve or longfact config", u.flag)
 		}
+	}
+	if k.Fusion != "" && slices.ContainsFunc(configs, func(c config) bool { return c.vector != 0 }) {
+		return fmt.Errorf("-fusion ignores the vector weight, which the dense, hybrid-wN and q-wN configs set")
 	}
 	if k.CandidateDocs && !slices.ContainsFunc(configs, func(c config) bool { return !c.retrieve }) {
 		return fmt.Errorf("-candidate-docs needs a Search config")
@@ -165,6 +176,9 @@ func (k Knobs) searchOptions() []zenith.SearchOption {
 		opts = append(opts, zenith.FuseByDocument(zenith.KeywordBest))
 	case "sum":
 		opts = append(opts, zenith.FuseByDocument(zenith.KeywordSum))
+	}
+	if alpha, ok := minMaxAlpha(k.Fusion); ok {
+		opts = append(opts, zenith.WithMinMaxFusion(alpha))
 	}
 	if k.GroupFiles {
 		opts = append(opts, zenith.GroupFiles())

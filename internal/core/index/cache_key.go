@@ -66,6 +66,7 @@ func bucketKey(namespace string, writeGen uint64, specJSON []byte, w Weights, ep
 	h.Write(wBuf[:])
 	writeField(h, []byte(w.GroupTag))
 	h.Write([]byte{byte(w.GroupAgg)})
+	writeField(h, []byte(w.Fusion))
 	writeField(h, []byte(epoch))
 	return hex.EncodeToString(h.Sum(nil))
 }

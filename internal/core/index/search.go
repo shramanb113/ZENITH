@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -112,6 +113,10 @@ type Weights struct {
 	Group    GroupFunc
 	GroupTag string
 	GroupAgg Aggregate
+	// Fusion picks how the lists are fused: "" is reciprocal rank fusion,
+	// "minmax:A" adds min-max normalised scores with weight A on the vector
+	// side (Vector and RRF are then unused). Experimental.
+	Fusion string
 }
 
 // ErrInvalidWeights is returned for a Weights override holding a NaN,
@@ -130,7 +135,20 @@ func (w Weights) Validate() error {
 			return fmt.Errorf("%w: %s = %v", ErrInvalidWeights, f.name, f.v)
 		}
 	}
+	if _, ok := minMaxAlpha(w.Fusion); w.Fusion != "" && !ok {
+		return fmt.Errorf("%w: fusion = %q, want \"\" or \"minmax:<0 to 1>\"", ErrInvalidWeights, w.Fusion)
+	}
 	return nil
+}
+
+// minMaxAlpha reads the alpha of a "minmax:A" fusion.
+func minMaxAlpha(fusion string) (float64, bool) {
+	s, ok := strings.CutPrefix(fusion, "minmax:")
+	if !ok {
+		return 0, false
+	}
+	a, err := strconv.ParseFloat(s, 64)
+	return a, err == nil && a >= 0 && a <= 1
 }
 
 // scorer resolves the ranking.Scorer to use for a single query: the engine's
@@ -140,6 +158,10 @@ func (w Weights) Validate() error {
 // concurrent searches with different overrides never interfere with each
 // other or with un-overridden callers.
 func (e *Engine) scorerFor(w Weights) ranking.Scorer {
+	if a, ok := minMaxAlpha(w.Fusion); ok {
+		// 1 is what buildKwRank adds to a BM25 hit.
+		return ranking.MinMaxFuser{Alpha: a, TopN: e.config.MaxResults, KeywordBase: 1}
+	}
 	if w.Vector == 0 && w.RRF == 0 {
 		return e.scorer
 	}
