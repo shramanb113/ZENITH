@@ -25,6 +25,11 @@ type Knobs struct {
 	RerankDepth       int     // not wired
 	RerankBlend       float64 // not wired
 	PathParts         int     // not wired
+	Diversity         float64 // RetrieveOptions.Diversity; 1 turns MMR off
+	DupThreshold      float64 // RetrieveOptions.DuplicateThreshold; negative keeps every passage
+	PassageWords      int     // RetrieveOptions.PassageWords; negative keeps whole passages
+	MaxTokens         int     // RetrieveOptions.MaxTokens; 0 = 2000
+	Candidates        int     // RetrieveOptions.Candidates
 }
 
 // BindKnobs adds one flag per knob to fs, filling k when fs is parsed.
@@ -50,6 +55,11 @@ func BindKnobs(fs *flag.FlagSet, k *Knobs) {
 	fs.IntVar(&k.RerankDepth, "rerank-depth", 0, "candidates the reranker reads (0 = as shipped)")
 	fs.Float64Var(&k.RerankBlend, "rerank-blend", 0, "weight of the reranker's rank (0 = as shipped)")
 	fs.IntVar(&k.PathParts, "path-parts", 0, "path components embedded with a file passage (0 = as shipped, -1 = no path)")
+	fs.Float64Var(&k.Diversity, "diversity", 0, "Retrieve's MMR lambda (0 = as shipped, 1 = off)")
+	fs.Float64Var(&k.DupThreshold, "dup-threshold", 0, "Retrieve's near-duplicate threshold (0 = as shipped, negative = off)")
+	fs.IntVar(&k.PassageWords, "passage-words", 0, "words Retrieve keeps of a passage (0 = as shipped, negative = all)")
+	fs.IntVar(&k.MaxTokens, "max-tokens", 0, "Retrieve's token budget (0 = 2000)")
+	fs.IntVar(&k.Candidates, "candidates", 0, "search hits Retrieve considers (0 = as shipped)")
 }
 
 // ParseOptions reads the knob flags from args.
@@ -86,6 +96,20 @@ func (k Knobs) check(configs []config) error {
 	if k.MaxPerSource != 0 && !slices.ContainsFunc(configs, func(c config) bool { return c.retrieve }) {
 		return fmt.Errorf("-max-per-source needs the retrieve or longfact config")
 	}
+	for _, u := range []struct {
+		flag string
+		set  bool
+	}{
+		{"-diversity", k.Diversity != 0},
+		{"-dup-threshold", k.DupThreshold != 0},
+		{"-passage-words", k.PassageWords != 0},
+		{"-max-tokens", k.MaxTokens != 0},
+		{"-candidates", k.Candidates != 0},
+	} {
+		if u.set && !slices.ContainsFunc(configs, func(c config) bool { return c.retrieve }) {
+			return fmt.Errorf("%s needs the retrieve or longfact config", u.flag)
+		}
+	}
 	if k.Reranker != "" && !slices.ContainsFunc(configs, func(c config) bool { return c.rerank }) {
 		return fmt.Errorf("-reranker needs the rerank config")
 	}
@@ -110,6 +134,11 @@ func (k Knobs) record(c zenith.ChunkOptions) map[string]string {
 	add("rerank-depth", k.RerankDepth != 0, k.RerankDepth)
 	add("rerank-blend", k.RerankBlend != 0, k.RerankBlend)
 	add("path-parts", k.PathParts != 0, k.PathParts)
+	add("diversity", k.Diversity != 0, k.Diversity)
+	add("dup-threshold", k.DupThreshold != 0, k.DupThreshold)
+	add("passage-words", k.PassageWords != 0, k.PassageWords)
+	add("max-tokens", k.MaxTokens != 0, k.MaxTokens)
+	add("candidates", k.Candidates != 0, k.Candidates)
 	add("chunk-tokens", c.MaxTokens != 0, c.MaxTokens)
 	add("window", c.Window != 0, c.Window)
 	add("whole", c.Disabled, true)
@@ -117,5 +146,10 @@ func (k Knobs) record(c zenith.ChunkOptions) map[string]string {
 }
 
 func (k Knobs) retrieveOptions() zenith.RetrieveOptions {
-	return zenith.RetrieveOptions{MaxTokens: 2000, MinRelevance: k.MinRelevance, MaxPerSource: k.MaxPerSource}
+	maxTokens := k.MaxTokens
+	if maxTokens == 0 {
+		maxTokens = 2000
+	}
+	return zenith.RetrieveOptions{MaxTokens: maxTokens, MinRelevance: k.MinRelevance, MaxPerSource: k.MaxPerSource,
+		Diversity: k.Diversity, DuplicateThreshold: k.DupThreshold, PassageWords: k.PassageWords, Candidates: k.Candidates}
 }

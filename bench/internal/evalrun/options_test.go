@@ -55,6 +55,30 @@ func TestParseOptions_Flags(t *testing.T) {
 	}
 }
 
+// Each lossy step of Retrieve can be switched off on its own.
+func TestKnobs_RetrieveSteps(t *testing.T) {
+	k, err := ParseOptions(strings.Fields("-diversity 1 -dup-threshold -1 -passage-words -1 -max-tokens 100000 -candidates 100"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ro := k.retrieveOptions()
+	if ro.Diversity != 1 || ro.DuplicateThreshold != -1 || ro.PassageWords != -1 || ro.MaxTokens != 100000 || ro.Candidates != 100 {
+		t.Errorf("retrieve options = %+v", ro)
+	}
+	rec := k.record(Options{}.Chunking)
+	for name, want := range map[string]string{"diversity": "1", "dup-threshold": "-1", "passage-words": "-1", "max-tokens": "100000", "candidates": "100"} {
+		if rec[name] != want {
+			t.Errorf("recorded %s = %q, want %q", name, rec[name], want)
+		}
+	}
+	for name, k := range map[string]Knobs{"-diversity": {Diversity: 1}, "-dup-threshold": {DupThreshold: -1},
+		"-passage-words": {PassageWords: -1}, "-max-tokens": {MaxTokens: 1}, "-candidates": {Candidates: 1}} {
+		if err := k.check([]config{{name: "hybrid"}}); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s without a config that reads it: err = %v", name, err)
+		}
+	}
+}
+
 // A knob nothing reads must stop the run, or an arm would report the shipped
 // numbers under the knob's name.
 func TestKnobs_UnwiredFailsLoudly(t *testing.T) {

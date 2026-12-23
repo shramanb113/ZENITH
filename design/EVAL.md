@@ -230,3 +230,30 @@ Book sets (threshold 0.5), baseline → 200/256 → 400/512:
 On short slides the context prefix (the last four path components) lowers the relevance score,
 and many short passages raise the noise floor the score is measured against. Longer passages
 remove most of the second effect. The first remains.
+
+## Phase 3 baseline
+
+Commit `c452c21`, measured 2026-12-23 on `dev` (SciFact uses `train`, its only other split).
+`Retrieve` here is as shipped with a 2000-token budget. Some reports are labelled with a later
+commit (`6d5c3aa`), which adds `MaxPerSource` with no cap by default. Latency is not recorded:
+other work ran on the machine.
+
+| set | queries | `Search` nDCG@10 / Recall@10 | `Retrieve` nDCG@10 / Recall@10 | tokens returned |
+|---|---|---|---|---|
+| SciFact | 809 | 0.7254 / 0.8330 | 0.7082 / 0.7977 | 1661 |
+| NFCorpus | 324 | 0.3448 / 0.1580 | 0.2889 / 0.1160 | 1238 |
+| restic code | 329 | 0.2594 / 0.3837 | 0.2116 / 0.2790 | 1415 |
+
+`Retrieve` is below `Search` on all three.
+
+Long facts (`testdata/longfact`, 9 questions): 0 found, and every answer was empty.
+
+Books (threshold 0.5):
+
+| set | answered | top-1 | rejected | paraphrases shown |
+|---|---|---|---|---|
+| Database Internals | 53/54 | 44 | 24 of 30 | 8 of 10 |
+| Linux Basics | 44/46 | 35 | 28 of 30 | 3 of 10 |
+
+These are below the 400/512 row above (54/54, 46, 28, 9 and 46/46, 36, 27, 5). The cause is not
+yet known. The PDF cache was rebuilt for this run.
