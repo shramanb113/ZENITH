@@ -40,8 +40,8 @@ type Segment struct {
 	// Sentence-group vectors; both nil when the segment has none.
 	groupOffs []uint64
 	groupVecs []uint16
-	dels     []uint64
-	meta     []byte
+	dels      []uint64
+	meta      []byte
 }
 
 // dict is a sorted table of variable-length entries: offs[i]..offs[i+1]

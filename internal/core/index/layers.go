@@ -29,7 +29,7 @@ type segLayer struct {
 	seg      *segment.Segment
 	file     string // path of the segment file
 	gen      uint64
-	totalLen int // Σ DocLen over every row
+	totalLen int  // Σ DocLen over every row
 	groupsOK bool // its group vectors follow this build's grouping rule
 
 	dead       []uint64 // bitset over rows
