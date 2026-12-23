@@ -2,6 +2,7 @@ package crawler
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/fsnotify/fsnotify"
@@ -48,6 +49,11 @@ func (w *Watcher) pump() <-chan notice {
 	return out
 }
 
-func (w *Watcher) handleError(_ context.Context, err error) {
+func (w *Watcher) handleError(ctx context.Context, err error) {
+	if errors.Is(err, fsnotify.ErrEventOverflow) {
+		slog.Warn("crawler: file events were lost; reading the watched folders again")
+		w.resync(ctx)
+		return
+	}
 	slog.Warn("crawler: fsnotify error", "error", err)
 }

@@ -2,6 +2,7 @@ package crawler
 
 import (
 	"context"
+	"crypto/sha256"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -37,6 +38,13 @@ type FileIndexer interface {
 	Index(ctx context.Context, docID, filePath string) (int, error)
 }
 
+// Sweeper is implemented by indexers that can drop the documents under dir
+// whose files are gone, returning those files. The Watcher uses it after
+// fsnotify has lost events.
+type Sweeper interface {
+	Sweep(ctx context.Context, dir string) (gone []string, err error)
+}
+
 // chunkIDPrefix is the prefix every chunk ID a FileIndexer writes for docID
 // starts with (see internal/ingest/pdf and internal/ingest/image's Index methods).
 func chunkIDPrefix(docID string) string { return docID + "#" }
@@ -56,6 +64,7 @@ type Watcher struct {
 	onFileIndexed func(path string)
 	skipFile      func(absPath string) bool // return true → skip this file
 	afterFile     func(absPath string)      // called after successful index
+	afterRemove   func(absPath string)
 	onFileError   func(path string, err error) // called for a file that failed to index
 	watcher       *fsnotify.Watcher
 	logger        *activitylog.Logger
@@ -63,6 +72,9 @@ type Watcher struct {
 	watching      map[string]struct{}
 	subtrees      map[string]struct{} // those of watching that cover their whole tree
 	warnOnce      sync.Once
+	roots         []string                     // what Watch was asked to watch
+	walked        map[string]struct{}          // see seen.go
+	seen          map[string][sha256.Size]byte // see seen.go
 }
 
 // NewWatcher creates a Watcher backed by indexer.
@@ -85,6 +97,8 @@ func NewWatcher(indexer Indexer, logger ...*activitylog.Logger) (*Watcher, error
 		logger:       l,
 		watching:     make(map[string]struct{}),
 		subtrees:     make(map[string]struct{}),
+		walked:       make(map[string]struct{}),
+		seen:         make(map[string][sha256.Size]byte),
 	}, nil
 }
 
@@ -94,12 +108,21 @@ func NewWatcher(indexer Indexer, logger ...*activitylog.Logger) (*Watcher, error
 // Engine write operations are still serial — the lock inside AddBatch/Add
 // handles concurrency safely.
 func (w *Watcher) IndexDir(ctx context.Context, dir string) error {
+	return w.indexDir(ctx, dir, false)
+}
+
+// indexDir is IndexDir; with remember set, the folders and files it covers are
+// noted so that their queued events do not index them again.
+func (w *Watcher) indexDir(ctx context.Context, dir string, remember bool) error {
 	// Collect all supported files first, then dispatch in parallel.
 	var files []string
 	if err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			slog.Warn("crawler: walk error", "path", path, "error", err)
 			return nil
+		}
+		if d.IsDir() && remember {
+			w.noteWalked(path) // before its entries are read
 		}
 		if !d.IsDir() && SupportedExt(filepath.Ext(path)) {
 			files = append(files, path)
@@ -128,7 +151,12 @@ func (w *Watcher) IndexDir(ctx context.Context, dir string) error {
 		go func() {
 			defer wg.Done()
 			for path := range jobs {
-				results <- result{w.indexFile(ctx, path)}
+				if remember {
+					results <- result{w.indexWalked(ctx, path)}
+					continue
+				}
+				_, err := w.indexFile(ctx, path)
+				results <- result{err}
 			}
 		}()
 	}
@@ -161,6 +189,9 @@ func (w *Watcher) WatchMultiple(ctx context.Context, dirs []string) error {
 		if err := w.watchTree(dir); err != nil {
 			return err
 		}
+		w.mu.Lock()
+		w.roots = append(w.roots, filepath.Clean(dir))
+		w.mu.Unlock()
 		slog.Info("crawler: watching directory", "dir", dir)
 	}
 
@@ -219,6 +250,13 @@ func (w *Watcher) SetAfterFile(fn func(absPath string)) {
 	w.afterFile = fn
 }
 
+// SetAfterRemove registers a callback invoked when the watcher drops what is
+// indexed for a path, a file or a directory. Use it to forget content-hash
+// records, so that the same content coming back is indexed again.
+func (w *Watcher) SetAfterRemove(fn func(absPath string)) {
+	w.afterRemove = fn
+}
+
 // ─── Internal ──────────────────────────────────────────────────────────────────
 
 
@@ -239,7 +277,10 @@ func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 			if err := w.watchTree(path); err != nil {
 				slog.Warn("crawler: watching a new directory failed", "path", path, "error", err)
 			}
-			if err := w.IndexDir(ctx, path); err != nil {
+			if w.walkedAlready(path) {
+				return
+			}
+			if err := w.indexDir(ctx, path, true); err != nil {
 				slog.Warn("crawler: indexing a new directory failed", "path", path, "error", err)
 			}
 			return
@@ -248,7 +289,7 @@ func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 			return
 		}
 		slog.Info("crawler: indexing new file", "path", path)
-		if err := w.indexFile(ctx, path); err != nil {
+		if err := w.indexChanged(ctx, path); err != nil {
 			slog.Warn("crawler: index failed", "path", path, "error", err)
 		}
 
@@ -256,14 +297,18 @@ func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 		if !SupportedExt(ext) {
 			return
 		}
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			return // a folder's own modification says nothing about a file
+		}
 		slog.Info("crawler: re-indexing modified file", "path", path)
-		if err := w.indexFile(ctx, path); err != nil {
+		if err := w.indexChanged(ctx, path); err != nil {
 			slog.Warn("crawler: re-index failed", "path", path, "error", err)
 		}
 
 	case event.Has(fsnotify.Remove), event.Has(fsnotify.Rename):
 		w.forgetDirs(path)
 		absPath, _ := filepath.Abs(path)
+		defer w.removed(absPath)
 		if !SupportedExt(ext) {
 			// A removed or moved directory arrives as one event for the
 			// directory itself, so drop everything indexed beneath it. For a
@@ -303,7 +348,9 @@ func (w *Watcher) removeFile(ctx context.Context, absPath, ext string) error {
 	return w.indexer.Remove(ctx, absPath)
 }
 
-func (w *Watcher) indexFile(ctx context.Context, path string) error {
+// indexFile indexes one file. indexed is false when it was skipped or failed;
+// a failure that was reported through onFileError returns no error.
+func (w *Watcher) indexFile(ctx context.Context, path string) (indexed bool, err error) {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
 		absPath = path
@@ -312,7 +359,7 @@ func (w *Watcher) indexFile(ctx context.Context, path string) error {
 	// Content-hash deduplication gate: skip if file is unchanged since last index.
 	if w.skipFile != nil && w.skipFile(absPath) {
 		slog.Debug("crawler: skipping unchanged file", "path", absPath)
-		return nil
+		return false, nil
 	}
 
 	ext := strings.ToLower(filepath.Ext(path))
@@ -330,7 +377,7 @@ func (w *Watcher) indexFile(ctx context.Context, path string) error {
 				if w.onFileError != nil {
 					w.onFileError(absPath, err)
 				}
-				return nil
+				return false, nil
 			}
 		}
 		_, ferr := fi.Index(ctx, absPath, absPath)
@@ -339,7 +386,8 @@ func (w *Watcher) indexFile(ctx context.Context, path string) error {
 			if w.onFileError != nil {
 				w.onFileError(absPath, ferr)
 			}
-			return nil
+			w.removed(absPath) // its passages may be gone: nothing may vouch for it
+			return false, nil
 		}
 		if w.onFileIndexed != nil {
 			w.onFileIndexed(absPath)
@@ -348,21 +396,22 @@ func (w *Watcher) indexFile(ctx context.Context, path string) error {
 		if w.afterFile != nil {
 			w.afterFile(absPath)
 		}
-		return nil
+		return true, nil
 	}
 
 	// The file exists but can no longer be indexed (it was emptied, or became
 	// unreadable). Nothing else will notice, so drop the text its earlier
 	// version left behind rather than keep serving it.
-	failed := func(err error) error {
+	failed := func(err error) (bool, error) {
 		if rerr := w.indexer.Remove(ctx, absPath); rerr != nil {
 			slog.Warn("crawler: could not drop the stale document of an unindexable file", "path", absPath, "error", rerr)
 		}
+		w.removed(absPath)
 		if w.onFileError != nil {
 			w.onFileError(absPath, err)
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	text, err := ExtractText(path)
 	if err != nil {
@@ -375,5 +424,5 @@ func (w *Watcher) indexFile(ctx context.Context, path string) error {
 	if w.afterFile != nil {
 		w.afterFile(absPath)
 	}
-	return nil
+	return true, nil
 }
