@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/shramanb113/ZENITH/internal/ai/reranker"
@@ -81,5 +82,50 @@ func TestExplain_SaysRerankSkipped(t *testing.T) {
 	}
 	if res[0].Signals.RerankSkipped {
 		t.Fatal("RerankSkipped without a reranker")
+	}
+}
+
+// secondBest prefers the second candidate, then the first.
+type secondBest struct{}
+
+func (secondBest) ScoreBatch(_ context.Context, _ string, docs []string) ([]float32, error) {
+	out := make([]float32, len(docs))
+	out[1] = 1
+	return out, nil
+}
+
+// At Blend 1 the ranks (1, 2) and (2, 1) blend to the same score. Search must
+// keep the reranker's order then, fused first, and not fall back to the ids.
+func TestSearch_RerankTieKeepsOrder(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(":memory:", WithBM25Only(), WithRerankOptions(2, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for id, text := range map[string]string{"z": "refund refund refund", "a": "refund policy for annual plans"} {
+		if err := db.Add(ctx, id, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := func(opts ...SearchOption) []string {
+		t.Helper()
+		res, err := db.Search(ctx, "refund", opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range res {
+			out = append(out, r.ID)
+		}
+		return out
+	}
+	want := []string{"z", "a"}
+	if got := ids(); !slices.Equal(got, want) {
+		t.Fatalf("fused order %v, want %v", got, want)
+	}
+	db.reranker = reranker.NewWithScorer(secondBest{})
+	if got := ids(); !slices.Equal(got, want) {
+		t.Fatalf("reranked order %v, want %v", got, want)
 	}
 }

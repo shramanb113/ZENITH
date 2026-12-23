@@ -489,6 +489,9 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 	} else {
 		raw = db.rerank(ctx, query, so.weights, raw)
 		out = buildResults(raw, 0)
+		if db.reranker != nil {
+			keepTieOrder(out, raw)
+		}
 	}
 	db.sortResultsByAttribute(out, so.sortField, so.sortDesc)
 	// Relevance is judged for the page that will be returned; with a floor it
@@ -1043,6 +1046,22 @@ func buildResults(raw []index.SearchResponse, limit int) []Result {
 		results = results[:limit]
 	}
 	return results
+}
+
+// keepTieOrder puts results with equal scores in the order of raw, where
+// buildResults puts them by id. A rank blend ties often (at blend 1, ranks
+// (1, 2) and (2, 1) are equal) and the reranker's order settles it.
+func keepTieOrder(results []Result, raw []index.SearchResponse) {
+	at := make(map[string]int, len(raw))
+	for i, r := range raw {
+		at[r.ID] = i
+	}
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].Score != results[j].Score {
+			return results[i].Score > results[j].Score
+		}
+		return at[results[i].best] < at[results[j].best]
+	})
 }
 
 func buildExplained(terms []string, hits []index.ExplainHit, raw []index.SearchResponse, limit int) []Result {
