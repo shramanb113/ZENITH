@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
+	_ "github.com/shramanb113/ZENITH/internal/ingest/crawler/winrecurse" // rename watched folders on Windows
 	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
 	"github.com/shramanb113/ZENITH/internal/ingest/watchlist"
 	"github.com/shramanb113/ZENITH/internal/serve/autostart"

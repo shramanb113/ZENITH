@@ -13,6 +13,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
+	"github.com/shramanb113/ZENITH/internal/ingest/crawler/winrecurse"
 )
 
 // liveIndexer keeps the set of documents an index would hold.
@@ -208,6 +209,33 @@ func TestWatcher_Live_RenamedDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIDs(t, idx, a, later)
+}
+
+// If an fsnotify upgrade renames the switch, subtree watches silently stop
+// working. Watching must still see everything, by watching each folder.
+func TestWatcher_Live_WithoutSubtreeWatches(t *testing.T) {
+	winrecurse.Enable(false)
+	defer winrecurse.Enable(true)
+
+	root := t.TempDir()
+	nested := filepath.Join(root, "sub", "deeper")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	idx := newLiveIndexer()
+	startWatching(t, idx, root)
+
+	a := filepath.Join(nested, "a.txt")
+	mkFile(t, a, "alpha")
+	waitIDs(t, idx, a)
+
+	// A folder that appears later is watched too.
+	b := filepath.Join(root, "new", "inner", "b.txt")
+	mkFile(t, b, "beta")
+	waitIDs(t, idx, a, b)
+	c := filepath.Join(root, "new", "inner", "c.txt")
+	mkFile(t, c, "gamma")
+	waitIDs(t, idx, a, b, c)
 }
 
 // A watch left behind on a moved folder must not stop a new folder of the old

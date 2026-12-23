@@ -61,6 +61,8 @@ type Watcher struct {
 	logger        *activitylog.Logger
 	mu            sync.Mutex
 	watching      map[string]struct{}
+	subtrees      map[string]struct{} // those of watching that cover their whole tree
+	warnOnce      sync.Once
 }
 
 // NewWatcher creates a Watcher backed by indexer.
@@ -82,6 +84,7 @@ func NewWatcher(indexer Indexer, logger ...*activitylog.Logger) (*Watcher, error
 		watcher:      fw,
 		logger:       l,
 		watching:     make(map[string]struct{}),
+		subtrees:     make(map[string]struct{}),
 	}, nil
 }
 
@@ -239,19 +242,6 @@ func (w *Watcher) SetAfterFile(fn func(absPath string)) {
 
 // ─── Internal ──────────────────────────────────────────────────────────────────
 
-// forgetDirs drops the watches on a removed or renamed directory and on those
-// beneath it. A watch left behind would keep reporting under the old name, and
-// would stop a new directory of that name from being watched.
-func (w *Watcher) forgetDirs(path string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for dir := range w.watching {
-		if dir == path || strings.HasPrefix(dir, path+string(filepath.Separator)) {
-			_ = w.watcher.Remove(dir) // fails when fsnotify already dropped it
-			delete(w.watching, dir)
-		}
-	}
-}
 
 func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 	path := event.Name
@@ -267,7 +257,7 @@ func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 			// A renamed or moved-in folder is one event: its files and
 			// subfolders get none of their own. Watch first, so that nothing
 			// written while indexing is missed.
-			if err := w.watchCreatedDir(path); err != nil {
+			if err := w.watchTree(path); err != nil {
 				slog.Warn("crawler: watching a new directory failed", "path", path, "error", err)
 			}
 			if err := w.IndexDir(ctx, path); err != nil {
