@@ -66,7 +66,7 @@ func remoteMismatchHint(id string) string {
 	provider, rest, _ := strings.Cut(id, ":")
 	rest, prefix, _ := strings.Cut(rest, "+doc:")
 
-	model, flags, needs := rest, "", ""
+	model, flags, needs, note := rest, "", "", ""
 	if provider == embedding.ProviderAPI {
 		var host string
 		host, model, _ = strings.Cut(rest, "/")
@@ -91,12 +91,22 @@ func remoteMismatchHint(id string) string {
 		_, now, _ = strings.Cut(r.Name(), "+doc:")
 	}
 	if now == prefix {
-		return fmt.Sprintf("\n  This index was built with %s. Either open it with %s%s,\n  or remove the index and re-index to switch models.", id, flags, needs)
+		return fmt.Sprintf("\n  This index was built with %s. Either open it with %s%s,\n"+
+			"  or re-index into a new --db to switch models.%s", id, flags, needs, note)
 	}
+
+	db := cliFlags.dbPath
+	files := []string{db, db + ".seg-*", db + ".wal", db + ".wal.old-*", db + ".ann", effectiveFSTPath(), effectiveFileHashPath()}
 	return fmt.Sprintf("\n  This index was built with %s, and put a different prefix before each document\n"+
-		"  than these settings do, so you have to re-index. Delete the files whose names start with\n"+
-		"  %s (your documents are not touched), then run%s:\n"+
-		"    zenith index --db \"%s\" %s <directory>", id, cliFlags.dbPath, needs, cliFlags.dbPath, flags)
+		"  than these settings do, so you have to re-index.\n"+
+		"  1. Stop anything that has the index open (zenith serve, zenith watch, zenith-mcp).\n"+
+		"  2. Move these files aside, those that exist, and keep them until the new index works:\n"+
+		"       %s\n"+
+		"     Documents added with zenith txn add, through MCP or over HTTP/gRPC, and --attr\n"+
+		"     metadata, exist only in the index and will be lost: re-indexing reads files again.\n"+
+		"  3. Run%s:\n"+
+		"       zenith index --db \"%s\" %s <directory>%s",
+		id, strings.Join(files, "\n       "), needs, db, flags, note)
 }
 
 // remoteEmbedder builds the model named by the flags. Nothing is sent.

@@ -66,11 +66,22 @@ func TestMismatchHintForAnOldOllamaIndexSaysReindex(t *testing.T) {
 		}
 	}
 
-	// Doing what it says works.
-	files, _ := filepath.Glob(cliFlags.dbPath + "*")
-	for _, f := range files {
-		if err := os.RemoveAll(f); err != nil {
-			t.Fatal(err)
+	// Doing what it says works, and touches nothing of the user's that merely
+	// starts with the same name.
+	decoy := cliFlags.dbPath + "-sources"
+	if err := os.Mkdir(decoy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wallpaper := cliFlags.dbPath + ".wallpaper"
+	if err := os.WriteFile(wallpaper, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	use("ollama", nil)
+	_, _, _, err := buildDB()
+	moveAsideWhatTheHintNames(t, err.Error())
+	for _, keep := range []string{decoy, wallpaper} {
+		if _, err := os.Stat(keep); err != nil {
+			t.Errorf("the hint names %s, which is not part of the index", keep)
 		}
 	}
 	use("ollama", nil)
@@ -84,6 +95,55 @@ func TestMismatchHintForAnOldOllamaIndexSaysReindex(t *testing.T) {
 	defer teardown()
 	if res, err := db.Search(context.Background(), "alpha"); err != nil || len(res) != 1 {
 		t.Errorf("after re-indexing: %d results, %v", len(res), err)
+	}
+}
+
+// moveAsideWhatTheHintNames renames every file the hint lists: one pattern per
+// line, indented seven spaces, after "Move these files aside".
+func moveAsideWhatTheHintNames(t *testing.T, msg string) {
+	t.Helper()
+	_, list, ok := strings.Cut(msg, "Move these files aside")
+	if !ok {
+		t.Fatalf("no file list in the hint:%s", msg)
+	}
+	moved := 0
+	for _, line := range strings.Split(list, "\n")[1:] {
+		pattern, ok := strings.CutPrefix(line, "       ")
+		if !ok {
+			break
+		}
+		files, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			if err := os.Rename(f, filepath.Join(filepath.Dir(f), "aside-"+filepath.Base(f))); err != nil {
+				t.Fatal(err)
+			}
+			moved++
+		}
+	}
+	if moved == 0 {
+		t.Fatalf("the listed files do not exist:%s", msg)
+	}
+}
+
+// The advice costs data, so it has to say what and how.
+func TestMismatchHintWarnsBeforeReindexing(t *testing.T) {
+	withTestCLIFlags(t)
+	cliFlags.embedder = "ollama"
+	msg := remoteMismatchHint("ollama:nomic-embed-text")
+	for _, want := range []string{
+		"Stop anything", "lost", "txn add", "MCP", "HTTP", "--attr",
+		cliFlags.dbPath + ".seg-*", cliFlags.dbPath + ".wal.old-*", cliFlags.dbPath + ".ann",
+		cliFlags.dbPath + ".filehashes.json", cliFlags.fstPath,
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("hint does not contain %q:%s", want, msg)
+		}
+	}
+	if strings.Contains(msg, "Delete the files") || strings.Contains(msg, "start with") {
+		t.Errorf("hint still says to delete by prefix:%s", msg)
 	}
 }
 
