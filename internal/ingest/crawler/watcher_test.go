@@ -412,7 +412,6 @@ func TestWatcher_RemovePlainTextFile_StillUsesBareID(t *testing.T) {
 	}
 }
 
-
 // addRejectingIndexer refuses every Add, as the library does for an empty file.
 type addRejectingIndexer struct{ recordingIndexer }
 

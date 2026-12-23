@@ -259,7 +259,6 @@ func (w *Watcher) SetAfterRemove(fn func(absPath string)) {
 
 // ─── Internal ──────────────────────────────────────────────────────────────────
 
-
 func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 	path := event.Name
 	ext := strings.ToLower(filepath.Ext(path))

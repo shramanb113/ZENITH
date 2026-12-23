@@ -42,7 +42,7 @@ func runSearch(t *testing.T, query string, max, offset int) string {
 func TestSearch_HidesResultsWhoseFileIsGone(t *testing.T) {
 	withTestCLIFlags(t)
 	docs := t.TempDir()
-	gone:= filepath.Join(docs, "vanished.txt")
+	gone := filepath.Join(docs, "vanished.txt")
 	writeFile(t, filepath.Join(docs, "kept.txt"), "zebra migration notes")
 	writeFile(t, gone, "zebra zebra zebra")
 	runIndex(t, docs)
