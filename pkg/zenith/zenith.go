@@ -68,6 +68,7 @@ type DB struct {
 
 	engine   *index.Engine
 	semantic bool // a working embedding model is active (see Semantic)
+	remote   bool // that model is reached over HTTP: its failures are errors
 	// counter measures texts against the model's window; nil stores all whole.
 	counter embedding.TokenCounter
 	parts   partStats
@@ -135,7 +136,10 @@ func Open(path string, opt ...Option) (*DB, error) {
 
 	cfg := config.DefaultConfig()
 	cfg.FuzzyMaxDist = o.fuzzyDistance
-	cfg.WordVectors = !o.noWordVectors
+	// A remote model is not sent the vocabulary word by word: that is a
+	// request (and a bill) per batch of words, for neural expansion only.
+	remote := embedding.IsRemote(emb)
+	cfg.WordVectors = !o.noWordVectors && !remote
 	if o.queryCacheSize >= 0 {
 		cfg.QueryCacheSize = o.queryCacheSize
 	}
@@ -165,6 +169,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 		engine:   eng,
 		opts:     o,
 		semantic: semantic,
+		remote:   remote,
 	}
 	if tc, ok := any(emb).(embedding.TokenCounter); ok && !o.chunking.Disabled && tc.TokenBudget() > 0 {
 		db.counter = tc
@@ -1140,6 +1145,9 @@ func parseChunkID(rawID string) (string, *Chunk) {
 // buildEmbedder constructs the embedder based on options.
 // Falls back to deterministic (hash-based) embeddings if ONNX is unavailable.
 func buildEmbedder(o *options) (embedding.Embedder, error) {
+	if o.remote != nil {
+		return buildRemoteEmbedder(o)
+	}
 	if o.embedder != nil {
 		return o.embedder, nil
 	}
@@ -1233,7 +1241,8 @@ func embedderIsSemantic(e embedding.Embedder) bool {
 	case *embedding.DeterministicEmbedder, *nullEmbedder:
 		return false
 	}
-	return e != nil && e.Dimensions() > 0
+	// A remote model's size is unknown until it first answers.
+	return e != nil && (e.Dimensions() > 0 || embedding.IsRemote(e))
 }
 
 // sharedEmbedders holds one model session per (model, directory) for the whole

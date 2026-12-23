@@ -62,6 +62,9 @@ func (c *CachingEmbedder) SetPersistentCache(p PersistentEmbedCache) {
 func (c *CachingEmbedder) persistentKey(domain byte, text string) []byte {
 	sum := sha256.Sum256([]byte(text))
 	name := c.Name()
+	if i, ok := c.base.(interface{ CacheIdentity() string }); ok {
+		name = i.CacheIdentity()
+	}
 	key := make([]byte, 0, len(name)+1+1+16)
 	key = append(key, []byte(name)...)
 	key = append(key, 0)
@@ -246,4 +249,14 @@ func (c *CachingEmbedder) EmbedQuery(ctx context.Context, text string) ([]float3
 		return nil, err
 	}
 	return cloneVec(v.([]float32)), nil
+}
+
+// IsRemote forwards to the wrapped embedder (see IsRemote).
+func (c *CachingEmbedder) IsRemote() bool { return IsRemote(c.base) }
+
+// AdoptDimensions forwards to the wrapped embedder, if it can be told.
+func (c *CachingEmbedder) AdoptDimensions(n int) {
+	if a, ok := c.base.(DimensionAdopter); ok {
+		a.AdoptDimensions(n)
+	}
 }

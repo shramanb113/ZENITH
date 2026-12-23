@@ -52,3 +52,16 @@ type PersistentEmbedCache interface {
 type PersistentCacheSetter interface {
 	SetPersistentCache(PersistentEmbedCache)
 }
+
+// IsRemote reports whether e is a model reached over HTTP. The user asked for
+// that model by name, so its failures are returned rather than worked around.
+func IsRemote(e Embedder) bool {
+	r, ok := e.(interface{ IsRemote() bool })
+	return ok && r.IsRemote()
+}
+
+// DimensionAdopter is implemented by embedders that learn their vector size at
+// run time and can also be told it.
+type DimensionAdopter interface {
+	AdoptDimensions(n int)
+}

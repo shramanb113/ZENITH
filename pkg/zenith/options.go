@@ -11,6 +11,7 @@ import (
 type options struct {
 	readOnly bool
 	embedder           Embedder
+	remote             *remoteModel // WithOllama / WithAPIEmbedder
 	bm25Only           bool
 	requireSemantic    bool
 	cacheSize          int

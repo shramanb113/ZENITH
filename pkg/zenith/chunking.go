@@ -200,7 +200,14 @@ func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[str
 	}
 
 	var vecs [][]float32
-	if len(texts) == 1 {
+	if db.remote {
+		// Every vector or nothing: a document stored without one would be
+		// missing from semantic search with nothing to show it.
+		var err error
+		if vecs, err = db.engine.EmbedTextsStrict(ctx, texts); err != nil {
+			return nil, fmt.Errorf("zenith: %w", err)
+		}
+	} else if len(texts) == 1 {
 		vecs = [][]float32{db.engine.EmbedText(ctx, texts[0])}
 	} else {
 		vecs = db.engine.EmbedTexts(ctx, texts)

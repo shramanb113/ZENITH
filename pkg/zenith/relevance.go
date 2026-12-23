@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/core/relevance"
 )
@@ -54,9 +55,11 @@ const (
 // The corpus figure is redone when the index grows or shrinks by half. It is
 // zero (uncalibrated) without an embedding model, in which case only keyword
 // evidence counts.
-func (db *DB) noiseFloor(ctx context.Context) relevance.Noise {
+// With a remote model a failed measurement is an error and is tried again by
+// the next search.
+func (db *DB) noiseFloor(ctx context.Context) (relevance.Noise, error) {
 	if !db.semantic {
-		return relevance.Noise{}
+		return relevance.Noise{}, nil
 	}
 	db.noiseMu.Lock()
 	defer db.noiseMu.Unlock()
@@ -65,8 +68,10 @@ func (db *DB) noiseFloor(ctx context.Context) relevance.Noise {
 	// context there would leave relevance uncalibrated for good.
 	ctx = context.WithoutCancel(ctx)
 	if !db.noiseDone {
-		db.noiseDone = true
 		n, err := relevance.Calibrate(func(texts []string) ([][]float32, error) {
+			if db.remote {
+				return db.engine.EmbedTextsStrict(ctx, texts)
+			}
 			vecs := db.engine.EmbedTexts(ctx, texts)
 			for _, v := range vecs {
 				if len(v) == 0 {
@@ -77,26 +82,32 @@ func (db *DB) noiseFloor(ctx context.Context) relevance.Noise {
 		})
 		if err == nil {
 			db.noise = n
+		} else if db.remote && errors.Is(err, embedding.ErrRemote) {
+			return relevance.Noise{}, fmt.Errorf("zenith: relevance: %w", err)
 		}
+		db.noiseDone = true
 	}
 	docs := db.engine.Count()
 	if docs < minCorpusDocs {
 		db.corpus, db.corpusDocs = relevance.Noise{}, 0
-		return db.noise
+		return db.noise, nil
 	}
 	if db.corpusDocs == 0 || docs*2 > db.corpusDocs*3 || docs*3 < db.corpusDocs*2 {
-		db.corpusDocs = docs
-		db.corpus = db.measureCorpusNoise(ctx)
+		corpus, err := db.measureCorpusNoise(ctx)
+		if err != nil && db.remote {
+			return relevance.Noise{}, fmt.Errorf("zenith: relevance: %w", err)
+		}
+		db.corpus, db.corpusDocs = corpus, docs
 	}
 	if db.corpus.Valid() {
-		return db.corpus
+		return db.corpus, nil
 	}
-	return db.noise
+	return db.noise, nil
 }
 
 // measureCorpusNoise finds the best cosine each probe sentence reaches against
-// a sample of the indexed passages. A zero Noise means it could not.
-func (db *DB) measureCorpusNoise(ctx context.Context) relevance.Noise {
+// a sample of the indexed passages.
+func (db *DB) measureCorpusNoise(ctx context.Context) (relevance.Noise, error) {
 	ids := db.engine.IDsWithPrefix("")
 	if len(ids) > maxCorpusSample {
 		step := float64(len(ids)) / maxCorpusSample
@@ -110,7 +121,7 @@ func (db *DB) measureCorpusNoise(ctx context.Context) relevance.Noise {
 	for _, probe := range relevance.Probes {
 		_, hits, err := db.engine.ExplainIDs(ctx, probe, ids, nil)
 		if err != nil {
-			return relevance.Noise{}
+			return relevance.Noise{}, err
 		}
 		top := math.Inf(-1)
 		for _, h := range hits {
@@ -120,11 +131,7 @@ func (db *DB) measureCorpusNoise(ctx context.Context) relevance.Noise {
 			best = append(best, top)
 		}
 	}
-	n, err := relevance.CorpusNoise(best)
-	if err != nil {
-		return relevance.Noise{}
-	}
-	return n
+	return relevance.CorpusNoise(best)
 }
 
 // annotateRelevance sets Result.Relevance for the first n results, from the
@@ -175,7 +182,10 @@ func (db *DB) passageRelevance(ctx context.Context, query string, f *index.Filte
 	if err != nil {
 		return nil, fmt.Errorf("zenith: %w", err)
 	}
-	noise := db.noiseFloor(ctx)
+	noise, err := db.noiseFloor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := make(map[string]float64, len(hits))
 	for _, h := range hits {
 		lex := relevance.Lexical{BM25: h.Lexical, QueryTerms: len(terms)}
