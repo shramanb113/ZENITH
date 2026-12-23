@@ -147,6 +147,60 @@ func TestMismatchHintWarnsBeforeReindexing(t *testing.T) {
 	}
 }
 
+// The host in the index is the one that opens it, not the one just passed.
+func TestMismatchHintForAnAPIIndexNamesTheRecordedHost(t *testing.T) {
+	for name, c := range map[string]struct {
+		passed, id  string
+		want, never []string
+	}{
+		"another host passed": {
+			"https://other.example/v1", "api:emb.internal:8080/m",
+			[]string{"--embed-url <scheme>://emb.internal:8080", "--embed-allow-insecure-http"},
+			[]string{"other.example", "https://emb.internal"},
+		},
+		"nothing passed": {
+			"", "api:emb.internal/m",
+			[]string{"--embed-url <scheme>://emb.internal", "--embed-allow-insecure-http"},
+			[]string{"https://emb.internal"},
+		},
+		"the same host passed": {
+			"http://h.test/openai", "api:h.test/m",
+			[]string{"--embed-url http://h.test/openai "},
+			[]string{"<scheme>"},
+		},
+		"the default host": {
+			"", "api:api.openai.com/m",
+			[]string{"--embedder api --embed-model m"},
+			[]string{"<scheme>", "--embed-url"},
+		},
+		"userinfo and a query": {
+			"https://user:s3cret@h.test/v1?key=qq7", "api:h.test/m",
+			[]string{"--embed-url https://h.test/v1 "},
+			[]string{"s3cret", "user:", "qq7"},
+		},
+	} {
+		withTestCLIFlags(t)
+		cliFlags.embedder, cliFlags.embedURL = "api", c.passed
+		msg := remoteMismatchHint(c.id)
+		for _, w := range c.want {
+			if !strings.Contains(msg, w) {
+				t.Errorf("%s: no %q in:%s", name, w, msg)
+			}
+		}
+		for _, n := range c.never {
+			if strings.Contains(msg, n) {
+				t.Errorf("%s: %q in:%s", name, n, msg)
+			}
+		}
+	}
+
+	withTestCLIFlags(t)
+	cliFlags.embedder, cliFlags.ollamaURL = "ollama", "http://user:s3cret@h.test:11434"
+	if msg := remoteMismatchHint("ollama:all-minilm"); strings.Contains(msg, "s3cret") {
+		t.Errorf("ollama userinfo printed:%s", msg)
+	}
+}
+
 // A model that takes no document prefix can simply be named again.
 func TestMismatchHintNamesTheModelToReopenWith(t *testing.T) {
 	url := cliOllama(t)

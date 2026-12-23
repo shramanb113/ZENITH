@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 
@@ -68,18 +69,29 @@ func remoteMismatchHint(id string) string {
 
 	model, flags, needs, note := rest, "", "", ""
 	if provider == embedding.ProviderAPI {
-		var host string
+		var host, urlFlag string
 		host, model, _ = strings.Cut(rest, "/")
-		url := cliFlags.embedURL
-		if url == "" {
-			url = "https://" + host
+		// The index opens only against the host it records, so the URL passed
+		// now is repeated only if it names that host. The record has no scheme
+		// or path to rebuild one from.
+		passed := printableURL(cliFlags.embedURL)
+		if u, err := url.Parse(passed); err == nil && passed != "" && u.Host == host {
+			urlFlag = " --embed-url " + passed
+		} else if host != "api.openai.com" {
+			urlFlag = " --embed-url <scheme>://" + host
+			note = "\n  <scheme> is https, or http (which needs --embed-allow-insecure-http unless the\n" +
+				"  host is loopback); add the path your API needs, if any."
 		}
-		flags = "--embedder api --embed-url " + url + " --embed-model " + model
+		flags = "--embedder api" + urlFlag + " --embed-model " + model
+		if cliFlags.embedInsecureHTTP {
+			flags += " --embed-allow-insecure-http"
+		}
 		needs = ", with " + apiKeyEnv + " set"
 	} else {
 		flags = "--embedder ollama --ollama-model " + model
-		if cliFlags.embedder == embedding.ProviderOllama && cliFlags.ollamaURL != "" && cliFlags.ollamaURL != "http://localhost:11434" {
-			flags += " --ollama-url " + cliFlags.ollamaURL
+		server := printableURL(cliFlags.ollamaURL)
+		if cliFlags.embedder == embedding.ProviderOllama && server != "" && server != "http://localhost:11434" {
+			flags += " --ollama-url " + server
 		}
 	}
 	if p := cliFlags.embedDocPrefix.v; p != nil {
@@ -107,6 +119,17 @@ func remoteMismatchHint(id string) string {
 		"  3. Run%s:\n"+
 		"       zenith index --db \"%s\" %s <directory>%s",
 		id, strings.Join(files, "\n       "), needs, db, flags, note)
+}
+
+// printableURL is raw without the parts that can carry a secret, or "" if it is
+// not a URL with a host.
+func printableURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	return u.String()
 }
 
 // remoteEmbedder builds the model named by the flags. Nothing is sent.
