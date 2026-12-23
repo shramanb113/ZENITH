@@ -124,9 +124,7 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	if err != nil {
 		return PromptContext{}, fmt.Errorf("zenith: %w", err)
 	}
-	if db.reranker != nil {
-		raw = db.reranker.Rerank(ctx, query, raw, db.engine.GetText)
-	}
+	raw = db.rerank(ctx, query, so.weights, raw)
 	if len(raw) > ro.Candidates {
 		raw = raw[:ro.Candidates]
 	}

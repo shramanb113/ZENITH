@@ -483,10 +483,11 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 			return nil, nil, fmt.Errorf("zenith: %w", err)
 		}
 		out = buildExplained(terms, hits, raw, 0)
-	} else {
-		if db.reranker != nil {
-			raw = db.reranker.Rerank(ctx, query, raw, db.engine.GetText)
+		for i := range out {
+			out[i].Signals.RerankSkipped = db.reranker != nil
 		}
+	} else {
+		raw = db.rerank(ctx, query, so.weights, raw)
 		out = buildResults(raw, 0)
 	}
 	db.sortResultsByAttribute(out, so.sortField, so.sortDesc)
@@ -1083,6 +1084,20 @@ func buildExplained(terms []string, hits []index.ExplainHit, raw []index.SearchR
 		out = out[:limit]
 	}
 	return out
+}
+
+// rerank reorders raw with the cross-encoder, when the DB has one. It runs after
+// the engine's query cache, so its options are no part of the cache key.
+func (db *DB) rerank(ctx context.Context, query string, w index.Weights, raw []index.SearchResponse) []index.SearchResponse {
+	if db.reranker == nil {
+		return raw
+	}
+	k := w.RRF
+	if k == 0 {
+		k = db.engine.Config().RRFConstant
+	}
+	return db.reranker.RerankWith(ctx, query, raw, db.engine.GetText,
+		reranker.Options{Depth: db.opts.rerankDepth, Blend: db.opts.rerankBlend, K: k})
 }
 
 func normaliseScore(score, maxScore float64) float64 {

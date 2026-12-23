@@ -229,7 +229,7 @@ func open(o Options, c config, path string) (*zenith.DB, error) {
 		opts = append(opts, zenith.WithModelsDir(o.ModelsDir))
 	}
 	if c.rerank {
-		opts = append(opts, zenith.WithReranker(true))
+		opts = append(opts, zenith.WithReranker(true), zenith.WithRerankOptions(o.Knobs.RerankDepth, o.Knobs.RerankBlend))
 		if o.Knobs.Reranker != "" {
 			opts = append(opts, zenith.WithRerankerModel(o.Knobs.Reranker))
 		}

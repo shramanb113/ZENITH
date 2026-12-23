@@ -88,8 +88,6 @@ func TestKnobs_UnwiredFailsLoudly(t *testing.T) {
 		"-group-files":        {GroupFiles: true},
 		"-fusion":             {Fusion: "minmax:0.5"},
 		"-ident-boost":        {IdentBoost: 1},
-		"-rerank-depth":       {RerankDepth: 10},
-		"-rerank-blend":       {RerankBlend: 1},
 		"-path-parts":         {PathParts: 2},
 	} {
 		if err := k.check(all); err == nil || !strings.Contains(err.Error(), name) {
@@ -98,7 +96,8 @@ func TestKnobs_UnwiredFailsLoudly(t *testing.T) {
 	}
 	// Wired knobs still need a config that reads them.
 	search := []config{{name: "hybrid"}}
-	for name, k := range map[string]Knobs{"-min-relevance": {MinRelevance: 0.2}, "-max-per-source": {MaxPerSource: -1}, "-reranker": {Reranker: "x"}} {
+	for name, k := range map[string]Knobs{"-min-relevance": {MinRelevance: 0.2}, "-max-per-source": {MaxPerSource: -1}, "-reranker": {Reranker: "x"},
+		"-rerank-depth": {RerankDepth: 10}, "-rerank-blend": {RerankBlend: 1}} {
 		if err := k.check(search); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s without a config that reads it: err = %v", name, err)
 		}

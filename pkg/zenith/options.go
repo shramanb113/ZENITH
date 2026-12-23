@@ -2,6 +2,7 @@ package zenith
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -23,7 +24,9 @@ type options struct {
 	model              string // registered embedding model id; "" = the bundled one
 	modelsDir          string
 	rerank             bool
-	rerankModel        string // registered reranker model id; "" = the default
+	rerankModel        string  // registered reranker model id; "" = the default
+	rerankDepth        int     // 0 = reranker.DefaultDepth
+	rerankBlend        float64 // 0 = reranker.DefaultBlend
 	chunking           ChunkOptions
 
 	queryCacheSize              int // -1 = engine/Config default
@@ -283,7 +286,8 @@ func WithCheckpointInterval(d time.Duration) Option {
 }
 
 // WithReranker enables cross-encoder reranking of the hybrid top candidates
-// before Search applies its result limit. It reorders quality, not recall: a
+// before Search applies its result limit (not under Explain, whose
+// Signals.RerankSkipped says so). It reorders quality, not recall: a
 // document absent from the hybrid candidate list is never added by reranking.
 // Off by default. Requires a CGO build and the reranker model to be installed
 // (see WithRerankerModel / `zenith models pull`); if enabled but the model
@@ -291,6 +295,21 @@ func WithCheckpointInterval(d time.Duration) Option {
 func WithReranker(enabled bool) Option {
 	return func(o *options) error {
 		o.rerank = enabled
+		return nil
+	}
+}
+
+// WithRerankOptions sets how many of the leading hybrid candidates the reranker
+// reads (depth) and the weight of its rank against the fused rank (blend) in
+// 1/(k+r_fused) + blend/(k+r_rerank). Zero keeps the default of either: depth
+// 20, blend 1, both provisional until measured. Only meaningful together with
+// WithReranker(true). Experimental.
+func WithRerankOptions(depth int, blend float64) Option {
+	return func(o *options) error {
+		if depth < 0 || !(blend >= 0) || math.IsInf(blend, 1) {
+			return ErrInvalidOption
+		}
+		o.rerankDepth, o.rerankBlend = depth, blend
 		return nil
 	}
 }

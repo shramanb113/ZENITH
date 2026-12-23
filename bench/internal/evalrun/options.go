@@ -22,8 +22,8 @@ type Knobs struct {
 	Fusion            string  // "" (rrf) or "minmax:A"; not wired
 	IdentBoost        float64 // not wired
 	Reranker          string  // cross-encoder id of the rerank config
-	RerankDepth       int     // not wired
-	RerankBlend       float64 // not wired
+	RerankDepth       int     // zenith.WithRerankOptions, rerank config
+	RerankBlend       float64 // zenith.WithRerankOptions, rerank config
 	PathParts         int     // not wired
 	Diversity         float64 // RetrieveOptions.Diversity; 1 turns MMR off
 	DupThreshold      float64 // RetrieveOptions.DuplicateThreshold; negative keeps every passage
@@ -82,8 +82,6 @@ func (k Knobs) check(configs []config) error {
 		{"-group-files", k.GroupFiles},
 		{"-fusion", k.Fusion != ""},
 		{"-ident-boost", k.IdentBoost != 0},
-		{"-rerank-depth", k.RerankDepth != 0},
-		{"-rerank-blend", k.RerankBlend != 0},
 		{"-path-parts", k.PathParts != 0},
 	} {
 		if u.set {
@@ -110,8 +108,17 @@ func (k Knobs) check(configs []config) error {
 			return fmt.Errorf("%s needs the retrieve or longfact config", u.flag)
 		}
 	}
-	if k.Reranker != "" && !slices.ContainsFunc(configs, func(c config) bool { return c.rerank }) {
-		return fmt.Errorf("-reranker needs the rerank config")
+	for _, u := range []struct {
+		flag string
+		set  bool
+	}{
+		{"-reranker", k.Reranker != ""},
+		{"-rerank-depth", k.RerankDepth != 0},
+		{"-rerank-blend", k.RerankBlend != 0},
+	} {
+		if u.set && !slices.ContainsFunc(configs, func(c config) bool { return c.rerank }) {
+			return fmt.Errorf("%s needs the rerank config", u.flag)
+		}
 	}
 	return nil
 }
