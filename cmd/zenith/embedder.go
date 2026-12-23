@@ -47,6 +47,7 @@ func checkRemoteFlags(kind string) error {
 		{"--embed-model", cliFlags.embedModel != ""},
 		{"--embed-query-prefix", cliFlags.embedQueryPrefix.v != nil},
 		{"--embed-doc-prefix", cliFlags.embedDocPrefix.v != nil},
+		{"--embed-allow-insecure-http", cliFlags.embedInsecureHTTP},
 	} {
 		if f.given {
 			return fmt.Errorf("%s has no effect without a remote embedder: add --embedder api (or --embedder ollama, which takes --ollama-url and --ollama-model)", f.name)
@@ -61,8 +62,9 @@ func remoteEmbedder(kind, model string) (*embedding.Remote, error) {
 		return nil, fmt.Errorf("--model names a local model; with --embedder %s use --ollama-model or --embed-model", kind)
 	}
 	cfg := embedding.RemoteConfig{
-		QueryPrefix:    cliFlags.embedQueryPrefix.v,
-		DocumentPrefix: cliFlags.embedDocPrefix.v,
+		QueryPrefix:       cliFlags.embedQueryPrefix.v,
+		DocumentPrefix:    cliFlags.embedDocPrefix.v,
+		AllowInsecureHTTP: cliFlags.embedInsecureHTTP,
 	}
 	if kind == embedding.ProviderOllama {
 		if cliFlags.embedURL != "" || cliFlags.embedModel != "" {

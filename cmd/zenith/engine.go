@@ -32,10 +32,11 @@ var cliFlags struct {
 	ollamaURL   string
 	ollamaModel string
 
-	embedURL         string // --embedder api
-	embedModel       string // --embedder api
-	embedQueryPrefix optionalString
-	embedDocPrefix   optionalString
+	embedURL          string // --embedder api
+	embedModel        string // --embedder api
+	embedQueryPrefix  optionalString
+	embedDocPrefix    optionalString
+	embedInsecureHTTP bool
 
 	queryCacheSize              int
 	queryCacheTTL               time.Duration

@@ -28,6 +28,7 @@ func addEngineFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&cliFlags.ollamaModel, "ollama-model", "nomic-embed-text", "Ollama embedding model")
 	cmd.Flags().StringVar(&cliFlags.embedURL, "embed-url", "", "API base URL for --embedder api (default https://api.openai.com)")
 	cmd.Flags().StringVar(&cliFlags.embedModel, "embed-model", "", "Model name for --embedder api")
+	cmd.Flags().BoolVar(&cliFlags.embedInsecureHTTP, "embed-allow-insecure-http", false, "Send the API key over plain http to a host that is not loopback")
 	cmd.Flags().Var(&cliFlags.embedQueryPrefix, "embed-query-prefix", "Text put before each query with --embedder ollama|api (default: what the model's card asks for)")
 	cmd.Flags().Var(&cliFlags.embedDocPrefix, "embed-doc-prefix", "Text put before each document with --embedder ollama|api; changing it requires re-indexing")
 	cmd.Flags().IntVar(&cliFlags.queryCacheSize, "query-cache-size", 1000, "Query-result cache entry count (L1, in-process); 0 disables the query-result cache")

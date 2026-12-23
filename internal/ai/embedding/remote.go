@@ -63,6 +63,9 @@ type RemoteConfig struct {
 	URL    string // base URL; for the API, also accepted ending in /v1 or /embeddings
 	Model  string // required for the API
 	APIKey string // sent as a bearer token; empty sends none
+	// AllowInsecureHTTP lets APIKey be sent over plain http to a host that is
+	// not loopback, where anyone on the path can read it.
+	AllowInsecureHTTP bool
 	// QueryPrefix and DocumentPrefix are put before each query and document.
 	// nil means the default for the model (see DefaultPrefixes).
 	QueryPrefix    *string
@@ -236,6 +239,10 @@ func newRemote(provider string, cfg RemoteConfig) (*Remote, error) {
 		sleep: sleepContext,
 	}
 	if ip := net.ParseIP(u.Hostname()); key != "" && u.Scheme == "http" && u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		if !cfg.AllowInsecureHTTP {
+			return nil, errors.New("embedding: refusing to send the API key over plain http to a host that is not loopback; " +
+				"use https, or opt in with AllowInsecureHTTP (--embed-allow-insecure-http, ZENITH_EMBED_ALLOW_INSECURE_HTTP=1)")
+		}
 		slog.Warn("embedding: the API key and document text go unencrypted over http", "host", u.Host)
 	}
 	return r, nil

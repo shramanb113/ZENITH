@@ -72,6 +72,7 @@ func main() {
 	var remote embedding.RemoteConfig
 	flag.StringVar(&remote.URL, "embed-url", "", "Base URL for --embedder ollama|api (default http://localhost:11434 or https://api.openai.com)")
 	flag.StringVar(&remote.Model, "embed-model", "", "Model for --embedder ollama|api (required for api; ollama default nomic-embed-text)")
+	flag.BoolVar(&remote.AllowInsecureHTTP, "embed-allow-insecure-http", false, "Send the API key over plain http to a host that is not loopback")
 	flag.Func("embed-query-prefix", "Text put before each query (default: what the model asks for)", func(s string) error { remote.QueryPrefix = &s; return nil })
 	flag.Func("embed-doc-prefix", "Text put before each document; changing it requires re-indexing", func(s string) error { remote.DocumentPrefix = &s; return nil })
 	flag.StringVar(&model, "model", "", "Model id for --embedder auto|local (default: the bundled model)")
@@ -191,6 +192,7 @@ func checkRemoteFlags(kind string, remote embedding.RemoteConfig) error {
 		{"--embed-model", remote.Model != ""},
 		{"--embed-query-prefix", remote.QueryPrefix != nil},
 		{"--embed-doc-prefix", remote.DocumentPrefix != nil},
+		{"--embed-allow-insecure-http", remote.AllowInsecureHTTP},
 	} {
 		if f.given {
 			return fmt.Errorf("%s has no effect without a remote embedder: add --embedder api or --embedder ollama", f.name)

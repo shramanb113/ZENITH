@@ -6,8 +6,9 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"strings"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/shramanb113/ZENITH/gen/go/zenithproto"
@@ -127,7 +128,7 @@ func buildEmbedder(cache *storage.EmbeddingCache) (embedding.Embedder, bool, err
 	var base embedding.Embedder
 	switch kind := os.Getenv("ZENITH_EMBEDDER"); kind {
 	case "", "local":
-		for _, name := range []string{"ZENITH_EMBED_URL", "ZENITH_EMBED_MODEL", "ZENITH_EMBED_QUERY_PREFIX", "ZENITH_EMBED_DOC_PREFIX"} {
+		for _, name := range []string{"ZENITH_EMBED_URL", "ZENITH_EMBED_MODEL", "ZENITH_EMBED_QUERY_PREFIX", "ZENITH_EMBED_DOC_PREFIX", "ZENITH_EMBED_ALLOW_INSECURE_HTTP"} {
 			// A set but empty prefix means "no prefix", so it counts.
 			if v, set := os.LookupEnv(name); v != "" || (set && strings.HasSuffix(name, "_PREFIX")) {
 				return nil, false, fmt.Errorf("%s has no effect without a remote embedder: add ZENITH_EMBEDDER=api (or ZENITH_EMBEDDER=ollama)", name)
@@ -143,6 +144,13 @@ func buildEmbedder(cache *storage.EmbeddingCache) (embedding.Embedder, bool, err
 		cfg := embedding.RemoteConfig{URL: os.Getenv("ZENITH_EMBED_URL"), Model: os.Getenv("ZENITH_EMBED_MODEL")}
 		if kind == embedding.ProviderAPI {
 			cfg.APIKey = os.Getenv("ZENITH_EMBED_API_KEY")
+		}
+		if s := os.Getenv("ZENITH_EMBED_ALLOW_INSECURE_HTTP"); s != "" {
+			allow, err := strconv.ParseBool(s)
+			if err != nil {
+				return nil, false, fmt.Errorf("ZENITH_EMBED_ALLOW_INSECURE_HTTP must be 1 or 0, not %q", s)
+			}
+			cfg.AllowInsecureHTTP = allow
 		}
 		if p, set := os.LookupEnv("ZENITH_EMBED_QUERY_PREFIX"); set {
 			cfg.QueryPrefix = &p

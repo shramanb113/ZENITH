@@ -339,6 +339,13 @@ db, err = zenith.Open("notes.db",
     zenith.WithAPIEmbedder("", "text-embedding-3-small", os.Getenv("ZENITH_EMBED_API_KEY")))
 ```
 
+**Plain HTTP.** An API key is never sent over `http://` to a host other than
+loopback (`localhost`, `127.0.0.1`, `[::1]`), because anyone on the path could
+read it: the address is refused. If you accept that, for example on a network
+you control, opt in with `--embed-allow-insecure-http` (CLI and `zenith-mcp`),
+`ZENITH_EMBED_ALLOW_INSECURE_HTTP=1` (`cmd/server`) or
+`zenith.AllowInsecureHTTP()` (Go). Without a key, `http://` is accepted.
+
 **Prefixes.** Some models expect a different instruction before queries and
 documents. These are set for you: `nomic-embed-text` (`search_query: ` /
 `search_document: `), E5 (`query: ` / `passage: `) and `mxbai-embed-large`
@@ -388,6 +395,7 @@ zenith index --db my-index.db ~/Projects
 --embed-url    string   API base URL for --embedder api (default: https://api.openai.com)
 --embed-model  string   Model for --embedder api; the key comes from ZENITH_EMBED_API_KEY
 --embed-query-prefix, --embed-doc-prefix  string  see "Bring your own model"
+--embed-allow-insecure-http       Send the API key over plain http to a non-loopback host
 --attr         key=value  Attach metadata to every indexed document (repeatable), e.g.
                            --attr tenant=acme --attr year=2024 --attr public=true.
                            Search it back with --where / --filter (see "Metadata filtering").

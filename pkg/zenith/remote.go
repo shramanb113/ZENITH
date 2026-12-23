@@ -27,6 +27,13 @@ func EmbedPrefixes(query, document string) RemoteOption {
 	}
 }
 
+// AllowInsecureHTTP lets the API key be sent over plain http to a host that is
+// not loopback. Without it such an address is refused, because anyone on the
+// path can read the key.
+func AllowInsecureHTTP() RemoteOption {
+	return func(c *embedding.RemoteConfig) { c.AllowInsecureHTTP = true }
+}
+
 // WithOllama embeds with a model served by Ollama. "" means
 // http://localhost:11434 and nomic-embed-text.
 //
