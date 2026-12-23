@@ -246,6 +246,7 @@ func Retrieve(h int64, query, optsJSON string) (string, error) {
 		searchOpts
 		MaxTokens int     `json:"max_tokens"`
 		Diversity float64 `json:"diversity"`
+		PerSource int     `json:"max_per_source"`
 	}
 	if err := decode(optsJSON, &ro); err != nil {
 		return "", err
@@ -259,7 +260,7 @@ func Retrieve(h int64, query, optsJSON string) (string, error) {
 		return "", err
 	}
 	pc, err := db.Retrieve(context.Background(), query,
-		zenith.RetrieveOptions{MaxTokens: ro.MaxTokens, Diversity: ro.Diversity, MinRelevance: minRel}, opts...)
+		zenith.RetrieveOptions{MaxTokens: ro.MaxTokens, Diversity: ro.Diversity, MinRelevance: minRel, MaxPerSource: ro.PerSource}, opts...)
 	if err != nil {
 		return "", err
 	}

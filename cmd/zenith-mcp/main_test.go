@@ -178,6 +178,33 @@ func TestSearchCollectionReportsRelevanceAndHonoursMinRelevance(t *testing.T) {
 	}
 }
 
+// retrieve takes max_per_source, as it takes min_relevance.
+func TestRetrieveHonoursMaxPerSource(t *testing.T) {
+	s := newTestMCPServer(t)
+	for i, id := range []string{"long#c0", "long#c1", "long#c2"} {
+		call(t, s, "tools/call", i, map[string]any{
+			"name": "upsert_document",
+			"arguments": map[string]any{"collection": "kb", "id": id, "text": "needle passage " + []string{"alpha bravo", "delta echo", "golf hotel"}[i],
+				"attrs": map[string]any{"source": "long"}},
+		})
+	}
+	passages := func(args map[string]any) int {
+		args["collection"], args["query"], args["min_relevance"] = "kb", "needle", -1
+		resp := call(t, s, "tools/call", 4, map[string]any{"name": "retrieve", "arguments": args})
+		text, isErr := toolCallResult(t, resp)
+		if isErr {
+			t.Fatal(text)
+		}
+		return strings.Count(text, "needle passage")
+	}
+	if got := passages(map[string]any{}); got != 3 {
+		t.Fatalf("omitted: %d passages, want 3", got)
+	}
+	if got := passages(map[string]any{"max_per_source": 1}); got != 1 {
+		t.Fatalf("max_per_source 1: %d passages", got)
+	}
+}
+
 func TestGetDocumentNotFoundIsToolError(t *testing.T) {
 	s := newTestMCPServer(t)
 	call(t, s, "tools/call", 1, map[string]any{

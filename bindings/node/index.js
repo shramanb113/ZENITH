@@ -144,6 +144,10 @@ class Database {
       if (typeof o.minRelevance !== 'number' || Number.isNaN(o.minRelevance) || o.minRelevance > 1) throw new InvalidArgumentError('minRelevance must be a number up to 1');
       if (o.minRelevance !== 0) options.min_relevance = o.minRelevance;
     }
+    if (o.maxPerSource !== undefined) {
+      if (!Number.isSafeInteger(o.maxPerSource)) throw new InvalidArgumentError('maxPerSource must be an integer');
+      if (o.maxPerSource !== 0) options.max_per_source = o.maxPerSource;
+    }
     if (o.filter) options.filter = o.filter;
     return { handle: this._handle(), query: text('query', query), options };
   }

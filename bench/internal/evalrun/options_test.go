@@ -60,7 +60,6 @@ func TestParseOptions_Flags(t *testing.T) {
 func TestKnobs_UnwiredFailsLoudly(t *testing.T) {
 	all := []config{{name: "retrieve", retrieve: true}, {name: "rerank", rerank: true}}
 	for name, k := range map[string]Knobs{
-		"-max-per-source":     {MaxPerSource: -1},
 		"-sentence-relevance": {SentenceRelevance: -1},
 		"-group-files":        {GroupFiles: true},
 		"-fusion":             {Fusion: "minmax:0.5"},
@@ -75,7 +74,7 @@ func TestKnobs_UnwiredFailsLoudly(t *testing.T) {
 	}
 	// Wired knobs still need a config that reads them.
 	search := []config{{name: "hybrid"}}
-	for name, k := range map[string]Knobs{"-min-relevance": {MinRelevance: 0.2}, "-reranker": {Reranker: "x"}} {
+	for name, k := range map[string]Knobs{"-min-relevance": {MinRelevance: 0.2}, "-max-per-source": {MaxPerSource: -1}, "-reranker": {Reranker: "x"}} {
 		if err := k.check(search); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s without a config that reads it: err = %v", name, err)
 		}

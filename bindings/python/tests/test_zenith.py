@@ -41,6 +41,13 @@ class RoundTrip(unittest.TestCase):
             self.assertEqual(db.retrieve("refund window", min_relevance=0.9)["citations"], [])
             self.assertEqual(len(db.retrieve("refund window", min_relevance=-1)["citations"]), 1)
 
+    def test_retrieve_max_per_source(self):
+        with zenith.open(bm25_only=True) as db:
+            db.add("long#c0", "needle alpha bravo", source="long")
+            db.add("long#c1", "needle delta echo", source="long")
+            self.assertEqual(len(db.retrieve("needle", min_relevance=-1)["citations"]), 2)
+            self.assertEqual(len(db.retrieve("needle", min_relevance=-1, max_per_source=1)["citations"]), 1)
+
     def test_add_many_is_atomic_and_keeps_attributes(self):
         with zenith.open(bm25_only=True) as db:
             db.add_many([

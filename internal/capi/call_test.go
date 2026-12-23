@@ -82,6 +82,22 @@ func TestCall_RetrieveHonoursMinRelevance(t *testing.T) {
 	}
 }
 
+func TestCall_RetrieveHonoursMaxPerSource(t *testing.T) {
+	h := open(t)
+	capi.Add(h, "long#c0", "needle alpha bravo", `{"source":"long"}`)
+	capi.Add(h, "long#c1", "needle delta echo", `{"source":"long"}`)
+	call := func(opts string) int {
+		r := capi.Call("retrieve", fmt.Sprintf(`{"handle":%d,"query":"needle","options":%s}`, h, opts))
+		return strings.Count(r, `"id":"long#c`)
+	}
+	if n := call(`{"min_relevance":-1}`); n != 2 {
+		t.Fatalf("omitted: %d passages, want 2", n)
+	}
+	if n := call(`{"min_relevance":-1,"max_per_source":1}`); n != 1 {
+		t.Fatalf("max_per_source 1: %d passages", n)
+	}
+}
+
 func TestCall_AddManyStoresEveryDocumentAtomically(t *testing.T) {
 	h := open(t)
 	r := capi.Call("add_many", fmt.Sprintf(`{"handle":%d,"docs":[

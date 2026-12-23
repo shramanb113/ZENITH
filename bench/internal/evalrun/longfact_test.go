@@ -2,6 +2,7 @@ package evalrun
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,12 +16,14 @@ const longFactDir = "../../testdata/longfact"
 type fakeDB struct {
 	docs   int
 	answer func(string) string
+	ro     zenith.RetrieveOptions // of the last Retrieve
 }
 
 func (f *fakeDB) Add(context.Context, string, string) error             { f.docs++; return nil }
 func (f *fakeDB) AddBatch(_ context.Context, d map[string]string) error { f.docs += len(d); return nil }
 func (f *fakeDB) Close() error                                          { return nil }
-func (f *fakeDB) Retrieve(_ context.Context, q string, _ zenith.RetrieveOptions, _ ...zenith.SearchOption) (zenith.PromptContext, error) {
+func (f *fakeDB) Retrieve(_ context.Context, q string, ro zenith.RetrieveOptions, _ ...zenith.SearchOption) (zenith.PromptContext, error) {
+	f.ro = ro
 	return zenith.PromptContext{Text: "[1] " + f.answer(q), Tokens: 10}, nil
 }
 
@@ -67,5 +70,28 @@ func TestLongFact_RunsOnTheLibrary(t *testing.T) {
 	}
 	if rep.Results[0].Tokens <= 0 || rep.Config["min-relevance"] != "-1" {
 		t.Errorf("report %+v", rep)
+	}
+}
+
+// -max-per-source reaches Retrieve and is recorded; negative asks for unlimited.
+func TestKnobs_MaxPerSource(t *testing.T) {
+	set, err := dataset.LoadLongFact(longFactDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{1, -1} {
+		k, err := ParseOptions([]string{"-max-per-source", strconv.Itoa(n)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := &fakeDB{answer: func(string) string { return "" }}
+		rep, err := RunLongFact(context.Background(), LongFactOptions{Set: set, Knobs: k,
+			open: func() (longFactDB, error) { return f, nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.ro.MaxPerSource != n || rep.Config["max-per-source"] != strconv.Itoa(n) {
+			t.Errorf("-max-per-source %d: Retrieve got %d, recorded %v", n, f.ro.MaxPerSource, rep.Config)
+		}
 	}
 }

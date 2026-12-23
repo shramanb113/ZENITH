@@ -16,7 +16,7 @@ import (
 // check refuses it, so that no run reports a setting nothing read.
 type Knobs struct {
 	MinRelevance      float64 // RetrieveOptions.MinRelevance; negative keeps every candidate
-	MaxPerSource      int     // not wired
+	MaxPerSource      int     // RetrieveOptions.MaxPerSource; negative is unlimited
 	SentenceRelevance int     // leading candidates judged by sentence; 0 = as shipped, -1 = off; not wired
 	GroupFiles        bool    // not wired
 	Fusion            string  // "" (rrf) or "minmax:A"; not wired
@@ -30,7 +30,7 @@ type Knobs struct {
 // BindKnobs adds one flag per knob to fs, filling k when fs is parsed.
 func BindKnobs(fs *flag.FlagSet, k *Knobs) {
 	fs.Float64Var(&k.MinRelevance, "min-relevance", 0, "Retrieve's relevance floor (0 = as shipped, negative = none)")
-	fs.IntVar(&k.MaxPerSource, "max-per-source", 0, "passages Retrieve keeps per source (0 = as shipped)")
+	fs.IntVar(&k.MaxPerSource, "max-per-source", 0, "passages Retrieve keeps per source (0 = as shipped, negative = unlimited)")
 	fs.IntVar(&k.SentenceRelevance, "sentence-relevance", 0, "leading candidates judged by their best sentence (0 = as shipped, -1 = off)")
 	fs.BoolVar(&k.GroupFiles, "group-files", false, "fuse evidence per file")
 	fs.Func("fusion", "rrf (as shipped) or minmax:A", func(s string) error {
@@ -68,7 +68,6 @@ func (k Knobs) check(configs []config) error {
 		flag string
 		set  bool
 	}{
-		{"-max-per-source", k.MaxPerSource != 0},
 		{"-sentence-relevance", k.SentenceRelevance != 0},
 		{"-group-files", k.GroupFiles},
 		{"-fusion", k.Fusion != ""},
@@ -83,6 +82,9 @@ func (k Knobs) check(configs []config) error {
 	}
 	if k.MinRelevance != 0 && !slices.ContainsFunc(configs, func(c config) bool { return c.retrieve }) {
 		return fmt.Errorf("-min-relevance needs the retrieve or longfact config")
+	}
+	if k.MaxPerSource != 0 && !slices.ContainsFunc(configs, func(c config) bool { return c.retrieve }) {
+		return fmt.Errorf("-max-per-source needs the retrieve or longfact config")
 	}
 	if k.Reranker != "" && !slices.ContainsFunc(configs, func(c config) bool { return c.rerank }) {
 		return fmt.Errorf("-reranker needs the rerank config")
@@ -115,5 +117,5 @@ func (k Knobs) record(c zenith.ChunkOptions) map[string]string {
 }
 
 func (k Knobs) retrieveOptions() zenith.RetrieveOptions {
-	return zenith.RetrieveOptions{MaxTokens: 2000, MinRelevance: k.MinRelevance}
+	return zenith.RetrieveOptions{MaxTokens: 2000, MinRelevance: k.MinRelevance, MaxPerSource: k.MaxPerSource}
 }

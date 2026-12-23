@@ -18,6 +18,10 @@ type PromptContext = retrieval.Context
 // parent document id, Attrs that passage's metadata.
 type Citation = retrieval.Citation
 
+// defaultMaxPerSource is what a zero RetrieveOptions.MaxPerSource means;
+// negative is unlimited.
+const defaultMaxPerSource = -1
+
 // RetrieveOptions tunes Retrieve. The zero value is usable.
 type RetrieveOptions struct {
 	// MaxTokens bounds the returned text. Default 2000.
@@ -46,6 +50,11 @@ type RetrieveOptions struct {
 	// the 0.5 suggested for Search: a model can ignore a weak passage but cannot
 	// use one that was dropped. A negative value keeps every candidate.
 	MinRelevance float64
+	// MaxPerSource caps how many passages of one source (Citation.Source: a
+	// chunked document or file) are kept, the best ranked first. 0 means the
+	// default, unlimited; a negative value is always unlimited. It applies to
+	// the Candidates hits, so it does not by itself bring in other sources.
+	MaxPerSource int
 }
 
 // Retrieve searches like Search, then turns the hits into prompt material:
@@ -92,6 +101,9 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	}
 	if ro.DuplicateThreshold == 0 {
 		ro.DuplicateThreshold = 0.8
+	}
+	if ro.MaxPerSource == 0 {
+		ro.MaxPerSource = defaultMaxPerSource
 	}
 
 	so := &searchOptions{limit: db.opts.limit}
@@ -154,6 +166,7 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		})
 	}
 
+	hits = retrieval.CapPerSource(hits, ro.MaxPerSource)
 	hits = retrieval.DropNearDuplicates(hits, ro.DuplicateThreshold, nil)
 	hits = retrieval.Diversify(hits, len(hits), ro.Diversity, nil)
 	return retrieval.Assemble(hits, retrieval.Budget{MaxTokens: ro.MaxTokens, Count: ro.CountTokens}), nil

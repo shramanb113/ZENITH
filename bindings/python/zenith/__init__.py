@@ -200,11 +200,14 @@ class Database:
         return _native.call("search", handle=self._handle(), query=_text("query", query), options=opts)
 
     def retrieve(self, query: str, max_tokens: int = 2000, diversity: float = 0.5,
-                 filter: Optional[dict] = None, min_relevance: float = 0.0) -> Dict[str, Any]:
+                 filter: Optional[dict] = None, min_relevance: float = 0.0,
+                 max_per_source: int = 0) -> Dict[str, Any]:
         """Prompt-ready context: ``{"context", "citations", "tokens", "truncated"}``.
 
         Passages that do not answer the query are left out. ``min_relevance`` moves that
         bar (0 = the default, 0.3; a negative number keeps every candidate).
+        ``max_per_source`` caps the passages taken from one document (0 = the default,
+        no limit; a negative number is no limit).
         """
         if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1:
             raise InvalidArgumentError("max_tokens must be a positive integer")
@@ -216,6 +219,10 @@ class Database:
             raise InvalidArgumentError("min_relevance must be a number up to 1")
         if min_relevance:
             opts["min_relevance"] = min_relevance
+        if not isinstance(max_per_source, int) or isinstance(max_per_source, bool):
+            raise InvalidArgumentError("max_per_source must be an integer")
+        if max_per_source:
+            opts["max_per_source"] = max_per_source
         if filter:
             opts["filter"] = filter
         return _native.call("retrieve", handle=self._handle(), query=_text("query", query), options=opts)
