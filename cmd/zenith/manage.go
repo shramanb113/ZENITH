@@ -247,8 +247,12 @@ var rmCmd = &cobra.Command{
 		var firstErr error
 		for _, a := range args {
 			target := a
-			if abs, err := filepath.Abs(a); err == nil && pathExists(abs) {
-				target = abs
+			// Read a as a path only when a file is really there: ids such as
+			// URLs are not valid file names, which is not "does not exist".
+			if abs, err := filepath.Abs(a); err == nil {
+				if _, err := os.Stat(abs); err == nil {
+					target = abs
+				}
 			}
 			n, err := removeTarget(context.Background(), db, hashes, target)
 			if err != nil {
