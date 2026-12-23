@@ -201,6 +201,20 @@ var rerankerRegistry = []RerankerSpec{
 		ModelURL:    "https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2/resolve/main/onnx/model_quantized.onnx",
 		SizeMB:      23,
 	},
+	// The two below are ONNX exports of the cross-encoder/ models of the same
+	// name, which are Apache-2.0.
+	{
+		ID:          "ms-marco-MiniLM-L-12-v2",
+		Description: "cross-encoder trained on MS MARCO, twice the depth of L-6 (Apache-2.0); not yet benchmarked here",
+		ModelURL:    "https://huggingface.co/Xenova/ms-marco-MiniLM-L-12-v2/resolve/main/onnx/model_int8.onnx",
+		SizeMB:      34,
+	},
+	{
+		ID:          "ms-marco-TinyBERT-L-2-v2",
+		Description: "cross-encoder trained on MS MARCO, two layers: the fastest and weakest (Apache-2.0); not yet benchmarked here",
+		ModelURL:    "https://huggingface.co/Xenova/ms-marco-TinyBERT-L-2-v2/resolve/main/onnx/model_int8.onnx",
+		SizeMB:      5,
+	},
 }
 
 // RerankerModels returns every registered reranker, sorted by ID.
