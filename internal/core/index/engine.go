@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -366,6 +367,23 @@ func (e *Engine) EmbedTexts(ctx context.Context, texts []string) [][]float32 {
 		docs[i] = BatchDoc{Text: t}
 	}
 	return e.embedDocs(ctx, docs)
+}
+
+// Similarities returns the cosine of query to each text, embedding the texts
+// in one EmbedTexts call. It is NaN where either could not be embedded.
+func (e *Engine) Similarities(ctx context.Context, query string, texts []string) []float64 {
+	q := e.queryEmbeddingForExplain(ctx, query)
+	out := make([]float64, len(texts))
+	for i, v := range e.EmbedTexts(ctx, texts) {
+		var dot, qq, vv float64
+		for j := range min(len(q), len(v)) {
+			dot += float64(q[j]) * float64(v[j])
+			qq += float64(q[j]) * float64(q[j])
+			vv += float64(v[j]) * float64(v[j])
+		}
+		out[i] = dot / math.Sqrt(qq*vv) // 0/0 is NaN
+	}
+	return out
 }
 
 // docEmbedBatch is the ONNX inference sweet spot measured on 12-thread

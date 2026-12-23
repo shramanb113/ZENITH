@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/core/relevance"
 	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 )
 
@@ -21,6 +24,17 @@ type Citation = retrieval.Citation
 // defaultMaxPerSource is what a zero RetrieveOptions.MaxPerSource means;
 // negative is unlimited.
 const defaultMaxPerSource = -1
+
+// defaultSentenceRelevance is what a zero RetrieveOptions.SentenceRelevance
+// means; negative is off.
+const defaultSentenceRelevance = -1
+
+const (
+	// maxSentenceWords is the longest piece judged as one sentence.
+	maxSentenceWords = 40
+	// maxSentences bounds the sentences one Retrieve embeds.
+	maxSentences = 64
+)
 
 // RetrieveOptions tunes Retrieve. The zero value is usable.
 type RetrieveOptions struct {
@@ -63,6 +77,15 @@ type RetrieveOptions struct {
 	// default, unlimited; a negative value is always unlimited. It applies to
 	// the Candidates hits, so it does not by itself bring in other sources.
 	MaxPerSource int
+	// SentenceRelevance is experimental. N > 0 also judges the first N
+	// candidates sentence by sentence, since one vector for a whole passage
+	// dilutes a single fact in it: a passage below the floor takes its best
+	// sentence's Relevance when that is higher, and a passage longer than
+	// PassageWords is cut around the sentence closest in meaning to the query
+	// instead of around the query's words. At most 64 sentences are embedded, in
+	// one call. 0 means the default, off; a negative value is always off. It has
+	// no effect without an embedding model.
+	SentenceRelevance int
 }
 
 // Retrieve searches like Search, then turns the hits into prompt material:
@@ -121,6 +144,10 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		ro.MaxPerSource = defaultMaxPerSource
 	}
 
+	if ro.SentenceRelevance == 0 {
+		ro.SentenceRelevance = defaultSentenceRelevance
+	}
+
 	so := &searchOptions{limit: db.opts.limit}
 	for _, fn := range opts {
 		fn(so)
@@ -157,16 +184,26 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		}
 	}
 
-	floor := ro.MinRelevance
-	if ro.RelativeFloor > 0 {
-		best := 0.0
+	// floorFor is the relevance a candidate needs, and the best one any has.
+	floorFor := func() (floor, best float64) {
 		for _, r := range raw {
 			best = max(best, rel[r.ID])
 		}
-		if best < ro.EmptyBelow {
-			raw = nil
+		if ro.RelativeFloor > 0 {
+			return ro.RelativeFloor * best, best
 		}
-		floor = ro.RelativeFloor * best
+		return ro.MinRelevance, best
+	}
+	var closest map[string]string // passage id -> its sentence nearest the query
+	if n := min(ro.SentenceRelevance, len(raw)); n > 0 && db.semantic {
+		floor, _ := floorFor()
+		if closest, err = db.judgeSentences(ctx, query, so.indexFilter(), raw[:n], rel, floor, ro.PassageWords); err != nil {
+			return PromptContext{}, err
+		}
+	}
+	floor, best := floorFor()
+	if ro.RelativeFloor > 0 && best < ro.EmptyBelow {
+		raw = nil
 	}
 
 	hits := make([]retrieval.Hit, 0, len(raw))
@@ -179,7 +216,11 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 			continue
 		}
 		parent, _ := parseChunkID(r.ID)
-		text = retrieval.BestPassage(text, query, ro.PassageWords)
+		if s, ok := closest[r.ID]; ok {
+			text = retrieval.PassageAround(text, s, ro.PassageWords)
+		} else {
+			text = retrieval.BestPassage(text, query, ro.PassageWords)
+		}
 		attrs := db.engine.GetAttrs(r.ID)
 		if ref, ok := fileChunk(r.ID, attrs); ok {
 			parent = ref.Doc
@@ -197,6 +238,81 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	hits = retrieval.DropNearDuplicates(hits, ro.DuplicateThreshold, nil)
 	hits = retrieval.Diversify(hits, len(hits), ro.Diversity, nil)
 	return retrieval.Assemble(hits, retrieval.Budget{MaxTokens: ro.MaxTokens, Count: ro.CountTokens}), nil
+}
+
+// judgeSentences looks inside the leading candidates, embedding their sentences
+// in one call. When rel is not nil, a passage below floor takes its best
+// sentence's relevance if that is higher; the sentence is judged with the
+// passage's own keyword evidence. It returns, for each passage whose sentences
+// were all read, the one closest in meaning to the query. Only passages that
+// are below the floor or longer than words are read.
+func (db *DB) judgeSentences(ctx context.Context, query string, f *index.Filter, raw []index.SearchResponse, rel map[string]float64, floor float64, words int) (map[string]string, error) {
+	type span struct {
+		id       string
+		from, to int // its sentences in all
+		whole    bool
+		low      bool
+	}
+	var all []string
+	var spans []span
+	for _, r := range raw {
+		text, ok := db.engine.GetText(r.ID)
+		if !ok {
+			continue
+		}
+		low := rel != nil && rel[r.ID] < floor
+		if !low && (words <= 0 || len(strings.Fields(text)) <= words) {
+			continue
+		}
+		ss := retrieval.Sentences(text, maxSentenceWords)
+		room := min(len(ss), maxSentences-len(all))
+		if room <= 0 {
+			break
+		}
+		spans = append(spans, span{id: r.ID, from: len(all), to: len(all) + room, whole: room == len(ss), low: low})
+		all = append(all, ss[:room]...)
+	}
+	if len(all) == 0 {
+		return nil, nil
+	}
+	cos := db.engine.Similarities(ctx, query, all)
+
+	var lex map[string]relevance.Lexical
+	var noise relevance.Noise
+	var low []string
+	for _, s := range spans {
+		if s.low {
+			low = append(low, s.id)
+		}
+	}
+	if len(low) > 0 {
+		var err error
+		if lex, _, err = db.passageEvidence(ctx, query, f, low); err != nil {
+			return nil, err
+		}
+		noise = db.noiseFloor(ctx)
+	}
+
+	closest := make(map[string]string, len(spans))
+	for _, s := range spans {
+		best := -1
+		for i := s.from; i < s.to; i++ {
+			// NaN, a sentence that could not be embedded, is never chosen.
+			if !math.IsNaN(cos[i]) && (best < 0 || cos[i] > cos[best]) {
+				best = i
+			}
+		}
+		if best < 0 {
+			continue
+		}
+		if s.whole {
+			closest[s.id] = all[best]
+		}
+		if l, ok := lex[s.id]; ok {
+			rel[s.id] = max(rel[s.id], relevance.Confidence(noise, cos[best], l))
+		}
+	}
+	return closest, nil
 }
 
 // Count returns how many documents are currently indexed.

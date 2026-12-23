@@ -17,7 +17,7 @@ import (
 type Knobs struct {
 	MinRelevance      float64 // RetrieveOptions.MinRelevance; negative keeps every candidate
 	MaxPerSource      int     // RetrieveOptions.MaxPerSource; negative is unlimited
-	SentenceRelevance int     // leading candidates judged by sentence; 0 = as shipped, -1 = off; not wired
+	SentenceRelevance int     // RetrieveOptions.SentenceRelevance; 0 = as shipped, -1 = off
 	GroupFiles        bool    // not wired
 	Fusion            string  // "" (rrf) or "minmax:A"; not wired
 	IdentBoost        float64 // not wired
@@ -82,7 +82,6 @@ func (k Knobs) check(configs []config) error {
 		flag string
 		set  bool
 	}{
-		{"-sentence-relevance", k.SentenceRelevance != 0},
 		{"-group-files", k.GroupFiles},
 		{"-fusion", k.Fusion != ""},
 		{"-ident-boost", k.IdentBoost != 0},
@@ -104,6 +103,7 @@ func (k Knobs) check(configs []config) error {
 		flag string
 		set  bool
 	}{
+		{"-sentence-relevance", k.SentenceRelevance != 0},
 		{"-diversity", k.Diversity != 0},
 		{"-dup-threshold", k.DupThreshold != 0},
 		{"-passage-words", k.PassageWords != 0},
@@ -163,5 +163,5 @@ func (k Knobs) retrieveOptions() zenith.RetrieveOptions {
 	}
 	return zenith.RetrieveOptions{MaxTokens: maxTokens, MinRelevance: k.MinRelevance, MaxPerSource: k.MaxPerSource,
 		Diversity: k.Diversity, DuplicateThreshold: k.DupThreshold, PassageWords: k.PassageWords, Candidates: k.Candidates,
-		RelativeFloor: k.RelativeFloor, EmptyBelow: k.EmptyBelow}
+		RelativeFloor: k.RelativeFloor, EmptyBelow: k.EmptyBelow, SentenceRelevance: k.SentenceRelevance}
 }
