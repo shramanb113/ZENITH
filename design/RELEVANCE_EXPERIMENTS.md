@@ -58,7 +58,8 @@ Not changed, with reasons:
 - Smaller passages (120 or 80 tokens) raise Relevance on some questions and
   lower the first-result rate on others. The size is chosen on dev recall.
 
-Untried: judge Relevance on the best sentence of the leading passages.
+Judging Relevance on the best sentence of the leading passages has since been tried in `Retrieve`
+(Task 4, see below). It is not decided, and on its own it does not solve this.
 
 ## Phase 2 passage-size arms that did not win
 
@@ -72,3 +73,34 @@ Numbers are in `EVAL.md`, "After Phase 2".
   recall on NFCorpus `Retrieve` and on the Linux guide.
 - **Whole documents, window 512:** not rejected on quality (see `EVAL.md`). It is not the
   default because a file longer than 512 tokens is cut off and cannot be cited by passage.
+
+## Phase 3 arms (draft, 2026-12-23)
+
+Numbers, commits and settings are in `EVAL.md`, "After Phase 3". All were measured on the choosing
+splits only. No experimental knob has been removed yet.
+
+### Did not help
+
+- **100 `Retrieve` candidates instead of 30:** loses on SciFact and gains nothing on NFCorpus or the
+  long facts. Not finished on restic.
+- **Whole passages instead of the 150-word window:** loses nDCG@10 on all three sets.
+- **Dropping the near-duplicate step:** no change on SciFact or restic, +0.001 on NFCorpus. Kept.
+- **Dropping MMR:** +0.0027 on SciFact, nothing elsewhere. Kept at 0.5.
+- **At most 2 passages per source:** better than no cap on restic, worse than 1 on NFCorpus and
+  restic. The default is 1.
+- **Relative floor 0.5 or 0.7:** lower than 0.3 on NFCorpus; 0.7 also loses on the other sets and on
+  long facts.
+
+### Measured, not decided
+
+The Task 4, 6 and 8 arms ran on the old `Retrieve` defaults (absolute floor 0.3).
+
+- **Sentence relevance (`lift`):** small gains on SciFact and NFCorpus, none on restic, and 1 of 9
+  long facts alone.
+- **Trimming around the best sentence (`trim`):** no measurable change, and 0 of 9 long facts alone.
+- **Fusing evidence per document:** grouping parts changes little. Grouping files helps restic
+  `Search` with the best-part rule (+0.0100 nDCG@10) and not `Retrieve`. No change on the prose sets
+  that is above zero.
+- **Identifier list:** no restic gain at weight 0.5, 1 or 2, although 91.5% of restic `dev` queries
+  hold an identifier by the detector's rule.
+- **Reranker, newer models, min-max fusion:** pending.
