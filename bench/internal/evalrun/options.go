@@ -30,13 +30,17 @@ type Knobs struct {
 	PassageWords      int     // RetrieveOptions.PassageWords; negative keeps whole passages
 	MaxTokens         int     // RetrieveOptions.MaxTokens; 0 = 2000
 	Candidates        int     // RetrieveOptions.Candidates
+	RelativeFloor     float64 // RetrieveOptions.RelativeFloor; 0 = off
+	EmptyBelow        float64 // RetrieveOptions.EmptyBelow; read only with RelativeFloor
 }
 
 // BindKnobs adds one flag per knob to fs, filling k when fs is parsed.
 func BindKnobs(fs *flag.FlagSet, k *Knobs) {
 	fs.Float64Var(&k.MinRelevance, "min-relevance", 0, "Retrieve's relevance floor (0 = as shipped, negative = none)")
 	fs.IntVar(&k.MaxPerSource, "max-per-source", 0, "passages Retrieve keeps per source (0 = as shipped, negative = unlimited)")
-	fs.IntVar(&k.SentenceRelevance, "sentence-relevance", 0, "leading candidates judged by their best sentence (0 = as shipped, -1 = off)")
+	fs.Float64Var(&k.RelativeFloor, "relative-floor", 0, "Retrieve keeps passages within this share of the best relevance (0 = off)")
+	fs.Float64Var(&k.EmptyBelow, "empty-below", 0, "with -relative-floor, Retrieve returns nothing when the best relevance is below this")
+	fs.IntVar(&k.SentenceRelevance,"sentence-relevance", 0, "leading candidates judged by their best sentence (0 = as shipped, -1 = off)")
 	fs.BoolVar(&k.GroupFiles, "group-files", false, "fuse evidence per file")
 	fs.Func("fusion", "rrf (as shipped) or minmax:A", func(s string) error {
 		if s == "rrf" {
@@ -105,12 +109,17 @@ func (k Knobs) check(configs []config) error {
 		{"-passage-words", k.PassageWords != 0},
 		{"-max-tokens", k.MaxTokens != 0},
 		{"-candidates", k.Candidates != 0},
+		{"-relative-floor", k.RelativeFloor != 0},
+		{"-empty-below", k.EmptyBelow != 0},
 	} {
 		if u.set && !slices.ContainsFunc(configs, func(c config) bool { return c.retrieve }) {
 			return fmt.Errorf("%s needs the retrieve or longfact config", u.flag)
 		}
 	}
-	if k.Reranker != "" && !slices.ContainsFunc(configs, func(c config) bool { return c.rerank }) {
+	if k.EmptyBelow != 0 && k.RelativeFloor == 0 {
+		return fmt.Errorf("-empty-below needs -relative-floor")
+	}
+	if k.Reranker != "" &&!slices.ContainsFunc(configs, func(c config) bool { return c.rerank }) {
 		return fmt.Errorf("-reranker needs the rerank config")
 	}
 	return nil
@@ -139,6 +148,8 @@ func (k Knobs) record(c zenith.ChunkOptions) map[string]string {
 	add("passage-words", k.PassageWords != 0, k.PassageWords)
 	add("max-tokens", k.MaxTokens != 0, k.MaxTokens)
 	add("candidates", k.Candidates != 0, k.Candidates)
+	add("relative-floor", k.RelativeFloor != 0, k.RelativeFloor)
+	add("empty-below", k.EmptyBelow != 0, k.EmptyBelow)
 	add("chunk-tokens", c.MaxTokens != 0, c.MaxTokens)
 	add("window", c.Window != 0, c.Window)
 	add("whole", c.Disabled, true)
@@ -151,5 +162,6 @@ func (k Knobs) retrieveOptions() zenith.RetrieveOptions {
 		maxTokens = 2000
 	}
 	return zenith.RetrieveOptions{MaxTokens: maxTokens, MinRelevance: k.MinRelevance, MaxPerSource: k.MaxPerSource,
-		Diversity: k.Diversity, DuplicateThreshold: k.DupThreshold, PassageWords: k.PassageWords, Candidates: k.Candidates}
+		Diversity: k.Diversity, DuplicateThreshold: k.DupThreshold, PassageWords: k.PassageWords, Candidates: k.Candidates,
+		RelativeFloor: k.RelativeFloor, EmptyBelow: k.EmptyBelow}
 }

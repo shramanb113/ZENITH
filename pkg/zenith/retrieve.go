@@ -50,6 +50,14 @@ type RetrieveOptions struct {
 	// the 0.5 suggested for Search: a model can ignore a weak passage but cannot
 	// use one that was dropped. A negative value keeps every candidate.
 	MinRelevance float64
+	// RelativeFloor is experimental. In (0,1], it replaces MinRelevance: a
+	// candidate is kept when its Relevance is at least RelativeFloor times the
+	// best Relevance among the candidates. 0 means off.
+	RelativeFloor float64
+	// EmptyBelow is experimental and read only with RelativeFloor: when even the
+	// best candidate's Relevance is below it, Retrieve returns nothing. It is in
+	// [0,1].
+	EmptyBelow float64
 	// MaxPerSource caps how many passages of one source (Citation.Source: a
 	// chunked document or file) are kept, the best ranked first. 0 means the
 	// default, unlimited; a negative value is always unlimited. It applies to
@@ -84,6 +92,13 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	}
 	if ro.Diversity != ro.Diversity || ro.Diversity < 0 || ro.Diversity > 1 {
 		return PromptContext{}, fmt.Errorf("%w: Diversity must be between 0 and 1, got %v", ErrInvalidOption, ro.Diversity)
+	}
+	// Written as "not inside" so that NaN is refused too.
+	if !(ro.RelativeFloor >= 0 && ro.RelativeFloor <= 1) {
+		return PromptContext{}, fmt.Errorf("%w: RelativeFloor must be between 0 and 1, got %v", ErrInvalidOption, ro.RelativeFloor)
+	}
+	if !(ro.EmptyBelow >= 0 && ro.EmptyBelow <= 1) {
+		return PromptContext{}, fmt.Errorf("%w: EmptyBelow must be between 0 and 1, got %v", ErrInvalidOption, ro.EmptyBelow)
 	}
 	if ro.Diversity == 0 {
 		ro.Diversity = 0.5
@@ -132,7 +147,7 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	}
 
 	var rel map[string]float64
-	if ro.MinRelevance > 0 && len(raw) > 0 {
+	if (ro.MinRelevance > 0 || ro.RelativeFloor > 0) && len(raw) > 0 {
 		ids := make([]string, len(raw))
 		for i, r := range raw {
 			ids[i] = r.ID
@@ -142,9 +157,21 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		}
 	}
 
+	floor := ro.MinRelevance
+	if ro.RelativeFloor > 0 {
+		best := 0.0
+		for _, r := range raw {
+			best = max(best, rel[r.ID])
+		}
+		if best < ro.EmptyBelow {
+			raw = nil
+		}
+		floor = ro.RelativeFloor * best
+	}
+
 	hits := make([]retrieval.Hit, 0, len(raw))
 	for _, r := range raw {
-		if rel != nil && rel[r.ID] < ro.MinRelevance {
+		if rel != nil && rel[r.ID] < floor {
 			continue
 		}
 		text, ok := db.engine.GetText(r.ID)
