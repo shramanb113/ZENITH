@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"strings"
 	"os/signal"
 	"syscall"
 
@@ -126,6 +127,12 @@ func buildEmbedder(cache *storage.EmbeddingCache) (embedding.Embedder, bool, err
 	var base embedding.Embedder
 	switch kind := os.Getenv("ZENITH_EMBEDDER"); kind {
 	case "", "local":
+		for _, name := range []string{"ZENITH_EMBED_URL", "ZENITH_EMBED_MODEL", "ZENITH_EMBED_QUERY_PREFIX", "ZENITH_EMBED_DOC_PREFIX"} {
+			// A set but empty prefix means "no prefix", so it counts.
+			if v, set := os.LookupEnv(name); v != "" || (set && strings.HasSuffix(name, "_PREFIX")) {
+				return nil, false, fmt.Errorf("%s has no effect without a remote embedder: add ZENITH_EMBEDDER=api (or ZENITH_EMBEDDER=ollama)", name)
+			}
+		}
 		local, err := localembedder.New()
 		if err != nil {
 			slog.Warn("Local embedder unavailable", "error", err)

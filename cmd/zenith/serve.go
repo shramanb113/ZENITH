@@ -332,6 +332,9 @@ func runHTTP(addr string) error {
 // An explicitly requested --model that cannot load is a hard error — it must never
 // silently degrade to a different model (same rule as localEmbedderOrFallback).
 func sidecarEmbedder(kind, model string) (zenith.Embedder, string, error) {
+	if err := checkRemoteFlags(kind); err != nil {
+		return nil, "", err
+	}
 	switch kind {
 	case "deterministic":
 		if model != "" {

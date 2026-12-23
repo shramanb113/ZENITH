@@ -31,6 +31,30 @@ func isRemoteKind(kind string) bool {
 	return kind == embedding.ProviderOllama || kind == embedding.ProviderAPI
 }
 
+// checkRemoteFlags refuses a remote model's flags when kind is a local
+// embedder, which would ignore them.
+func checkRemoteFlags(kind string) error {
+	switch kind {
+	case "", "auto", "local", "deterministic":
+	default:
+		return nil
+	}
+	for _, f := range []struct {
+		name  string
+		given bool
+	}{
+		{"--embed-url", cliFlags.embedURL != ""},
+		{"--embed-model", cliFlags.embedModel != ""},
+		{"--embed-query-prefix", cliFlags.embedQueryPrefix.v != nil},
+		{"--embed-doc-prefix", cliFlags.embedDocPrefix.v != nil},
+	} {
+		if f.given {
+			return fmt.Errorf("%s has no effect without a remote embedder: add --embedder api (or --embedder ollama, which takes --ollama-url and --ollama-model)", f.name)
+		}
+	}
+	return nil
+}
+
 // remoteEmbedder builds the model named by the flags. Nothing is sent.
 func remoteEmbedder(kind, model string) (*embedding.Remote, error) {
 	if model != "" {

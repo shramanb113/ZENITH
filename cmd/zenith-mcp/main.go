@@ -125,6 +125,10 @@ func main() {
 // deterministic embedder (with a stderr warning), so search still works.
 // A remote model that was asked for is never replaced by another.
 func buildEmbedder(kind, model, modelsDir string, logger *slog.Logger, remote embedding.RemoteConfig) (zenith.Embedder, string) {
+	if err := checkRemoteFlags(kind, remote); err != nil {
+		fmt.Fprintln(os.Stderr, "zenith-mcp: "+err.Error())
+		os.Exit(1)
+	}
 	switch kind {
 	case embedding.ProviderOllama, embedding.ProviderAPI:
 		if model != "" {
@@ -169,6 +173,30 @@ func buildEmbedder(kind, model, modelsDir string, logger *slog.Logger, remote em
 		os.Exit(1)
 		return nil, ""
 	}
+}
+
+// checkRemoteFlags refuses a remote model's flags when kind is a local
+// embedder, which would ignore them.
+func checkRemoteFlags(kind string, remote embedding.RemoteConfig) error {
+	switch kind {
+	case "", "auto", "local", "deterministic", "bm25":
+	default:
+		return nil
+	}
+	for _, f := range []struct {
+		name  string
+		given bool
+	}{
+		{"--embed-url", remote.URL != ""},
+		{"--embed-model", remote.Model != ""},
+		{"--embed-query-prefix", remote.QueryPrefix != nil},
+		{"--embed-doc-prefix", remote.DocumentPrefix != nil},
+	} {
+		if f.given {
+			return fmt.Errorf("%s has no effect without a remote embedder: add --embedder api or --embedder ollama", f.name)
+		}
+	}
+	return nil
 }
 
 func defaultCollectionsDir() string {

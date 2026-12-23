@@ -175,6 +175,9 @@ func effectiveFileHashPath() string {
 
 // resolveEmbedder selects the embedder based on cliFlags.embedder.
 func resolveEmbedder(alog *activitylog.Logger) (embedding.Embedder, string, error) {
+	if err := checkRemoteFlags(cliFlags.embedder); err != nil {
+		return nil, "", err
+	}
 	switch cliFlags.embedder {
 	case "", "auto", "local":
 		emb, name := localEmbedderOrFallback(alog)
