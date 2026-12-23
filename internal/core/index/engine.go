@@ -357,6 +357,16 @@ func (e *Engine) EmbedText(ctx context.Context, text string) []float32 {
 	return vec
 }
 
+// EmbedQueryText embeds text as a search query (with the model's query prefix,
+// if it has one) without searching. It returns nil when embedding fails.
+func (e *Engine) EmbedQueryText(ctx context.Context, text string) []float32 {
+	vec, err := embedding.EmbedQuery(ctx, e.embedder, text)
+	if err != nil {
+		return nil
+	}
+	return vec
+}
+
 // EmbedTexts computes one embedding per text without indexing anything,
 // using the same length-bucketed batching as AddBatch. The result aligns by
 // index with texts; a failed batch leaves the corresponding entries nil.

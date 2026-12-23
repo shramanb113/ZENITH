@@ -58,13 +58,13 @@ func TestRetrieve_RelativeFloor(t *testing.T) {
 		ro   RetrieveOptions
 		want []string
 	}{
-		{"off", RetrieveOptions{MinRelevance: strict}, nil},
-		{"keeps those near the best", RetrieveOptions{MinRelevance: strict, RelativeFloor: ratio * 0.99}, []string{"both", "one"}},
-		{"drops those far below it", RetrieveOptions{MinRelevance: -1, RelativeFloor: math.Min(1, ratio*1.01)}, []string{"both"}},
-		{"1 keeps the best only", RetrieveOptions{RelativeFloor: 1}, []string{"both"}},
-		{"best above EmptyBelow", RetrieveOptions{RelativeFloor: 1, EmptyBelow: best * 0.99}, []string{"both"}},
-		{"best below EmptyBelow", RetrieveOptions{RelativeFloor: 1, EmptyBelow: math.Min(1, best*1.01)}, nil},
-		{"EmptyBelow alone does nothing", RetrieveOptions{MinRelevance: -1, EmptyBelow: 1}, []string{"both", "one"}},
+		{"off", RetrieveOptions{FloorFrom: -1, MinRelevance: strict}, nil},
+		{"keeps those near the best", RetrieveOptions{FloorFrom: -1, MinRelevance: strict, RelativeFloor: ratio * 0.99}, []string{"both", "one"}},
+		{"drops those far below it", RetrieveOptions{FloorFrom: -1, MinRelevance: -1, RelativeFloor: math.Min(1, ratio*1.01)}, []string{"both"}},
+		{"1 keeps the best only", RetrieveOptions{FloorFrom: -1, RelativeFloor: 1}, []string{"both"}},
+		{"best above EmptyBelow", RetrieveOptions{FloorFrom: -1, RelativeFloor: 1, EmptyBelow: best * 0.99}, []string{"both"}},
+		{"best below EmptyBelow", RetrieveOptions{FloorFrom: -1, RelativeFloor: 1, EmptyBelow: math.Min(1, best*1.01)}, nil},
+		{"EmptyBelow alone does nothing", RetrieveOptions{FloorFrom: -1, MinRelevance: -1, EmptyBelow: 1}, []string{"both", "one"}},
 	} {
 		got := cited(c.ro)
 		// "none" matches no query word; whether it is a candidate at all is the
@@ -84,6 +84,60 @@ func TestRetrieve_RejectsBadFloors(t *testing.T) {
 	} {
 		if _, err := db.Retrieve(context.Background(), "q", ro); !errors.Is(err, ErrInvalidOption) {
 			t.Errorf("relative floor %v, empty below %v: err = %v, want ErrInvalidOption", ro.RelativeFloor, ro.EmptyBelow, err)
+		}
+	}
+}
+
+// FloorFrom switches the relative floor off when even the best candidate is
+// weak: then nothing is dropped for being far below it.
+func TestRetrieve_FloorFrom(t *testing.T) {
+	ctx := context.Background()
+	db := openRetrieveDB(t)
+	for id, text := range map[string]string{
+		"both": "Refund window: items may be returned within thirty days.",
+		"one":  "The kitchen window was cleaned on Friday by the caretaker.",
+	} {
+		if err := db.Add(ctx, id, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const query = "refund window policy for annual subscriptions"
+	rs, err := db.Search(ctx, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	best := 0.0
+	for _, r := range rs {
+		best = math.Max(best, r.Relevance)
+	}
+	if best <= 0 || best >= 1 {
+		t.Fatalf("fixture: best relevance %v", best)
+	}
+	cited := func(ro RetrieveOptions) []string {
+		t.Helper()
+		pc, err := db.Retrieve(ctx, query, ro)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, c := range pc.Citations {
+			ids = append(ids, c.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	if got := cited(RetrieveOptions{RelativeFloor: 1, FloorFrom: best * 0.99}); !slices.Equal(got, []string{"both"}) {
+		t.Errorf("best above FloorFrom: cited %v, want the floor to apply", got)
+	}
+	if got := cited(RetrieveOptions{RelativeFloor: 1, FloorFrom: math.Min(1, best*1.01)}); !slices.Equal(got, []string{"both", "one"}) {
+		t.Errorf("best below FloorFrom: cited %v, want every candidate", got)
+	}
+	if got := cited(RetrieveOptions{RelativeFloor: 1, FloorFrom: 1, EmptyBelow: math.Min(1, best*1.01)}); got != nil {
+		t.Errorf("EmptyBelow still applies: cited %v", got)
+	}
+	for _, ff := range []float64{1.1, math.NaN()} {
+		if _, err := db.Retrieve(ctx, "q", RetrieveOptions{FloorFrom: ff}); !errors.Is(err, ErrInvalidOption) {
+			t.Errorf("FloorFrom %v: err = %v, want ErrInvalidOption", ff, err)
 		}
 	}
 }
