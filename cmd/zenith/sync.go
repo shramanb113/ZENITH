@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
@@ -36,11 +37,12 @@ type indexSummary struct {
 var pathExists = filePresent(os.Stat)
 
 // filePresent reports whether a path may still be there: only a certain "does
-// not exist" says otherwise. Windows says that for an unplugged drive or a
-// share that cannot be reached too, so the volume must answer as well.
+// not exist", or a parent that is now a file, says otherwise. Windows says "does
+// not exist" for an unplugged drive or a share that cannot be reached too, so
+// the volume must answer as well.
 func filePresent(stat func(string) (os.FileInfo, error)) func(string) bool {
 	return func(path string) bool {
-		if _, err := stat(path); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := stat(path); !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
 			return true
 		}
 		_, err := stat(filepath.VolumeName(path) + string(filepath.Separator))

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
@@ -24,6 +25,8 @@ func TestFilePresent_OnlyNotExistMeansGone(t *testing.T) {
 	}{
 		"there":            {nil, nil, true},
 		"not there":        {fs.ErrNotExist, nil, false},
+		"parent is a file": {syscall.ENOTDIR, nil, false},
+		"volume unknown":   {syscall.ENOTDIR, fs.ErrNotExist, true},
 		"no permission":    {fs.ErrPermission, nil, true},
 		"drive not ready":  {errors.New("the device is not ready"), nil, true},
 		"volume not there": {fs.ErrNotExist, fs.ErrNotExist, true},
@@ -41,6 +44,15 @@ func TestFilePresent_OnlyNotExistMeansGone(t *testing.T) {
 		if got := filePresent(stat)(path); got != tc.want {
 			t.Errorf("%s: present = %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+// A folder replaced by a file of the same name takes its files with it.
+func TestPathExists_FolderReplacedByFile(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "notes")
+	writeFile(t, folder, "now a file")
+	if pathExists(filepath.Join(folder, "a.txt")) {
+		t.Fatal("a file under what is now a file still counts as there")
 	}
 }
 
