@@ -291,33 +291,44 @@ func (s *BM25Scorer) idf(term string) float64 {
 	return math.Log((float64(n)-df+0.5)/(df+0.5) + 1)
 }
 
+// bm25Term is the one place a term's contribution is computed, so that every
+// path that scores a document reports the same bits. The float64 conversions
+// stop the compiler fusing a multiply with an add (it does on arm64), which it
+// would otherwise do differently from one call site to the next.
+func bm25Term(idf, freq, dl, avgdl, k1, b float64) float64 {
+	norm := float64(1-b) + float64(b*(dl/avgdl))
+	tfNorm := float64(freq*(k1+1)) / (freq + float64(k1*norm))
+	return float64(idf * tfNorm)
+}
+
 // scoreDocParams computes the BM25 score for a single document with explicit
 // k1/b, so parameter variants can be
 // evaluated against a built index without mutating the scorer.
 func (s *BM25Scorer) scoreDocParams(docID uint64, queryTerms []string, k1, b float64) float64 {
-	tf, held := s.termFreqs[docID]
-	dl := float64(s.docLengths[docID])
 	avgdl := s.avgdl()
-
 	var score float64
 	for _, term := range queryTerms {
-		var freq float64
-		if held {
-			freq = float64(tf[term])
-		} else if s.back != nil {
-			if f, l, ok := s.back.TermFreq(docID, term); ok {
-				freq, dl = float64(f), float64(l)
-			}
-		}
+		freq, dl := s.freqLen(docID, term)
 		if freq == 0 {
 			continue
 		}
-		idf := s.idf(term)
-		// BM25 TF normalisation
-		tfNorm := freq * (k1 + 1) / (freq + k1*(1-b+b*(dl/avgdl)))
-		score += idf * tfNorm
+		score += bm25Term(s.idf(term), freq, dl, avgdl, k1, b)
 	}
 	return score
+}
+
+// freqLen returns how often term occurs in the document, and its length.
+// Caller must hold s.mu.
+func (s *BM25Scorer) freqLen(docID uint64, term string) (freq, dl float64) {
+	if tf, held := s.termFreqs[docID]; held {
+		return float64(tf[term]), float64(s.docLengths[docID])
+	}
+	if s.back != nil {
+		if f, l, ok := s.back.TermFreq(docID, term); ok {
+			return float64(f), float64(l)
+		}
+	}
+	return 0, 0
 }
 
 // ScoreDocs computes BM25 scores for the listed documents only, with explicit
@@ -345,10 +356,17 @@ func (s *BM25Scorer) ScoreDocsWeighted(docIDs []uint64, queryTerms []WeightedTer
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make(map[uint64]float64, len(docIDs))
+	avgdl := s.avgdl()
+	idfs := make([]float64, len(terms))
+	for i, t := range terms {
+		idfs[i] = float64(s.idf(t.Term) * t.Weight)
+	}
 	for _, id := range docIDs {
 		var sc float64
-		for _, t := range terms {
-			sc += s.scoreDocParams(id, []string{t.Term}, s.k1, s.b) * t.Weight
+		for i, t := range terms {
+			if freq, dl := s.freqLen(id, t.Term); freq != 0 {
+				sc += bm25Term(idfs[i], freq, dl, avgdl, s.k1, s.b)
+			}
 		}
 		if sc > 0 {
 			out[id] = sc
@@ -431,19 +449,15 @@ func (s *BM25Scorer) QueryWeighted(queryTerms []WeightedTerm) []BM25Result {
 	avgdl := s.avgdl()
 	scores := make(map[uint64]float64)
 	for _, term := range terms {
-		idf := s.idf(term) * weights[term]
+		idf := float64(s.idf(term) * weights[term])
 		for _, docID := range s.postings[term] {
 			freq := float64(s.termFreqs[docID][term])
 			dl := float64(s.docLengths[docID])
-			tfNorm := freq * (s.k1 + 1) / (freq + s.k1*(1-s.b+s.b*(dl/avgdl)))
-			scores[docID] += idf * tfNorm
+			scores[docID] += bm25Term(idf, freq, dl, avgdl, s.k1, s.b)
 		}
 		if s.back != nil {
 			s.back.EachPosting(term, func(docID uint64, tf, docLen int) {
-				freq := float64(tf)
-				dl := float64(docLen)
-				tfNorm := freq * (s.k1 + 1) / (freq + s.k1*(1-s.b+s.b*(dl/avgdl)))
-				scores[docID] += idf * tfNorm
+				scores[docID] += bm25Term(idf, float64(tf), float64(docLen), avgdl, s.k1, s.b)
 			})
 		}
 	}

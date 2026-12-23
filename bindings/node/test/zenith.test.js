@@ -28,7 +28,8 @@ test('addFile indexes a pdf with pages and a text file', () => {
   const n = db.addFile(pdf, { id: 'manual', attrs: { team: 'docs' } });
   assert.ok(n >= 2);
   assert.equal(db.size, n);
-  const hit = db.search(db.get('manual#p1#c0').text.split(/\s+/)[0], { limit: 1 })[0];
+  // A passage is an exact slice of the source, so it may start with a newline.
+  const hit = db.search(db.get('manual#p1#c0').text.trim().split(/\s+/)[0], { limit: 1 })[0];
   assert.equal(hit.attrs.team, 'docs');
   assert.equal(hit.attrs.page, 1);
   assert.equal(db.addFile(pdf, { id: 'manual' }), n);
