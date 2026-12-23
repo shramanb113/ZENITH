@@ -2,6 +2,7 @@ package zenith
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/store/fsx"
 )
 
@@ -195,6 +197,65 @@ func TestAddFile_Image(t *testing.T) {
 	}
 	if !slices.Contains(stored(db), "pic") || !strings.Contains(mustGet(t, db, "pic"), "network") {
 		t.Fatalf("stored %v", stored(db))
+	}
+}
+
+func TestAddFile_EmptiedFileKeepsSiblingHashFile(t *testing.T) {
+	ctx := context.Background()
+	db := openTokens(t, ":memory:")
+	defer db.Close()
+	dir := t.TempDir()
+	path := writeFile(t, filepath.Join(dir, "a.md"), longText("a", 100))
+	sibling := writeFile(t, filepath.Join(dir, "a.md#x"), longText("x", 40))
+	for id, p := range map[string]string{"a.md": path, "a.md#x": sibling} {
+		if _, err := db.AddFile(ctx, p, FileID(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Callers' own documents that only look like passages of a.md.
+	if err := db.Add(ctx, "a.md#draft", "my own note"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddWithAttrs(ctx, "a.md#c99", "my own note", Attrs{"source": "web"}); err != nil {
+		t.Fatal(err)
+	}
+	siblings := len(db.IDs("a.md#x#"))
+
+	writeFile(t, path, "")
+	if _, err := db.AddFile(ctx, path, FileID("a.md")); !errors.Is(err, crawler.ErrNotIndexable) {
+		t.Fatalf("AddFile of an emptied file = %v, want ErrNotIndexable", err)
+	}
+	want := []string{"a.md#c99", "a.md#draft"}
+	for i := range siblings {
+		want = append(want, "a.md#x#c"+itoa(i))
+	}
+	slices.Sort(want)
+	if got := db.IDs(""); siblings == 0 || !slices.Equal(got, want) {
+		t.Fatalf("left %v, want %v", got, want)
+	}
+}
+
+func TestAddFile_ImageFallbackUsesSourceName(t *testing.T) {
+	ctx := context.Background()
+	db := openTokens(t, ":memory:")
+	defer db.Close()
+	dir := filepath.Join(t.TempDir(), "tempdir")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := writeFile(t, filepath.Join(dir, "upload-123.png"), "not really a png")
+
+	if _, err := db.AddFile(ctx, path, FileID("named"), FileSource("network-diagram.png")); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustGet(t, db, "named"); got != "network diagram png" {
+		t.Fatalf("with FileSource: indexed %q", got)
+	}
+	if _, err := db.AddFile(ctx, path, FileID("unnamed")); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustGet(t, db, "unnamed"); got != "upload 123 png" {
+		t.Fatalf("without FileSource: indexed %q", got)
 	}
 }
 

@@ -21,7 +21,7 @@ func (db *DB) AddTransaction(ctx context.Context, docs map[string]string) error 
 func (db *DB) AddTransactionWithAttrs(ctx context.Context, docs map[string]string, attrs map[string]Attrs) error {
 	converted := make(map[string]index.Attrs, len(attrs))
 	for id, a := range attrs {
-		ia, err := toIndexAttrs(a)
+		ia, err := callerAttrs(a)
 		if err != nil {
 			return fmt.Errorf("zenith: attrs for %q: %w", id, err)
 		}
@@ -78,8 +78,9 @@ func (db *DB) RemoveBatch(ctx context.Context, ids []string) (err error) {
 // RemoveByPrefix deletes every document whose id starts with prefix, as one
 // atomic batch, and returns how many it removed. It exists for files stored as
 // several chunk documents ("<file>#p1#c0", ...): dropping the file means
-// dropping all of them. An empty prefix is refused, since it would match
-// everything.
+// dropping all of them. The prefix is matched against document ids only, never
+// against the ids of the parts a long document is stored in. An empty prefix is
+// refused, since it would match everything.
 func (db *DB) RemoveByPrefix(ctx context.Context, prefix string) (n int, err error) {
 	if db == nil {
 		return 0, errors.New("zenith: RemoveByPrefix called on nil DB")
@@ -104,7 +105,10 @@ func (db *DB) RemoveByPrefix(ctx context.Context, prefix string) (n int, err err
 	if db.opts.readOnly {
 		return 0, ErrReadOnly
 	}
-	ids := db.engine.IDsWithPrefix(prefix)
+	ids := slices.DeleteFunc(db.engine.IDsWithPrefix(prefix), func(id string) bool {
+		ref, part := isPart(id)
+		return part && !strings.HasPrefix(ref.Doc, prefix)
+	})
 	if len(ids) == 0 {
 		return 0, nil
 	}

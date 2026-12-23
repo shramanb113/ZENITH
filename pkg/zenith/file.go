@@ -55,7 +55,8 @@ func FileAttrs(a Attrs) FileOption { return func(o *fileOptions) { o.attrs = a }
 //
 // Adding a file that is already in the index replaces it in one step: a crash
 // leaves the old version or the new one, never a mix. Empty files, binary
-// files and files over 32 MB are an error.
+// files and files over 32 MB are an error (crawler.ErrNotIndexable); such a file
+// has nothing left to search, so the passages of its earlier version are removed.
 func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n int, err error) {
 	if db == nil {
 		return 0, errors.New("zenith: AddFile called on nil DB")
@@ -77,6 +78,7 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 	for _, fn := range opts {
 		fn(&o)
 	}
+	name := o.source // what an image with no readable text is indexed by
 	if o.source == "" {
 		o.source = abs
 		if o.id == "" {
@@ -99,8 +101,14 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 	if !files.Supports(ext) {
 		ext = ".txt" // any other file that turns out to be text
 	}
-	passages, ocrErr, err := files.ExtractWithOCRStatus(abs, ext, o.id, db.fileSplitter())
+	passages, ocrErr, err := files.ExtractWithOCRStatus(abs, ext, o.id, name, db.fileSplitter())
+	if err == nil && len(passages) == 0 {
+		err = crawler.ErrNotIndexable
+	}
 	if errors.Is(err, crawler.ErrNotIndexable) {
+		if derr := db.dropFile(ctx, o.id, o.source); derr != nil {
+			return 0, derr
+		}
 		return 0, fmt.Errorf("zenith: %s: %w", filepath.Base(abs), err)
 	}
 	if err != nil {
@@ -109,10 +117,6 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 	if ocrErr != nil && o.warn != nil {
 		o.warn(ocrErr)
 	}
-	if len(passages) == 0 {
-		return 0, fmt.Errorf("zenith: %s: %w", filepath.Base(abs), crawler.ErrNotIndexable)
-	}
-
 	batch := make([]index.BatchDoc, len(passages))
 	embeds := make(map[string]string, len(passages))
 	keep := make(map[string]bool, len(passages))
@@ -161,6 +165,23 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 		return 0, err
 	}
 	return len(batch), nil
+}
+
+// dropFile removes what is stored for a file that no longer holds anything.
+func (db *DB) dropFile(ctx context.Context, id, source string) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if db.closed.Load() {
+		return ErrClosed
+	}
+	stale := db.staleLocked(id, source, nil)
+	if len(stale) == 0 {
+		return nil
+	}
+	if db.opts.readOnly {
+		return ErrReadOnly
+	}
+	return db.removeLocked(ctx, stale)
 }
 
 // staleLocked lists what is stored for an earlier version of the file id and

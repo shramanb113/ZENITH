@@ -302,9 +302,11 @@ func (db *DB) Add(ctx context.Context, id, text string) error {
 
 // AddWithAttrs is Add plus metadata attributes that Search can restrict on
 // via the Filter search option. Re-adding an id replaces its attributes; an
-// Add without attributes clears any previously stored ones.
+// Add without attributes clears any previously stored ones. The names ZENITH
+// records a passage's position under ("_start", "_end", "_line", "_line_end",
+// "_heading", "_part") are refused with ErrInvalidOption.
 func (db *DB) AddWithAttrs(ctx context.Context, id, text string, attrs Attrs) error {
-	ia, err := toIndexAttrs(attrs)
+	ia, err := callerAttrs(attrs)
 	if err != nil {
 		return fmt.Errorf("zenith: %w", err)
 	}
@@ -346,7 +348,7 @@ func (db *DB) AddBatch(ctx context.Context, docs map[string]string) error {
 func (db *DB) AddBatchWithAttrs(ctx context.Context, docs map[string]string, attrs map[string]Attrs) error {
 	converted := make(map[string]index.Attrs, len(attrs))
 	for id, a := range attrs {
-		ia, err := toIndexAttrs(a)
+		ia, err := callerAttrs(a)
 		if err != nil {
 			return fmt.Errorf("zenith: attrs for %q: %w", id, err)
 		}

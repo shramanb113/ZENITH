@@ -56,6 +56,17 @@ func WithChunking(c ChunkOptions) Option {
 // Attributes that place a part in its document.
 var positionAttrs = []string{"_start", "_end", "_line", "_line_end", "_heading", "_part"}
 
+// callerAttrs converts attributes given with a document, which may not claim a
+// position: those names are ZENITH's to set.
+func callerAttrs(attrs Attrs) (index.Attrs, error) {
+	for _, name := range positionAttrs {
+		if _, has := attrs[name]; has {
+			return nil, fmt.Errorf("%w: attribute %q is reserved", ErrInvalidOption, name)
+		}
+	}
+	return toIndexAttrs(attrs)
+}
+
 // partStats counts stored parts and the documents they make up, so that Count
 // can report documents. It is computed on first use and then kept current by
 // the write path, which holds db.mu exclusively.

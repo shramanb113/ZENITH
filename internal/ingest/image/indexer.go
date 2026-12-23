@@ -86,7 +86,13 @@ func (c Chunk) ID(docID string) string {
 // filename-only fallback in that case. Callers should log ocrErr, never
 // treat it as fatal — Index does not.
 func ExtractChunks(filePath string) (chunks []Chunk, ocrErr error) {
-	pathText := pathToText(filePath)
+	return ExtractChunksNamed(filePath, filePath)
+}
+
+// ExtractChunksNamed is ExtractChunks with the "path" chunk made from name
+// instead of the path the pixels are read from.
+func ExtractChunksNamed(filePath, name string) (chunks []Chunk, ocrErr error) {
+	pathText := pathToText(name)
 
 	ocrText, ocrErr := extractOCRText(filePath)
 	ocrText = strings.TrimSpace(ocrText)

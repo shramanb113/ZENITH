@@ -66,9 +66,12 @@ func (f dbFileIndexer) Index(ctx context.Context, docID, filePath string) (int, 
 			}
 		}))
 	if errors.Is(err, crawler.ErrNotIndexable) {
-		// The file was emptied: nothing else will drop what it used to say.
-		if _, rerr := (dbIndexer{db: f.db}).RemoveByIDPrefix(ctx, docID+"#"); rerr != nil {
-			return 0, rerr
+		// The file was emptied. AddFile dropped its passages; an earlier
+		// release's whole document under its path is left to drop.
+		if _, found, _ := f.db.Get(docID); found {
+			if derr := f.db.Delete(ctx, docID); derr != nil {
+				return 0, fmt.Errorf("index %s: remove its earlier copy: %w", filepath.Base(filePath), derr)
+			}
 		}
 		return 0, errors.Unwrap(err)
 	}

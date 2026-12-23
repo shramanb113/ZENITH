@@ -221,3 +221,38 @@ func TestIndexDirectory_TextFilesBecomePassages(t *testing.T) {
 		t.Fatalf("emptied file still searchable: %v", got)
 	}
 }
+
+// Emptying "a.md" leaves the file "a.md#x" alone, though its passages' ids
+// start with "a.md#".
+func TestIndexDirectory_EmptiedFileKeepsSiblingHashFile(t *testing.T) {
+	withTestCLIFlags(t)
+	docs := t.TempDir()
+	md, sibling := filepath.Join(docs, "a.md"), filepath.Join(docs, "a.md#x")
+	writeFile(t, md, "zebra stripes are unique\n")
+	func() {
+		db, _, teardown, err := buildDB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer teardown()
+		writeFile(t, sibling, "zorblax lease revoked\n")
+		// The crawler skips unknown extensions, so the sibling is added directly.
+		if _, err := db.AddFile(context.Background(), sibling); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	if s := runIndex(t, docs); s.Indexed != 1 || s.Failed != 0 {
+		t.Fatalf("first run = %+v", s)
+	}
+
+	writeFile(t, md, "")
+	if s := runIndex(t, docs); s.Skipped != 1 {
+		t.Fatalf("emptied file = %+v", s)
+	}
+	if got := searchIDs(t, "zebra"); got[md] {
+		t.Fatalf("emptied file still searchable: %v", got)
+	}
+	if got := searchIDs(t, "zorblax"); !got[sibling] {
+		t.Fatalf("sibling file was removed: %v", got)
+	}
+}

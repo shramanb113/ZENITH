@@ -8,6 +8,7 @@ package files
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/core/chunkid"
@@ -42,7 +43,7 @@ const defaultTokens = 200
 // the result then falls back to a filename-only document and ocrErr is
 // informational, never fatal.
 func Extract(path, ext, docID string, split Splitter) ([]Doc, error) {
-	docs, _, err := ExtractWithOCRStatus(path, ext, docID, split)
+	docs, _, err := ExtractWithOCRStatus(path, ext, docID, "", split)
 	return docs, err
 }
 
@@ -52,7 +53,9 @@ func Supports(ext string) bool {
 }
 
 // ExtractWithOCRStatus is Extract that also reports a non-fatal OCR failure.
-func ExtractWithOCRStatus(path, ext, docID string, split Splitter) (docs []Doc, ocrErr error, err error) {
+// An image's filename document is made from name, or from path's base name when
+// name is empty: path may be a temporary copy of an upload.
+func ExtractWithOCRStatus(path, ext, docID, name string, split Splitter) (docs []Doc, ocrErr error, err error) {
 	if split == nil {
 		split = func(text string, lang chunk.Lang, _ string) []chunk.Chunk {
 			return chunk.Split(text, chunk.Options{MaxTokens: defaultTokens, Lang: lang, NoContext: true})
@@ -95,7 +98,10 @@ func ExtractWithOCRStatus(path, ext, docID string, split Splitter) (docs []Doc, 
 		return docs, nil, nil
 
 	case IsImageExt(ext):
-		chunks, ocrErr := imageindexer.ExtractChunks(path)
+		if name == "" {
+			name = filepath.Base(path)
+		}
+		chunks, ocrErr := imageindexer.ExtractChunksNamed(path, name)
 		n := 0
 		for _, c := range chunks {
 			if c.Kind == "path" {

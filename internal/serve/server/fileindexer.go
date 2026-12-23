@@ -43,7 +43,7 @@ func (f *FileIndexer) Index(ctx context.Context, docID, filePath string, attrs m
 		return 0, fmt.Errorf("pdf: %w", err)
 	}
 	if !strings.EqualFold(filepath.Ext(resolved), ".pdf") {
-		return 0, fmt.Errorf("pdf: %q is not a .pdf file", filepath.Base(resolved))
+		return 0, fmt.Errorf("pdf: %w: %q is not a .pdf file", zenith.ErrInvalidOption, filepath.Base(resolved))
 	}
 	n, err := f.store.AddFile(ctx, resolved, zenith.FileID(docID), zenith.FileSource(docID), zenith.FileAttrs(attrs))
 	if errors.Is(err, crawler.ErrNotIndexable) {

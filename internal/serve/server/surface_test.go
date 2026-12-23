@@ -3,9 +3,12 @@ package server_test
 import (
 	"context"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/shramanb113/ZENITH/gen/go/zenithproto"
+	"github.com/shramanb113/ZENITH/internal/serve/server"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -148,6 +151,23 @@ func TestGRPC_IndexPDF_PassesAttrs(t *testing.T) {
 		Attrs: map[string]*zenithproto.AttrValue{"bad": num(math.NaN())},
 	}); codeOf(err) != codes.InvalidArgument {
 		t.Fatalf("NaN attr: code = %v, want InvalidArgument", codeOf(err))
+	}
+}
+
+func TestIndexPDF_WrongExtensionInvalidArgument(t *testing.T) {
+	s := newSrv(t)
+	root := t.TempDir()
+	indexer, err := server.NewFileIndexer(s.DB, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.PDFIndexer = indexer
+	if err := os.WriteFile(filepath.Join(root, "notes.txt"), []byte("plain text"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.IndexPDF(context.Background(), &zenithproto.IndexPDFRequest{DocumentId: "d", FilePath: filepath.Join(root, "notes.txt")})
+	if codeOf(err) != codes.InvalidArgument {
+		t.Fatalf("code = %v (%v), want InvalidArgument", codeOf(err), err)
 	}
 }
 

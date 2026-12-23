@@ -274,6 +274,51 @@ func TestRemoveByPrefix_RefusesPartSeparator(t *testing.T) {
 	}
 }
 
+func TestRemoveByPrefix_MatchesDocumentsNotParts(t *testing.T) {
+	ctx := context.Background()
+	db := openTokens(t, ":memory:")
+	defer db.Close()
+	text := longText("w", 100)
+	if err := db.Add(ctx, "doc", text); err != nil {
+		t.Fatal(err)
+	}
+	before := stored(db)
+	n, err := db.RemoveByPrefix(ctx, "doc|")
+	if err != nil || n != 0 {
+		t.Fatalf("RemoveByPrefix = %d, %v", n, err)
+	}
+	if got := stored(db); !reflect.DeepEqual(got, before) || mustGet(t, db, "doc") != text {
+		t.Fatalf("stored %v, want %v", got, before)
+	}
+}
+
+func TestAddWithAttrs_RefusesPositionAttrs(t *testing.T) {
+	ctx := context.Background()
+	db := openTokens(t, ":memory:")
+	defer db.Close()
+	for _, name := range []string{"_start", "_end", "_line", "_line_end", "_heading", "_part"} {
+		bad := Attrs{name: 1}
+		docs := map[string]string{"a": "one", "b": "two"}
+		attrs := map[string]Attrs{"b": bad}
+		for method, err := range map[string]error{
+			"AddWithAttrs":            db.AddWithAttrs(ctx, "a", "one", bad),
+			"AddBatchWithAttrs":       db.AddBatchWithAttrs(ctx, docs, attrs),
+			"AddTransactionWithAttrs": db.AddTransactionWithAttrs(ctx, docs, attrs),
+		} {
+			if !errors.Is(err, ErrInvalidOption) {
+				t.Errorf("%s with %q = %v, want ErrInvalidOption", method, name, err)
+			}
+		}
+	}
+	if got := stored(db); len(got) != 0 {
+		t.Fatalf("a refused write stored %v", got)
+	}
+	// Other underscore names stay the caller's.
+	if err := db.AddWithAttrs(ctx, "a", "one", Attrs{"_source": "mine", "_page": 2}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGetAttrs_Chunked(t *testing.T) {
 	ctx := context.Background()
 	db := openTokens(t, ":memory:")
