@@ -80,6 +80,21 @@ Node has the same shape (`addFile`, `addMany`, `retrieve`, `search`). Both load 
 
 Any other language can load `libzenith`, which is two C functions: `zenith_call(method, json)` and `zenith_free(reply)`.
 
+## Your own embedding model
+
+The bundled model is the default and works offline. To use a model served by Ollama, or by an OpenAI-compatible API with your own key:
+
+```bash
+zenith index --embedder ollama --ollama-model nomic-embed-text ~/Documents
+
+export ZENITH_EMBED_API_KEY=...
+zenith index --embedder api --embed-model text-embedding-3-small ~/Documents
+```
+
+Pass the same flags to `zenith search`. In Go: `zenith.WithOllama("", "nomic-embed-text")` or `zenith.WithAPIEmbedder("", "text-embedding-3-small", key)`.
+
+With an API model, **your document and query text is sent to the provider**. Changing the model requires re-indexing. A model that fails is an error, never a quiet fall back to another. Details: [Bring your own model](reference/REFERENCE.md#bring-your-own-model-ollama-or-an-api).
+
 ## For coding agents
 
 ```bash
