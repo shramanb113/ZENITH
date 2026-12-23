@@ -55,6 +55,9 @@ type Spec struct {
 	// all; passing one makes onnxruntime refuse the run ("Invalid input
 	// name"). False (the default) matches every BERT-family model.
 	NoTokenTypeIDs bool
+	// HiddenOutput is the name of the graph's per-token output, for exports
+	// that do not call it last_hidden_state. Empty means last_hidden_state.
+	HiddenOutput string
 	// HiddenDims is the transformer's native hidden size, when it differs from
 	// Dims (the final, post-Dense output size recorded in the index header).
 	// Zero means "same as Dims" — true for every model without a DenseURL, and
@@ -129,6 +132,32 @@ var registry = []Spec{
 		ModelURL:  "https://huggingface.co/Xenova/e5-base-v2/resolve/main/onnx/model_quantized.onnx",
 		SizeMB:    110,
 		Languages: "English",
+	},
+	// Snowflake/snowflake-arctic-embed-s, Apache-2.0. Card and
+	// 1_Pooling/config.json: CLS pooling, the query prefix below, no document
+	// prefix, 512 tokens.
+	{
+		ID:          "snowflake-arctic-embed-s",
+		Description: "Snowflake Arctic Embed S: English retrieval, 384 dims, with a query instruction prefix (Apache-2.0); not yet benchmarked here",
+		Dims:        384, Pooling: PoolCLS,
+		QueryPrefix: "Represent this sentence for searching relevant passages: ",
+		ModelURL:    "https://huggingface.co/Snowflake/snowflake-arctic-embed-s/resolve/main/onnx/model_int8.onnx",
+		SizeMB:      34,
+		Languages:   "English",
+	},
+	// mixedbread-ai/mxbai-embed-xsmall-v1, Apache-2.0. 1_Pooling/config.json:
+	// mean pooling; no prompts in config_sentence_transformers.json or the
+	// card; the tokenizer reads 512 tokens. This export takes no
+	// token_type_ids and names its per-token output token_embeddings.
+	{
+		ID:          "mxbai-embed-xsmall-v1",
+		Description: "mxbai-embed-xsmall-v1: a small (24 MB, 6-layer) English retrieval model, 384 dims (Apache-2.0); not yet benchmarked here",
+		Dims:        384, Pooling: PoolMean,
+		ModelURL:       "https://huggingface.co/mixedbread-ai/mxbai-embed-xsmall-v1/resolve/main/onnx/model_int8.onnx",
+		NoTokenTypeIDs: true,
+		HiddenOutput:   "token_embeddings",
+		SizeMB:         24,
+		Languages:      "English",
 	},
 	{
 		ID:          "labse",

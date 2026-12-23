@@ -102,7 +102,7 @@ func newEmbedder(spec Spec, model, vocab, dense []byte) (*Embedder, error) {
 		return nil, fmt.Errorf("localembedder: extract ort lib: %w", err)
 	}
 
-	m, err := newOnnxModel(model, libPath, !spec.NoTokenTypeIDs)
+	m, err := newOnnxModel(model, libPath, !spec.NoTokenTypeIDs, spec.HiddenOutput)
 	if err != nil {
 		return nil, fmt.Errorf("localembedder: ort session: %w", err)
 	}
