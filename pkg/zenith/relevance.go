@@ -1,11 +1,12 @@
 package zenith
 
 import (
-	"strings"
-	"math"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
+	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/index"
@@ -55,8 +56,8 @@ const (
 // The corpus figure is redone when the index grows or shrinks by half. It is
 // zero (uncalibrated) without an embedding model, in which case only keyword
 // evidence counts.
-// With a remote model a failed measurement is an error and is tried again by
-// the next search.
+// With a remote model nothing here calls the model: calibrateRemote did that
+// before db.mu was taken, and ctx carries the probe vectors.
 func (db *DB) noiseFloor(ctx context.Context) (relevance.Noise, error) {
 	if !db.semantic {
 		return relevance.Noise{}, nil
@@ -65,13 +66,13 @@ func (db *DB) noiseFloor(ctx context.Context) (relevance.Noise, error) {
 	defer db.noiseMu.Unlock()
 	// Calibration is for the whole DB's lifetime, so it must not be tied to
 	// whichever search happened to run first: a cancelled or short-lived
-	// context there would leave relevance uncalibrated for good.
-	ctx = context.WithoutCancel(ctx)
-	if !db.noiseDone {
+	// context there would leave relevance uncalibrated for good. A remote
+	// model is calibrated elsewhere, under the caller's own ctx.
+	if !db.remote {
+		ctx = context.WithoutCancel(ctx)
+	}
+	if !db.noiseDone && !db.remote {
 		n, err := relevance.Calibrate(func(texts []string) ([][]float32, error) {
-			if db.remote {
-				return db.engine.EmbedTextsStrict(ctx, texts)
-			}
 			vecs := db.engine.EmbedTexts(ctx, texts)
 			for _, v := range vecs {
 				if len(v) == 0 {
@@ -82,8 +83,6 @@ func (db *DB) noiseFloor(ctx context.Context) (relevance.Noise, error) {
 		})
 		if err == nil {
 			db.noise = n
-		} else if db.remote && errors.Is(err, embedding.ErrRemote) {
-			return relevance.Noise{}, fmt.Errorf("zenith: relevance: %w", err)
 		}
 		db.noiseDone = true
 	}
@@ -92,9 +91,12 @@ func (db *DB) noiseFloor(ctx context.Context) (relevance.Noise, error) {
 		db.corpus, db.corpusDocs = relevance.Noise{}, 0
 		return db.noise, nil
 	}
-	if db.corpusDocs == 0 || docs*2 > db.corpusDocs*3 || docs*3 < db.corpusDocs*2 {
+	stale := db.corpusDocs == 0 || docs*2 > db.corpusDocs*3 || docs*3 < db.corpusDocs*2
+	// Without the probe vectors (the index crossed minCorpusDocs after this
+	// search fetched them) the next search measures instead.
+	if stale && (!db.remote || embedding.HasQueryVectors(ctx, relevance.Probes)) {
 		corpus, err := db.measureCorpusNoise(ctx)
-		if db.remote && errors.Is(err, embedding.ErrRemote) {
+		if db.remote && err != nil && ctx.Err() != nil {
 			return relevance.Noise{}, fmt.Errorf("zenith: relevance: %w", err)
 		}
 		db.corpus, db.corpusDocs = corpus, docs
@@ -103,6 +105,81 @@ func (db *DB) noiseFloor(ctx context.Context) (relevance.Noise, error) {
 		return db.corpus, nil
 	}
 	return db.noise, nil
+}
+
+// remoteVectors makes every call a search needs from a remote model before
+// db.mu is taken, so a slow or hung server neither blocks writers and Close nor
+// outlives ctx. The vectors travel to the engine in the returned context. A
+// local model is left to the engine.
+func (db *DB) remoteVectors(ctx context.Context, query string, wantRelevance bool) (context.Context, error) {
+	if !db.remote {
+		return ctx, nil
+	}
+	if db.closed.Load() {
+		return ctx, ErrClosed
+	}
+	vecs := make(map[string][]float32)
+	if strings.TrimSpace(query) != "" {
+		v, err := db.engine.EmbedQueryStrict(ctx, query)
+		if err != nil {
+			return ctx, fmt.Errorf("zenith: %w", err)
+		}
+		vecs[query] = v
+	}
+	if wantRelevance && db.semantic {
+		probes, err := db.calibrateRemote(ctx)
+		if err != nil {
+			return ctx, fmt.Errorf("zenith: relevance: %w", err)
+		}
+		maps.Copy(vecs, probes)
+	}
+	return embedding.WithQueryVectors(ctx, vecs), nil
+}
+
+// calibrateRemote measures the model's noise floor once and, when the index is
+// large enough to be measured against, returns the probe sentences' vectors. A
+// failure is returned and the next search tries again.
+func (db *DB) calibrateRemote(ctx context.Context) (map[string][]float32, error) {
+	select {
+	case db.calib <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-db.calib }()
+
+	db.noiseMu.Lock()
+	done := db.noiseDone
+	db.noiseMu.Unlock()
+	if !done {
+		n, err := relevance.Calibrate(func(texts []string) ([][]float32, error) {
+			return db.engine.EmbedTextsStrict(ctx, texts)
+		})
+		if errors.Is(err, embedding.ErrRemote) || (err != nil && ctx.Err() != nil) {
+			return nil, err
+		}
+		db.noiseMu.Lock()
+		if err == nil {
+			db.noise = n
+		}
+		db.noiseDone = true
+		db.noiseMu.Unlock()
+	}
+
+	db.mu.RLock()
+	large := !db.closed.Load() && db.engine.Count() >= minCorpusDocs
+	db.mu.RUnlock()
+	if large && db.probeVecs == nil {
+		vecs := make(map[string][]float32, len(relevance.Probes))
+		for _, p := range relevance.Probes {
+			v, err := db.engine.EmbedQueryStrict(ctx, p)
+			if err != nil {
+				return nil, err
+			}
+			vecs[p] = v
+		}
+		db.probeVecs = vecs
+	}
+	return db.probeVecs, nil
 }
 
 // measureCorpusNoise finds the best cosine each probe sentence reaches against

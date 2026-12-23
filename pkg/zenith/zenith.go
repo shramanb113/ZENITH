@@ -82,6 +82,9 @@ type DB struct {
 	// Relevance can tell a real match from the model's usual floor. corpus is
 	// the same measured against this index's own documents, redone when the
 	// index has grown or shrunk by half (see noiseFloor).
+	// calib and probeVecs serve a remote model only (see calibrateRemote).
+	calib      chan struct{}
+	probeVecs  map[string][]float32 // guarded by calib
 	noiseMu    sync.Mutex
 	noiseDone  bool
 	noise      relevance.Noise
@@ -170,6 +173,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 		opts:     o,
 		semantic: semantic,
 		remote:   remote,
+		calib:    make(chan struct{}, 1),
 	}
 	if tc, ok := any(emb).(embedding.TokenCounter); ok && !o.chunking.Disabled && tc.TokenBudget() > 0 {
 		db.counter = tc
@@ -441,6 +445,11 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 	}
 	if so.err != nil {
 		return nil, nil, so.err
+	}
+
+	ctx, err = db.remoteVectors(ctx, query, !so.noRelevance)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	db.mu.RLock()

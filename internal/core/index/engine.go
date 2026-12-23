@@ -387,6 +387,18 @@ func (e *Engine) EmbedTextsStrict(ctx context.Context, texts []string) ([][]floa
 	return vecs, nil
 }
 
+// EmbedQueryStrict embeds a search query and returns the model's error.
+func (e *Engine) EmbedQueryStrict(ctx context.Context, query string) ([]float32, error) {
+	v, err := embedding.EmbedQuery(ctx, e.embedder, query)
+	if err == nil && len(v) == 0 {
+		err = fmt.Errorf("%w: got an empty vector", embedding.ErrRemote)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("index: embed: %w", err)
+	}
+	return v, nil
+}
+
 // docEmbedBatch is the ONNX inference sweet spot measured on 12-thread
 // consumer hardware: batch 128 hit an int8 GEMM cliff (12× slower per doc)
 // and concurrent sessions oversubscribed the cores (5× slower).

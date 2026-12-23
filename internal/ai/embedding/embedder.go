@@ -2,6 +2,7 @@ package embedding
 
 import (
 	"context"
+	"slices"
 )
 
 type Embedder interface {
@@ -29,10 +30,38 @@ type QueryEmbedder interface {
 
 // EmbedQuery embeds text as a search query using e's query mode if it has one.
 func EmbedQuery(ctx context.Context, e Embedder, text string) ([]float32, error) {
+	if v, ok := queryVectors(ctx)[text]; ok {
+		return slices.Clone(v), nil
+	}
 	if q, ok := e.(QueryEmbedder); ok {
 		return q.EmbedQuery(ctx, text)
 	}
 	return e.Embed(ctx, text)
+}
+
+type queryVectorsKey struct{}
+
+// WithQueryVectors returns a context under which EmbedQuery answers the queries
+// in vecs from there instead of calling the model. A caller that must not reach
+// a slow model while it holds a lock embeds first and hands the vectors down.
+func WithQueryVectors(ctx context.Context, vecs map[string][]float32) context.Context {
+	return context.WithValue(ctx, queryVectorsKey{}, vecs)
+}
+
+// HasQueryVectors reports whether WithQueryVectors supplied every query.
+func HasQueryVectors(ctx context.Context, queries []string) bool {
+	vecs := queryVectors(ctx)
+	for _, q := range queries {
+		if _, ok := vecs[q]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func queryVectors(ctx context.Context) map[string][]float32 {
+	vecs, _ := ctx.Value(queryVectorsKey{}).(map[string][]float32)
+	return vecs
 }
 
 // PersistentEmbedCache is a crash-surviving second tier beneath

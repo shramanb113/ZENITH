@@ -3,6 +3,7 @@ package embedding
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -112,7 +113,7 @@ func (c *CachingEmbedder) Embed(ctx context.Context, text string) ([]float32, er
 		}
 	}
 
-	v, err, _ := c.embedSF.Do(text, func() (any, error) {
+	v, err := c.flight(ctx, &c.embedSF, text, func() (any, error) {
 		vec, err := c.base.Embed(ctx, text)
 		// A nil/empty vector represents a failed embedding even when err is
 		// nil (some embedders signal per-item failure that way). Never cache
@@ -233,7 +234,7 @@ func (c *CachingEmbedder) EmbedQuery(ctx context.Context, text string) ([]float3
 			return cloneVec(val), nil
 		}
 	}
-	v, err, _ := c.querySF.Do(text, func() (any, error) {
+	v, err := c.flight(ctx, &c.querySF, text, func() (any, error) {
 		vec, err := q.EmbedQuery(ctx, text)
 		if err == nil && len(vec) > 0 {
 			c.queryCache.Add(text, cloneVec(vec))
@@ -249,6 +250,41 @@ func (c *CachingEmbedder) EmbedQuery(ctx context.Context, text string) ([]float3
 		return nil, err
 	}
 	return cloneVec(v.([]float32)), nil
+}
+
+// cancelledCaller marks a shared call that failed because the caller running it
+// gave up, which says nothing about the callers waiting on it.
+type cancelledCaller struct{ error }
+
+func (e cancelledCaller) Unwrap() error { return e.error }
+
+// flight runs fn once for all concurrent callers of key. With a remote model,
+// which can take as long as its server likes, every caller still returns when
+// its own ctx ends, and one caller's cancellation does not fail the others.
+func (c *CachingEmbedder) flight(ctx context.Context, g *singleflight.Group, key string, fn func() (any, error)) (any, error) {
+	if !IsRemote(c.base) {
+		v, err, _ := g.Do(key, fn)
+		return v, err
+	}
+	for {
+		ch := g.DoChan(key, func() (any, error) {
+			v, err := fn()
+			if err != nil && ctx.Err() != nil {
+				err = cancelledCaller{err}
+			}
+			return v, err
+		})
+		select {
+		case r := <-ch:
+			var gone cancelledCaller
+			if errors.As(r.Err, &gone) && ctx.Err() == nil {
+				continue
+			}
+			return r.Val, r.Err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 }
 
 // IsRemote forwards to the wrapped embedder (see IsRemote).
