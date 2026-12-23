@@ -43,10 +43,21 @@ function attrs(a) {
   return out;
 }
 
-const OPEN_KEYS = { bm25Only: 'bm25_only', requireSemantic: 'require_semantic' };
+const OPEN_KEYS = { bm25Only: 'bm25_only', requireSemantic: 'require_semantic', apiEmbedder: 'api_embedder' };
+const REMOTE_KEYS = { queryPrefix: 'query_prefix', documentPrefix: 'document_prefix', allowInsecureHttp: 'allow_insecure_http' };
+function remoteOptions(name, v) {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new InvalidArgumentError(`${name} must be an object`);
+  const out = {};
+  for (const [k, x] of Object.entries(v)) if (x !== undefined) out[REMOTE_KEYS[k] || k] = x;
+  return out;
+}
 function openOptions(o) {
   const out = {};
-  for (const [k, v] of Object.entries(o || {})) out[OPEN_KEYS[k] || k] = v;
+  for (const [k, v] of Object.entries(o || {})) {
+    if (k === 'ollama' || k === 'apiEmbedder') {
+      if (v !== undefined) out[OPEN_KEYS[k] || k] = remoteOptions(k, v);
+    } else out[OPEN_KEYS[k] || k] = v;
+  }
   return out;
 }
 

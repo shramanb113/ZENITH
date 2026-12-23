@@ -378,6 +378,37 @@ func (e *Engine) EmbedTexts(ctx context.Context, texts []string) [][]float32 {
 	return e.embedDocs(ctx, docs)
 }
 
+// EmbedTextsStrict is EmbedTexts for an embedder whose failures must be
+// reported: it returns one vector per text or an error. Batching is left to the
+// embedder.
+func (e *Engine) EmbedTextsStrict(ctx context.Context, texts []string) ([][]float32, error) {
+	vecs, err := e.embedder.EmbedBatch(ctx, texts)
+	if err != nil {
+		return nil, fmt.Errorf("index: embed: %w", err)
+	}
+	if len(vecs) != len(texts) {
+		return nil, fmt.Errorf("index: embed: %w: got %d vectors for %d texts", embedding.ErrRemote, len(vecs), len(texts))
+	}
+	for _, v := range vecs {
+		if len(v) == 0 {
+			return nil, fmt.Errorf("index: embed: %w: got an empty vector", embedding.ErrRemote)
+		}
+	}
+	return vecs, nil
+}
+
+// EmbedQueryStrict embeds a search query and returns the model's error.
+func (e *Engine) EmbedQueryStrict(ctx context.Context, query string) ([]float32, error) {
+	v, err := embedding.EmbedQuery(ctx, e.embedder, query)
+	if err == nil && len(v) == 0 {
+		err = fmt.Errorf("%w: got an empty vector", embedding.ErrRemote)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("index: embed: %w", err)
+	}
+	return v, nil
+}
+
 // docEmbedBatch is the ONNX inference sweet spot measured on 12-thread
 // consumer hardware: batch 128 hit an int8 GEMM cliff (12× slower per doc)
 // and concurrent sessions oversubscribed the cores (5× slower).
@@ -847,6 +878,11 @@ func (e *Engine) applyInternal(ctx context.Context, originalID string, fullText 
 	// AddBatch all embed before calling addInternal) — this function never
 	// makes its own embedding call, so it never holds Engine.mu across one.
 	docVec := normalizeVector(preVec)
+	// A vector may arrive without the embedder having run (log replay), and a
+	// segment is written with the embedder's size: tell it that size.
+	if a, ok := e.embedder.(embedding.DimensionAdopter); ok && docVec != nil {
+		a.AdoptDimensions(len(docVec))
+	}
 
 	tempWordVectors := make(map[string]VectorEntry)
 	if e.config.WordVectors {
@@ -1174,17 +1210,20 @@ type explainPlan struct {
 }
 
 // queryEmbeddingForExplain embeds query for the semantic signal; a failing
-// embedder degrades to no semantic signal rather than an error.
-func (e *Engine) queryEmbeddingForExplain(ctx context.Context, query string) []float32 {
+// local embedder degrades to no semantic signal, a remote one is an error.
+func (e *Engine) queryEmbeddingForExplain(ctx context.Context, query string) ([]float32, error) {
 	if e.embedder == nil {
-		return nil
+		return nil, nil
 	}
 	queryVec, err := embedding.EmbedQuery(ctx, e.embedder, query)
 	if err != nil {
 		slog.Warn("explain: semantic signal unavailable — embedder failed", "error", err)
-		return nil
+		if embedding.IsRemote(e.embedder) {
+			return nil, err
+		}
+		return nil, nil
 	}
-	return queryVec
+	return queryVec, nil
 }
 
 // planExplain analyses query and resolves each base term's exact, synonym and
@@ -1295,7 +1334,11 @@ func (e *Engine) ExplainFiltered(ctx context.Context, query string, f *Filter) (
 	for _, r := range e.bm25.QueryWeighted(p.lexTerms) {
 		lex[r.DocID] = r.Score
 	}
-	p.queryVec = e.queryEmbeddingForExplain(ctx, query)
+	queryVec, err := e.queryEmbeddingForExplain(ctx, query)
+	if err != nil {
+		return nil, nil, fmt.Errorf("index: explain: %w", err)
+	}
+	p.queryVec = queryVec
 
 	// A quoted phrase is a required clause here too (phrase.go): a document
 	// without it has no business in the explanation of the results.
@@ -1340,7 +1383,10 @@ func (e *Engine) ExplainIDs(ctx context.Context, query string, ids []string, f *
 	pred := f.pred()
 	// The embedder is fixed at construction, so the query can be embedded
 	// before taking the engine lock (as searchUncached does).
-	queryVec := e.queryEmbeddingForExplain(ctx, query)
+	queryVec, err := e.queryEmbeddingForExplain(ctx, query)
+	if err != nil {
+		return nil, nil, fmt.Errorf("index: explain: %w", err)
+	}
 
 	e.mu.RLock()
 	defer e.mu.RUnlock()

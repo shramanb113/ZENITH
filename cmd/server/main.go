@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/shramanb113/ZENITH/gen/go/zenithproto"
@@ -56,7 +59,17 @@ func main() {
 	}
 
 	opts := []zenith.Option{zenith.WithQueryCacheObserver(metrics.NewQueryCacheObserver()), zenith.WithCheckpointInterval(boot.LiveCheckpoint)}
-	if emb, ok := buildEmbedder(cache); ok {
+	emb, ok, err := buildEmbedder(cache)
+	if err == nil && ok && embedding.IsRemote(emb) {
+		// A wrong key, model or address stops the server here, not at the
+		// first request.
+		_, err = emb.Embed(context.Background(), "zenith")
+	}
+	if err != nil {
+		slog.Error("Failed to set up the embedding model", "error", err)
+		os.Exit(1)
+	}
+	if ok {
 		opts = append(opts, zenith.WithEmbedder(emb))
 	}
 	if os.Getenv("ZENITH_REQUIRE_SEMANTIC") == "1" {
@@ -107,21 +120,59 @@ func main() {
 	}
 }
 
-// buildEmbedder returns the local ONNX embedder wrapped in the caching tiers,
-// or ok=false when none can be built (the library then decides what to do).
-func buildEmbedder(cache *storage.EmbeddingCache) (embedding.Embedder, bool) {
-	local, err := localembedder.New()
-	if err != nil {
-		slog.Warn("Local embedder unavailable", "error", err)
-		return nil, false
+// buildEmbedder returns the model named by ZENITH_EMBEDDER (local by default,
+// ollama or api) wrapped in the caching tiers. ok=false means the local model
+// cannot be built and the library decides what to do. A remote model that was
+// asked for is never replaced by another.
+func buildEmbedder(cache *storage.EmbeddingCache) (embedding.Embedder, bool, error) {
+	var base embedding.Embedder
+	switch kind := os.Getenv("ZENITH_EMBEDDER"); kind {
+	case "", "local":
+		for _, name := range []string{"ZENITH_EMBED_URL", "ZENITH_EMBED_MODEL", "ZENITH_EMBED_QUERY_PREFIX", "ZENITH_EMBED_DOC_PREFIX", "ZENITH_EMBED_ALLOW_INSECURE_HTTP"} {
+			// A set but empty prefix means "no prefix", so it counts.
+			if v, set := os.LookupEnv(name); v != "" || (set && strings.HasSuffix(name, "_PREFIX")) {
+				return nil, false, fmt.Errorf("%s has no effect without a remote embedder: add ZENITH_EMBEDDER=api (or ZENITH_EMBEDDER=ollama)", name)
+			}
+		}
+		local, err := localembedder.New()
+		if err != nil {
+			slog.Warn("Local embedder unavailable", "error", err)
+			return nil, false, nil
+		}
+		base = local
+	case embedding.ProviderOllama, embedding.ProviderAPI:
+		cfg := embedding.RemoteConfig{URL: os.Getenv("ZENITH_EMBED_URL"), Model: os.Getenv("ZENITH_EMBED_MODEL")}
+		if kind == embedding.ProviderAPI {
+			cfg.APIKey = os.Getenv("ZENITH_EMBED_API_KEY")
+		}
+		if s := os.Getenv("ZENITH_EMBED_ALLOW_INSECURE_HTTP"); s != "" {
+			allow, err := strconv.ParseBool(s)
+			if err != nil {
+				return nil, false, fmt.Errorf("ZENITH_EMBED_ALLOW_INSECURE_HTTP must be 1 or 0, not %q", s)
+			}
+			cfg.AllowInsecureHTTP = allow
+		}
+		if p, set := os.LookupEnv("ZENITH_EMBED_QUERY_PREFIX"); set {
+			cfg.QueryPrefix = &p
+		}
+		if p, set := os.LookupEnv("ZENITH_EMBED_DOC_PREFIX"); set {
+			cfg.DocumentPrefix = &p
+		}
+		r, err := embedding.NewRemote(kind, cfg)
+		if err != nil {
+			return nil, false, err
+		}
+		base = r
+	default:
+		return nil, false, fmt.Errorf("unknown ZENITH_EMBEDDER %q (want local, ollama or api)", kind)
 	}
-	cached, err := embedding.NewCachingEmbedder(local, 10_000)
+	cached, err := embedding.NewCachingEmbedder(base, 10_000)
 	if err != nil {
-		return local, true
+		return nil, false, err
 	}
 	if cache != nil {
 		cached.SetPersistentCache(cache)
 	}
-	slog.Info("Local ONNX embedder ready")
-	return cached, true
+	slog.Info("Embedder ready", "model", cached.Name())
+	return cached, true, nil
 }

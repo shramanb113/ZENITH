@@ -20,6 +20,7 @@ const SemanticUnavailableError = make('SemanticUnavailableError', 'semantic_unav
 const EmbedderMismatchError = make('EmbedderMismatchError', 'embedder_mismatch');
 const IncompatibleVersionError = make('IncompatibleVersionError', 'incompatible_version');
 const IndexFullError = make('IndexFullError', 'index_full');
+const EmbeddingError = make('EmbeddingError', 'embedding');
 const LibraryError = make('LibraryError', 'library');
 
 const BY_CODE = {
@@ -31,10 +32,11 @@ const BY_CODE = {
   embedder_mismatch: EmbedderMismatchError,
   incompatible_version: IncompatibleVersionError,
   index_full: IndexFullError,
+  embedding: EmbeddingError,
 };
 
 module.exports = {
   ZenithError, InvalidArgumentError, NotFoundError, ClosedError, LockedError,
   SemanticUnavailableError, EmbedderMismatchError, IncompatibleVersionError, IndexFullError,
-  LibraryError, BY_CODE,
+  EmbeddingError, LibraryError, BY_CODE,
 };

@@ -274,13 +274,12 @@ From Go: `zenith.Open(path, zenith.WithModel("all-MiniLM-L6-v2"))`. A model that
 
 On out-of-domain text (SciFact, scientific claims) the previous default added almost nothing to BM25 in the full hybrid pipeline (+0.2 nDCG points), while `gte-small` adds +5.0, and it beats the previous default by +4.7 nDCG points and +4.3 points of Recall@10. On MS MARCO (which these models were trained near) the two are **tied** in hybrid (Recall@10 0.962 = 0.962 over 107,399 passages). The price is about 1.7× the embedding time (107k passages: 21m41s vs 12m45s) and an 11 MB larger binary; if indexing speed matters more than out-of-domain quality, `--model all-MiniLM-L6-v2` is the faster choice. SciFact is one out-of-domain task, not a guarantee for your documents.
 
-On every query and document add, ZENITH runs this cascade automatically:
+Which model embeds documents and queries:
 
-```
-1. Local ONNX model (embedded, always available if built with CGo)
-2. Ollama at localhost:11434       (if --embedder ollama)
-3. Deterministic hash embeddings   (fallback — zero dependencies)
-```
+- By default, the bundled ONNX model. Without CGo (or if it cannot load) search
+  is keyword-only (lexical, fuzzy and phonetic).
+- If you choose Ollama or an API (below), only that model. It is never replaced
+  by another one or by keyword-only search: a failure is an error.
 
 Cold start with the embedded model: **under 1 second.** The ONNX session is initialised once at startup and held for the process lifetime.
 
@@ -296,13 +295,77 @@ zenith search "capital of France" --model labse   # matches a French-language pa
 
 **CJK word segmentation.** Chinese, Japanese, and Korean text has no whitespace between words, unlike every other script ZENITH's analyzer handles. `internal/core/analysis/segment.go` now splits Han/Hiragana/Katakana/Hangul characters one span per character instead of treating a whole sentence as one oversized token — the same fallback general-purpose search engines without a dictionary segmenter use (no segmentation library is in `go.mod`; adding one wasn't in scope). This measurably improved the Chinese benchmark score above (Recall@10 0.83 -> 1.0). Thai (and any other script needing real dictionary segmentation) remains a known, documented gap.
 
-### Use Ollama instead
+### Bring your own model (Ollama or an API)
+
+The bundled model is the default and needs no network or key. You can choose a
+model served by [Ollama](https://ollama.com) or by any OpenAI-compatible
+`/v1/embeddings` API instead.
+
+**With an API model, the text of every document and query is sent to the
+provider**, and you are billed by them. With Ollama it goes to the server at the
+URL you give (your own machine by default).
+
+**Changing the model means re-indexing.** The index records the provider, the
+model and the document prefix, and refuses to open with any other. Remove the
+index (your files are untouched) and index again. This includes an index built
+with `--embedder ollama` and `nomic-embed-text` by an earlier version, which
+did not apply the prefixes the model requires.
 
 ```bash
 ollama pull nomic-embed-text
-zenith index --embedder ollama ~/Documents
+zenith index  --embedder ollama ~/Documents
 zenith search --embedder ollama "query"
+
+export ZENITH_EMBED_API_KEY=...        # never a flag; ZENITH does not store it
+zenith index  --embedder api --embed-model text-embedding-3-small ~/Documents
+zenith search --embedder api --embed-model text-embedding-3-small "query"
 ```
+
+| Where | How to choose |
+|---|---|
+| `zenith index / search / watch / txn / serve` (gRPC and `--http`) | `--embedder ollama` with `--ollama-url`, `--ollama-model`; or `--embedder api` with `--embed-url`, `--embed-model` |
+| `zenith-mcp` | `--embedder ollama\|api` with `--embed-url`, `--embed-model` (add them to the `args` in your agent's config; `zenith-mcp install` does not) |
+| gRPC server (`cmd/server`) | `ZENITH_EMBEDDER=ollama\|api`, `ZENITH_EMBED_URL`, `ZENITH_EMBED_MODEL` |
+| Go | `zenith.WithOllama(url, model)` or `zenith.WithAPIEmbedder(url, model, key)`; `""` takes the default URL |
+| C library | `open` options `"ollama": {...}` or `"api_embedder": {...}` with `url`, `model`, `query_prefix`, `document_prefix` (and `allow_insecure_http` for the API) |
+| Python | `zenith.open(path, ollama={"model": ...})` or `api_embedder={...}`; same fields as the C library |
+| Node | `zenith.open(path, { ollama: {...} })` or `{ apiEmbedder: {...} }`; fields in camelCase |
+
+The key is read from `ZENITH_EMBED_API_KEY` by every binary. `--embed-url`
+defaults to `https://api.openai.com`; a URL ending in `/v1` or `/embeddings` is
+also accepted.
+
+```go
+db, err := zenith.Open("notes.db", zenith.WithOllama("", "nomic-embed-text"))
+db, err = zenith.Open("notes.db",
+    zenith.WithAPIEmbedder("", "text-embedding-3-small", os.Getenv("ZENITH_EMBED_API_KEY")))
+```
+
+**Plain HTTP.** An API key is never sent over `http://` to a host other than
+loopback (`localhost`, `127.0.0.1`, `[::1]`), because anyone on the path could
+read it: the address is refused. If you accept that, for example on a network
+you control, opt in with `--embed-allow-insecure-http` (CLI and `zenith-mcp`),
+`ZENITH_EMBED_ALLOW_INSECURE_HTTP=1` (`cmd/server`) or
+`zenith.AllowInsecureHTTP()` (Go). Without a key, `http://` is accepted.
+
+**Prefixes.** Some models expect a different instruction before queries and
+documents. These are set for you: `nomic-embed-text` (`search_query: ` /
+`search_document: `), E5 (`query: ` / `passage: `) and `mxbai-embed-large`
+(query only). Override with `--embed-query-prefix` and `--embed-doc-prefix`
+(`""` for none), `ZENITH_EMBED_QUERY_PREFIX` / `ZENITH_EMBED_DOC_PREFIX` for
+`cmd/server`, or `zenith.EmbedPrefixes(query, document)`.
+
+**Failures.** 429 and 5xx answers are retried four times, honouring
+`Retry-After`. After that the command or call fails (`zenith.ErrEmbedding`; HTTP
+502) and the document being added is not stored. `zenith index` keeps the files
+already indexed and exits with an error; run it again to finish.
+
+**Differences from the bundled model.** Long documents are cut into passages of
+about 400 estimated tokens. Word vectors (used only for query expansion) are not
+computed. Ollama truncates a text longer than the model's window. The first
+search of a process sends a few dozen short fixed sentences to measure the
+model's noise floor for `Relevance`; the relevance thresholds were tuned on the
+bundled model only, so check them on your data.
 
 ### Deterministic only (fully offline, no C compiler)
 
@@ -328,9 +391,13 @@ zenith index --db my-index.db ~/Projects
 --db           string   Index database file             (default: ~/.zenith/zenith.db)
 --fst          string   On-disk FST path                (default: <db>.fst, next to the index)
 --storage-dir  string   Old Pebble journal from an earlier version; imported once, then set aside as <dir>.imported
---embedder     string   auto | local | ollama | deterministic  (default: auto)
+--embedder     string   auto | local | ollama | api | deterministic  (default: auto)
 --ollama-url   string   Ollama server URL               (default: http://localhost:11434)
 --ollama-model string   Ollama embedding model          (default: nomic-embed-text)
+--embed-url    string   API base URL for --embedder api (default: https://api.openai.com)
+--embed-model  string   Model for --embedder api; the key comes from ZENITH_EMBED_API_KEY
+--embed-query-prefix, --embed-doc-prefix  string  see "Bring your own model"
+--embed-allow-insecure-http       Send the API key over plain http to a non-loopback host
 --attr         key=value  Attach metadata to every indexed document (repeatable), e.g.
                            --attr tenant=acme --attr year=2024 --attr public=true.
                            Search it back with --where / --filter (see "Metadata filtering").
@@ -356,7 +423,7 @@ zenith search --db my-index.db "query"
 ```
 -n, --max int    Maximum results to display             (default: 10)
 --db      string Index database file                   (default: ~/.zenith/zenith.db)
---embedder string auto | local | ollama | deterministic (default: auto)
+--embedder string auto | local | ollama | api | deterministic (default: auto)
 --model   string Embedding model id, from `zenith models list` (default: the model
                   recorded in the index; mismatches with it are an error)
 --where   string Attribute condition, repeatable, all must hold: key=value, key!=value,
@@ -452,7 +519,7 @@ zenith setup --clean    # remove leftover Python files from v1
 ```mermaid
 flowchart TD
     A["zenith index &lt;path&gt;<br/>(crawler — fsnotify, recursive walk + live watching)"] --> B["Analyzer<br/>regex tokenise, camelCase-aware, lowercase,<br/>stop-word filter, Porter2 stem, FST prefix-resolve, synonym expand"]
-    B --> C["Embedder cascade (default: auto)<br/>1. ONNX gte-small (embedded, in-process)<br/>2. Ollama nomic-embed-text<br/>3. deterministic (fallback)<br/>→ []float32, 384-dim"]
+    B --> C["Embedder<br/>ONNX gte-small (embedded, default), or the<br/>Ollama / API model you chose (no fallback)<br/>→ []float32"]
     C --> D
 
     subgraph D["Storage (write-ahead log + segments)"]

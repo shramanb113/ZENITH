@@ -3,6 +3,7 @@ package embedding
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -62,6 +63,9 @@ func (c *CachingEmbedder) SetPersistentCache(p PersistentEmbedCache) {
 func (c *CachingEmbedder) persistentKey(domain byte, text string) []byte {
 	sum := sha256.Sum256([]byte(text))
 	name := c.Name()
+	if i, ok := c.base.(interface{ CacheIdentity() string }); ok {
+		name = i.CacheIdentity()
+	}
 	key := make([]byte, 0, len(name)+1+1+16)
 	key = append(key, []byte(name)...)
 	key = append(key, 0)
@@ -109,30 +113,22 @@ func (c *CachingEmbedder) Embed(ctx context.Context, text string) ([]float32, er
 		}
 	}
 
-	v, err, _ := c.embedSF.Do(text, func() (any, error) {
-		vec, err := c.base.Embed(ctx, text)
-		// A nil/empty vector represents a failed embedding even when err is
-		// nil (some embedders signal per-item failure that way). Never cache
-		// that — it would poison the entry forever and the caller would
-		// keep getting a silent "success" with nothing usable.
-		if err == nil && len(vec) > 0 {
-			c.cache.Add(text, cloneVec(vec))
-			if c.persistUsable() {
-				if perr := c.persist.PutEmbedding(c.persistentKey('D', text), vec); perr != nil {
-					slog.Warn("embedding: persistent cache write failed", "error", perr)
-				}
+	vec, err := c.flight(ctx, &c.embedSF, text, func() ([]float32, error) {
+		return c.base.Embed(ctx, text)
+	}, func(vec []float32) {
+		c.cache.Add(text, cloneVec(vec))
+		if c.persistUsable() {
+			if perr := c.persist.PutEmbedding(c.persistentKey('D', text), vec); perr != nil {
+				slog.Warn("embedding: persistent cache write failed", "error", perr)
 			}
 		}
-		return vec, err
 	})
 	if err != nil {
 		return nil, err
 	}
-	// Every caller sharing this in-flight Do (including the one that
-	// triggered it) gets the same underlying slice back from singleflight —
-	// clone before returning so one caller mutating its copy can't corrupt
-	// another's, the same invariant cloneVec already gives every cache hit.
-	return cloneVec(v.([]float32)), nil
+	// Every caller sharing one call gets the same slice back: clone, so that one
+	// changing its copy cannot change another's.
+	return cloneVec(vec), nil
 }
 
 // EmbedBatch has no singleflight dedup, unlike Embed/EmbedQuery above — a
@@ -230,20 +226,86 @@ func (c *CachingEmbedder) EmbedQuery(ctx context.Context, text string) ([]float3
 			return cloneVec(val), nil
 		}
 	}
-	v, err, _ := c.querySF.Do(text, func() (any, error) {
-		vec, err := q.EmbedQuery(ctx, text)
-		if err == nil && len(vec) > 0 {
-			c.queryCache.Add(text, cloneVec(vec))
-			if c.persistUsable() {
-				if perr := c.persist.PutEmbedding(c.persistentKey('Q', text), vec); perr != nil {
-					slog.Warn("embedding: persistent cache write failed", "error", perr)
-				}
+	vec, err := c.flight(ctx, &c.querySF, text, func() ([]float32, error) {
+		return q.EmbedQuery(ctx, text)
+	}, func(vec []float32) {
+		c.queryCache.Add(text, cloneVec(vec))
+		if c.persistUsable() {
+			if perr := c.persist.PutEmbedding(c.persistentKey('Q', text), vec); perr != nil {
+				slog.Warn("embedding: persistent cache write failed", "error", perr)
 			}
 		}
-		return vec, err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return cloneVec(v.([]float32)), nil
+	// Every caller sharing one call gets the same slice back: clone, so that one
+	// changing its copy cannot change another's.
+	return cloneVec(vec), nil
+}
+
+// cancelledCaller marks a shared call that failed because the caller running it
+// gave up, which says nothing about the callers waiting on it.
+type cancelledCaller struct{ error }
+
+func (e cancelledCaller) Unwrap() error { return e.error }
+
+// flight runs call once for all concurrent callers of key and hands a vector it
+// produced to store. A nil or empty vector is a failed embedding even without an
+// error (some embedders report one item's failure that way) and is not stored.
+//
+// With a remote model, which can take as long as its server likes, every caller
+// returns when its own ctx ends and one caller's cancellation does not fail the
+// others. store then runs only in a caller that is still waiting: one that gave
+// up may already have closed the persistent cache.
+func (c *CachingEmbedder) flight(ctx context.Context, g *singleflight.Group, key string, call func() ([]float32, error), store func([]float32)) ([]float32, error) {
+	if !IsRemote(c.base) {
+		v, err, _ := g.Do(key, func() (any, error) {
+			vec, err := call()
+			if err == nil && len(vec) > 0 {
+				store(vec)
+			}
+			return vec, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		return v.([]float32), nil
+	}
+	for {
+		ch := g.DoChan(key, func() (any, error) {
+			vec, err := call()
+			if err != nil && ctx.Err() != nil {
+				err = cancelledCaller{err}
+			}
+			return vec, err
+		})
+		select {
+		case r := <-ch:
+			var gone cancelledCaller
+			if errors.As(r.Err, &gone) && ctx.Err() == nil {
+				continue
+			}
+			if r.Err != nil {
+				return nil, r.Err
+			}
+			vec := r.Val.([]float32)
+			if len(vec) > 0 {
+				store(vec)
+			}
+			return vec, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// IsRemote forwards to the wrapped embedder (see IsRemote).
+func (c *CachingEmbedder) IsRemote() bool { return IsRemote(c.base) }
+
+// AdoptDimensions forwards to the wrapped embedder, if it can be told.
+func (c *CachingEmbedder) AdoptDimensions(n int) {
+	if a, ok := c.base.(DimensionAdopter); ok {
+		a.AdoptDimensions(n)
+	}
 }

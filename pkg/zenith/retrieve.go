@@ -186,6 +186,11 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		return PromptContext{}, so.err
 	}
 
+	ctx, err = db.remoteVectors(ctx, query, ro.MinRelevance > 0)
+	if err != nil {
+		return PromptContext{}, err
+	}
+
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	if db.closed.Load() {

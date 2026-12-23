@@ -9,6 +9,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/analysis"
 	"github.com/shramanb113/ZENITH/internal/store/fsx"
 	"github.com/shramanb113/ZENITH/internal/core/segment"
@@ -17,6 +18,17 @@ import (
 // checkEmbedder refuses to combine vectors from a different embedding space.
 func (e *Engine) checkEmbedder(savedName string, savedDims int) error {
 	curName, curDims := e.embedderIdentity()
+	// A remote model does not know its vector size until it has answered, so
+	// only the name is compared, and the model is told the size to insist on.
+	if a, ok := e.embedder.(embedding.DimensionAdopter); ok && curName == savedName && embedding.IsRemote(e.embedder) {
+		if curDims == 0 {
+			a.AdoptDimensions(savedDims)
+			return nil
+		}
+		if savedDims == 0 {
+			return nil
+		}
+	}
 	if curName != "unknown" && savedName != "unknown" && (curName != savedName || curDims != savedDims) {
 		return fmt.Errorf("%w: file has %q (%d-dim), engine has %q (%d-dim)",
 			ErrEmbedderMismatch, savedName, savedDims, curName, curDims)

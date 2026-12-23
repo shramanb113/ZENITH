@@ -12,4 +12,17 @@ with zenith.open("notes.zdb") as db:
     print(ctx["context"])
 ```
 
+## Your own embedding model
+
+The bundled model is the default and needs no network or key. A model served by Ollama, or by an OpenAI-compatible `/v1/embeddings` API, can be used instead. With an API, **the text of every document and query is sent to the provider**.
+
+```python
+db = zenith.open("notes.zdb", ollama={"model": "nomic-embed-text"})    # url: http://localhost:11434
+
+# The key is read from the ZENITH_EMBED_API_KEY environment variable, and only from there.
+db = zenith.open("notes.zdb", api_embedder={"model": "text-embedding-3-small"})    # url: https://api.openai.com
+```
+
+Both take `url`, `model`, `query_prefix` and `document_prefix` (`""` for none; left out, the model's own). A key is never sent over plain `http://` to a host other than loopback, unless `api_embedder` has `"allow_insecure_http": True`. A model that fails raises `zenith.EmbeddingError` and stores nothing. The index records the model and refuses to open with another (`EmbedderMismatchError`).
+
 `db.semantic` tells you whether meaning-based search is active. Pass `require_semantic=True` to fail instead of silently falling back to keyword-only.

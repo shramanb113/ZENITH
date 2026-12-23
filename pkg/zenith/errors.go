@@ -3,6 +3,7 @@ package zenith
 import (
 	"errors"
 
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/index"
 )
 
@@ -24,6 +25,9 @@ var (
 	ErrInvalidFilter       = index.ErrInvalidFilter
 	ErrIndexFull           = errors.New("zenith: index has reached the configured memory limit")
 	ErrIncompatibleVersion = errors.New("zenith: index file uses an older on-disk format — convert it with `zenith migrate <file>` (or zenith.Migrate), or delete it and re-index")
+	// ErrEmbedding matches any failure of a remote embedding model (see
+	// WithOllama and WithAPIEmbedder).
+	ErrEmbedding           = embedding.ErrRemote
 	ErrEmbedderMismatch    = errors.New("zenith: index file was written with a different embedder — delete it and re-index, or reopen with the original embedder")
 )
 

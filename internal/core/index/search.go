@@ -327,6 +327,9 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 		}
 	}
 	if qe.err != nil {
+		if embedding.IsRemote(e.embedder) {
+			return cacheResult{}, qe.err
+		}
 		warnOnce("search-vectors-degraded", "Search vectors degraded — embedder unreachable", "error", qe.err)
 	}
 	queryVec := normalizeVector(qe.vec)
