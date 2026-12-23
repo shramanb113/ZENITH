@@ -462,3 +462,27 @@ func TestWatcher_RemovedDirectory_DropsEverythingUnderIt(t *testing.T) {
 		t.Fatalf("prefix removals = %v, want [%q]", idx.prefixRemoved, want)
 	}
 }
+
+type atomicFileIndexer struct{ fakeChunkIndexer }
+
+func (*atomicFileIndexer) ReplacesAtomically() bool { return true }
+
+// An indexer that replaces a file in one step must not have the old passages
+// removed first: a failure between the two would leave the file unsearchable.
+func TestWatcher_SelfReplacingIndexerNotPreCleared(t *testing.T) {
+	dir := t.TempDir()
+	writeTempFileAt(t, dir, "doc.md", "placeholder")
+	idx := &prefixRemoverIndexer{}
+	w, _ := crawler.NewWatcher(idx)
+	defer w.Close()
+	fi := &atomicFileIndexer{}
+	w.RegisterFileIndexer(".md", fi)
+
+	w.SimulateEvent(context.Background(), fsnotify.Event{Name: filepath.Join(dir, "doc.md"), Op: fsnotify.Write})
+
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if fi.indexCalls != 1 || len(idx.prefixRemoved) != 0 || len(idx.removed) != 0 {
+		t.Fatalf("index calls %d, prefix removed %v, removed %v", fi.indexCalls, idx.prefixRemoved, idx.removed)
+	}
+}

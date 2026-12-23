@@ -8,8 +8,13 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"strings"
 	"sync"
 )
+
+// LayoutVersion changes when the way files are stored changes, so that every
+// file recorded under an older one is indexed again.
+const LayoutVersion = "2"
 
 // Index maps absolute file paths to their SHA-256 content hashes.
 // Thread-safe; safe to use from concurrent goroutines.
@@ -41,7 +46,7 @@ func (fi *Index) IsUpToDate(absPath string) bool {
 	fi.mu.RLock()
 	stored, ok := fi.hashes[absPath]
 	fi.mu.RUnlock()
-	return ok && stored == h
+	return ok && stored == LayoutVersion+":"+h
 }
 
 // Mark records the current hash of absPath. Call this after a file is
@@ -52,7 +57,7 @@ func (fi *Index) Mark(absPath string) error {
 		return err
 	}
 	fi.mu.Lock()
-	fi.hashes[absPath] = h
+	fi.hashes[absPath] = LayoutVersion + ":" + h
 	fi.mu.Unlock()
 	return nil
 }
@@ -78,6 +83,20 @@ func (fi *Index) Save() error {
 		return err
 	}
 	return os.Rename(tmp, fi.path)
+}
+
+// Outdated counts the files recorded under an earlier LayoutVersion, which the
+// next run will index again.
+func (fi *Index) Outdated() int {
+	fi.mu.RLock()
+	defer fi.mu.RUnlock()
+	n := 0
+	for _, h := range fi.hashes {
+		if !strings.HasPrefix(h, LayoutVersion+":") {
+			n++
+		}
+	}
+	return n
 }
 
 // Len returns the number of tracked file records.

@@ -74,11 +74,11 @@ The search orchestrator — owns all sub-indexes and the scoring pipeline:
 
 `StandardAnalyzer`: regex tokenise (camelCase-aware) → lowercase → stop-word filter → Snowball Porter2 stem → FST prefix-resolve. `Segment()` (`internal/core/analysis/segment.go`) splits Han/Hiragana/Katakana/Hangul characters one span per character — those scripts carry no whitespace between words, so a whole sentence would otherwise become one oversized token; no dictionary segmenter is used (none is in go.mod). Other non-ASCII scripts (Devanagari, Arabic, ...) are whitespace-delimited already and stay one span per run, matras/marks attached via `isWordRune`. Thai (or any other script needing real dictionary segmentation) is a known, documented gap, not built.
 
-`Analyze()` is for indexing. `AnalyzeQuery()` additionally expands synonyms — never call it during indexing.
+`Analyze()` is for indexing. `AnalyzeQuery()` additionally adds prefix-completed terms (`RESOLVED`) and synonyms (`SYNONYM` built-in, `USER_SYNONYM` from `--synonyms`) — never call it during indexing. Search weighs each: typed and completed words 1, user synonyms 0.4, built-in synonyms `Config.SynonymWeight`, which is **0 (off) by default** (no measured benefit). A term weighted below 1 is not typo-matched, and Explain uses the same weights as search.
 
 ### 4. Ranking (`internal/core/ranking/`)
 
-- `RRFRanker` — Reciprocal Rank Fusion with k=60; input slices are copied before sorting to avoid caller mutation
+- `RRFRanker` — Reciprocal Rank Fusion (k = `Config.RRFConstant`, default 20); input slices are copied before sorting to avoid caller mutation
 - `BM25Scorer` — used as tiebreaker when RRF scores are within epsilon (1e-6)
 
 ### 5. Embedding (`internal/ai/localembedder/`)
@@ -112,7 +112,20 @@ All tuneable parameters live in `internal/core/config/config.go` (`DefaultConfig
 - `FuzzyMaxDist` — BK-tree edit distance threshold (default 2)
 - `RRFConstant` — RRF k value (default 20.0; tuned on MS MARCO dev, see the comment in `DefaultConfig()`)
 - `MaxResults` — internal RRF candidate cap (default 1000), not a user-facing page size — see "Result limits" below
-- `PhoneticWeight`, `VectorWeight` — scoring blend weights
+- `PhoneticWeight`, `VectorWeight` — scoring blend weights. `pkg/zenith` raises the vector weight to 8 for queries of three or more words, in `Search` and `Retrieve` alike (`weightsFor`, `pkg/zenith/relevance.go`; sweep in `design/EVAL.md`)
+- `SynonymWeight` — weight of the built-in synonym table (default 0 = off)
+
+### Chunk ids
+
+`internal/core/chunkid` is the one definition (`doc#c4`, `doc#p3#c1`, `doc#p3#img2`, `doc#ocr#c1`, `doc#ocr3#c1`; it also reads the older `doc||p3||c1||...`). A caller's own id can have the same shape, so `pkg/zenith` treats a `#` id as a chunk only when its attributes confirm it (`source`, `_page` or `_chunk`): `Retrieve` then cites the file as `Source` and `Search` fills `Result.Chunks`. `Search` does not group `#` chunks by file.
+
+### Long documents
+
+`internal/ingest/chunk` cuts text the embedding model cannot read whole (gte-small reads 512 tokens here: budget 510, parts of up to 400; a model with a shorter window gets 200. The raw engine keeps 256 and 200), at structure first (headings, declarations, paragraphs, lines, sentences). Passages are exact slices, so they concatenate back to the source. `Add` documents become parts `doc||c<i>`; callers cannot use `||` in an id, and every method that takes or returns an id deals in the caller's id (`Get` rejoins the parts, `Count` and `IDs` report documents, `Search` returns one result per document with the best part's position). Files go through `AddFile`, whose passage ids are `#...` ids and stay separate results. Position attributes: `_part`, `_start`, `_end`, `_line`, `_line_end`, `_heading`; files also `_chunk`, `_page`, `_image`, `_bbox`, `_source`. The embedded text carries the file path and heading; the stored text does not. Writes embed outside `db.mu`. Without CGo there is no model and no vectors are stored: `Add` keeps text whole and `AddFile` sizes passages by an estimate. `DB.StaleLayout` reports documents stored before passages; `zenith index` re-indexes them once.
+
+### Retrieval evaluation
+
+`bench/cmd/retrieval` scores ZENITH through `pkg/zenith` on BEIR sets; commands, baselines and the weight sweep are in `design/EVAL.md`. `addDocs` sorts each batch by id before embedding, because the int8 model's vectors depend on batch mates; keep it, or builds stop being repeatable.
 
 ### Metadata filtering, file format, install
 

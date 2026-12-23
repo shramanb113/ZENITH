@@ -73,6 +73,7 @@ func (b goldenBag) EmbedBatch(ctx context.Context, t []string) ([][]float32, err
 func goldenEngine() *Engine {
 	cfg := config.DefaultConfig()
 	cfg.WordVectors = true
+	cfg.SynonymWeight = 1      // the previous release counted built-in synonyms in full
 	cfg.FuzzyByLength = false  // the previous release applied FuzzyMaxDist to every word
 	cfg.PrefixFragmentCap = -1 // ... and expanded every prefix
 	e := NewEngine(cfg, goldenBag{}, ranking.NewWeightedRRFRanker(cfg.RRFConstant, cfg.MaxResults, 1.0, cfg.VectorWeight), analysis.NewStandardAnalyzer())

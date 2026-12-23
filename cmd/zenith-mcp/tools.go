@@ -209,7 +209,16 @@ func handleUpsertDocument(mgr *collections.Manager) toolHandler {
 		if err != nil {
 			return describeErr(err), true
 		}
-		return fmt.Sprintf("upserted document %q into %q (collection now has %d document(s))", req.ID, req.Collection, res.DocCount), false
+		said := fmt.Sprintf("upserted document %q into %q (collection now has %d document(s))", req.ID, req.Collection, res.DocCount)
+		var passages int
+		_ = mgr.With(ctx, req.Collection, func(db *zenith.DB) error {
+			passages = db.Passages(req.ID)
+			return nil
+		})
+		if passages > 1 {
+			said += fmt.Sprintf("; it is long, so it is stored as %d passages and read back whole", passages)
+		}
+		return said, false
 	}
 }
 

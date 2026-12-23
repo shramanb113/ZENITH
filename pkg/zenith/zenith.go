@@ -23,6 +23,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,10 +33,12 @@ import (
 	"unicode"
 
 	"github.com/shramanb113/ZENITH/internal/core/analysis"
+	"github.com/shramanb113/ZENITH/internal/core/chunkid"
 	"github.com/shramanb113/ZENITH/internal/core/config"
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
+	"github.com/shramanb113/ZENITH/internal/ai/modelspec"
 	"github.com/shramanb113/ZENITH/internal/core/ranking"
 	"github.com/shramanb113/ZENITH/internal/core/relevance"
 	"github.com/shramanb113/ZENITH/internal/ai/reranker"
@@ -65,6 +68,14 @@ type DB struct {
 
 	engine   *index.Engine
 	semantic bool // a working embedding model is active (see Semantic)
+	// counter measures texts against the model's window; nil stores all whole.
+	counter embedding.TokenCounter
+	parts   partStats
+	owned   ownedIndex
+
+	// embedding is held for reading while texts are embedded outside mu, and
+	// for writing by Close, which takes the model away.
+	embedding sync.RWMutex
 
 	// noise is the embedder's background similarity, measured on first use so
 	// Relevance can tell a real match from the model's usual floor. corpus is
@@ -154,6 +165,9 @@ func Open(path string, opt ...Option) (*DB, error) {
 		engine:   eng,
 		opts:     o,
 		semantic: semantic,
+	}
+	if tc, ok := any(emb).(embedding.TokenCounter); ok && !o.chunking.Disabled && tc.TokenBudget() > 0 {
+		db.counter = tc
 	}
 
 	if o.rerank {
@@ -316,43 +330,7 @@ func (db *DB) add(ctx context.Context, id, text string, attrs index.Attrs) (err 
 	}
 	text = sanitiseText(text)
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	if db.closed.Load() {
-		return ErrClosed
-	}
-	if db.opts.readOnly {
-		return ErrReadOnly
-	}
-
-	if db.opts.memoryLimitBytes > 0 {
-		extra := 1
-		if _, exists := db.engine.GetText(id); exists {
-			extra = 0 // overwriting an existing document, not growing the index
-		}
-		if db.estimatedBytesLocked(extra) > db.opts.memoryLimitBytes {
-			return ErrIndexFull
-		}
-	}
-
-	// Embed once, outside the WAL write, and reuse the vector both for the
-	// WAL record (so a crash-recovery replay doesn't re-embed) and for
-	// indexing (via AddWithVector, instead of Add which would embed again).
-	vec := db.engine.EmbedText(ctx, text)
-
-	if db.docWAL != nil {
-		if _, err = db.docWAL.Append(ctx, &wal.Record{
-			Op: wal.OpTypePut, Key: []byte(id), Value: encodeWALValue(text, vec, attrs),
-		}); err != nil {
-			return fmt.Errorf("zenith: wal: %w", err)
-		}
-	}
-
-	if err = db.engine.AddWithVectorAttrs(ctx, id, text, vec, attrs); err != nil {
-		return fmt.Errorf("zenith: %w", err)
-	}
-	db.checkpointIfWALTooLarge()
-	return nil
+	return db.commit(ctx, []index.BatchDoc{{ID: id, Text: text, Attrs: attrs}}, commitOptions{})
 }
 
 // AddBatch indexes all documents in docs in a single FST rebuild pass.
@@ -408,60 +386,11 @@ func (db *DB) addDocs(ctx context.Context, docs map[string]string, attrs map[str
 		}
 		batch = append(batch, index.BatchDoc{ID: id, Text: sanitiseText(text), Attrs: attrs[id]})
 	}
-
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	if db.closed.Load() {
-		return ErrClosed
-	}
-	if db.opts.readOnly {
-		return ErrReadOnly
-	}
-
-	if db.opts.memoryLimitBytes > 0 {
-		newDocs := 0
-		for _, d := range batch {
-			if _, exists := db.engine.GetText(d.ID); !exists {
-				newDocs++
-			}
-		}
-		if db.estimatedBytesLocked(newDocs) > db.opts.memoryLimitBytes {
-			return ErrIndexFull
-		}
-	}
-
-	// Embed once, outside the WAL write, using the same length-bucketed
-	// batching AddBatch itself would use — batch.Vector is then already
-	// populated, so AddBatch's internal embedDocs skips these entirely.
-	texts := make([]string, len(batch))
-	for i, d := range batch {
-		texts[i] = d.Text
-	}
-	vecs := db.engine.EmbedTexts(ctx, texts)
-	for i := range batch {
-		batch[i].Vector = vecs[i]
-	}
-
-	if db.docWAL != nil {
-		walRecs := make([]*wal.Record, len(batch))
-		for i, d := range batch {
-			walRecs[i] = &wal.Record{Op: wal.OpTypePut, Key: []byte(d.ID), Value: encodeWALValue(d.Text, d.Vector, d.Attrs)}
-		}
-		if atomic {
-			_, err = db.docWAL.AppendAtomic(ctx, walRecs)
-		} else {
-			_, err = db.docWAL.AppendBatch(ctx, walRecs)
-		}
-		if err != nil {
-			return fmt.Errorf("zenith: wal: %w", err)
-		}
-	}
-
-	if err = db.engine.AddBatch(ctx, batch); err != nil {
-		return fmt.Errorf("zenith: %w", err)
-	}
-	db.checkpointIfWALTooLarge()
-	return nil
+	// Map order is random, and a quantized model's output for one text depends
+	// on the others in its batch: sort so that the same documents always embed,
+	// and therefore rank, the same way.
+	slices.SortFunc(batch, func(a, b index.BatchDoc) int { return strings.Compare(a.ID, b.ID) })
+	return db.commit(ctx, batch, commitOptions{atomic: atomic})
 }
 
 // Search executes a hybrid lexical + fuzzy + semantic query.
@@ -525,7 +454,16 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 		}
 	}
 	if len(facetFields) > 0 {
-		f, err := db.engine.FacetCounts(ids, facetFields, topK)
+		// One id per document, so a document in parts is counted once.
+		seen := make(map[string]bool, len(ids))
+		var one []string
+		for _, id := range ids {
+			if doc, _ := parseChunkID(id); !seen[doc] {
+				seen[doc] = true
+				one = append(one, id)
+			}
+		}
+		f, err := db.engine.FacetCounts(one, facetFields, topK)
 		if err != nil {
 			return nil, nil, fmt.Errorf("zenith: %w", err)
 		}
@@ -578,7 +516,16 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 	// Attributes are looked up for the returned page only, not for every
 	// candidate buildResults/buildExplained saw.
 	for i := range out {
-		out[i].Attrs = Attrs(index.AttrsToAny(db.engine.GetAttrs(out[i].ID)))
+		attrs := db.engine.GetAttrs(out[i].passage())
+		out[i].Attrs = Attrs(index.AttrsToAny(attrs))
+		if ref, ok := fileChunk(out[i].ID, attrs); ok && out[i].Chunks == nil {
+			out[i].Chunks = []Chunk{{Page: ref.Page, Index: ref.Index}}
+			placeChunk(&out[i].Chunks[0], attrs)
+			continue
+		}
+		for j, c := range out[i].Chunks {
+			placeChunk(&out[i].Chunks[j], db.engine.GetAttrs(chunkid.Part(out[i].ID, c.Index)))
+		}
 	}
 	return out, facets, nil
 }
@@ -602,7 +549,8 @@ func (db *DB) Facets(fields []string, topK int) (facets Facets, err error) {
 	if db.closed.Load() {
 		return nil, ErrClosed
 	}
-	f, err := db.engine.CorpusFacetCounts(fields, topK)
+	// Parts after a document's first are left out, so it counts once.
+	f, err := db.engine.CorpusFacetCountsExcept(fields, topK, "_part")
 	if err != nil {
 		return nil, fmt.Errorf("zenith: %w", err)
 	}
@@ -667,7 +615,18 @@ func (db *DB) GetAttrs(id string) (attrs Attrs, err error) {
 	if db.closed.Load() {
 		return nil, ErrClosed
 	}
-	return Attrs(index.AttrsToAny(db.engine.GetAttrs(id))), nil
+	if _, whole := db.engine.GetText(id); whole {
+		return Attrs(index.AttrsToAny(db.engine.GetAttrs(id))), nil
+	}
+	// A document in parts has the attributes its parts share.
+	out := Attrs(index.AttrsToAny(db.engine.GetAttrs(chunkid.Part(id, 0))))
+	for _, name := range positionAttrs {
+		delete(out, name)
+	}
+	if len(out) == 0 {
+		out = nil
+	}
+	return out, nil
 }
 
 // estimatedBytesLocked returns the projected heap usage after adding
@@ -699,8 +658,10 @@ func (db *DB) Get(id string) (text string, found bool, err error) {
 		return "", false, ErrClosed
 	}
 
-	text, found = db.engine.GetText(id)
-	return text, found, nil
+	if text, found = db.engine.GetText(id); found {
+		return text, true, nil
+	}
+	return db.joinParts(id)
 }
 
 // Delete removes a document from the index. Idempotent — deleting a
@@ -719,6 +680,9 @@ func (db *DB) Delete(ctx context.Context, id string) (err error) {
 	if id == "" {
 		return ErrInvalidID
 	}
+	if _, part := isPart(id); part {
+		return fmt.Errorf("%w: %q names part of a document; delete the document", ErrInvalidID, id)
+	}
 
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -729,19 +693,11 @@ func (db *DB) Delete(ctx context.Context, id string) (err error) {
 		return ErrReadOnly
 	}
 
-	if db.docWAL != nil {
-		if _, err = db.docWAL.Append(ctx, &wal.Record{
-			Op: wal.OpTypeDelete, Key: []byte(id),
-		}); err != nil {
-			return fmt.Errorf("zenith: wal: %w", err)
-		}
+	ids := db.storedIDs(id)
+	if len(ids) == 0 {
+		ids = []string{id}
 	}
-
-	if err = db.engine.Remove(ctx, id); err != nil {
-		return fmt.Errorf("zenith: %w", err)
-	}
-	db.checkpointIfWALTooLarge()
-	return nil
+	return db.removeLocked(ctx, ids)
 }
 
 // WAL Put-record Value tags. walValueHasVector (1) is the P0-4 layout
@@ -888,6 +844,8 @@ func (db *DB) Close() (err error) {
 			db.ckptStop = nil
 		}
 
+		db.embedding.Lock()
+		defer db.embedding.Unlock()
 		db.mu.Lock()
 		defer db.mu.Unlock()
 
@@ -998,13 +956,28 @@ func (db *DB) sortResultsByAttribute(results []Result, field string, desc bool) 
 	tmp := make([]index.SearchResponse, len(results))
 	byID := make(map[string]Result, len(results))
 	for i, r := range results {
-		tmp[i] = index.SearchResponse{ID: r.ID, Score: r.Score}
-		byID[r.ID] = r
+		tmp[i] = index.SearchResponse{ID: r.passage(), Score: r.Score}
+		byID[r.passage()] = r
 	}
 	db.engine.SortByAttribute(tmp, field, desc)
 	for i, t := range tmp {
 		results[i] = byID[t.ID]
 	}
+}
+
+// passage is the stored id whose attributes describe the result.
+func (r Result) passage() string {
+	if r.best != "" {
+		return r.best
+	}
+	return r.ID
+}
+
+// placeChunk fills a chunk's position from its passage's attributes.
+func placeChunk(c *Chunk, a index.Attrs) {
+	c.Start, c.End = int(a["_start"].N), int(a["_end"].N)
+	c.Line, c.LineEnd = int(a["_line"].N), int(a["_line_end"].N)
+	c.Heading = a["_heading"].S
 }
 
 func buildResults(raw []index.SearchResponse, limit int) []Result {
@@ -1022,6 +995,7 @@ func buildResults(raw []index.SearchResponse, limit int) []Result {
 	type entry struct {
 		score  float64
 		chunks []Chunk
+		best   string
 	}
 	seen := make(map[string]*entry, len(raw))
 
@@ -1031,13 +1005,13 @@ func buildResults(raw []index.SearchResponse, limit int) []Result {
 
 		if e, exists := seen[origID]; exists {
 			if norm > e.score {
-				e.score = norm
+				e.score, e.best = norm, r.ID
 			}
 			if chunk != nil {
 				e.chunks = append(e.chunks, *chunk)
 			}
 		} else {
-			e := &entry{score: norm}
+			e := &entry{score: norm, best: r.ID}
 			if chunk != nil {
 				e.chunks = []Chunk{*chunk}
 			}
@@ -1051,6 +1025,7 @@ func buildResults(raw []index.SearchResponse, limit int) []Result {
 			ID:     id,
 			Score:  e.score,
 			Chunks: e.chunks,
+			best:   e.best,
 		})
 	}
 
@@ -1068,19 +1043,39 @@ func buildResults(raw []index.SearchResponse, limit int) []Result {
 }
 
 func buildExplained(terms []string, hits []index.ExplainHit, raw []index.SearchResponse, limit int) []Result {
-	scores := make(map[string]float64, len(raw))
+	docs := make(map[string]Result, len(raw))
 	for _, r := range buildResults(raw, 0) {
-		scores[r.ID] = r.Score
+		docs[r.ID] = r
 	}
-	out := make([]Result, 0, len(hits))
+	// A document in parts is explained by its best passage, in the position of
+	// the first of its passages.
+	signals := make(map[string]index.ExplainHit, len(hits))
+	var order []string
 	for _, h := range hits {
+		id, _ := parseChunkID(h.ID)
+		if _, seen := signals[id]; !seen {
+			order = append(order, id)
+			signals[id] = h
+		} else if h.ID == docs[id].best {
+			signals[id] = h
+		}
+	}
+	out := make([]Result, 0, len(order))
+	for _, id := range order {
+		h := signals[id]
 		tm := make([]TermMatch, len(h.Terms))
 		for i, t := range h.Terms {
 			tm[i] = TermMatch{Term: t.Term, Matched: t.Matched, Dist: t.Dist, Synonym: t.Synonym}
 		}
-		out = append(out, Result{ID: h.ID, Score: scores[h.ID], Signals: &Signals{
+		r := docs[id]
+		r.ID = id
+		if r.best == "" {
+			r.best = h.ID
+		}
+		r.Signals = &Signals{
 			QueryTerms: append([]string(nil), terms...), Lexical: h.Lexical, Semantic: h.Semantic, Terms: tm,
-		}})
+		}
+		out = append(out, r)
 	}
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
@@ -1109,6 +1104,9 @@ func normaliseScore(score, maxScore float64) float64 {
 //
 // Documents without chunks return the ID unchanged and a nil Chunk.
 func parseChunkID(rawID string) (string, *Chunk) {
+	if ref, ok := chunkid.Parse(rawID); ok && ref.Kind == "part" {
+		return ref.Doc, &Chunk{Index: ref.Index}
+	}
 	idx := strings.Index(rawID, "||")
 	if idx < 0 {
 		return rawID, nil
@@ -1148,7 +1146,11 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 		if dir == "" {
 			dir = defaultModelsDir()
 		}
-		m, err := sharedLocalEmbedder(o.model, dir)
+		shared, err := sharedLocalEmbedder(o.model, dir)
+		if err != nil {
+			return nil, fmt.Errorf("zenith: %w", err)
+		}
+		m, err := withWindow(shared, o.chunking.Window)
 		if err != nil {
 			return nil, fmt.Errorf("zenith: %w", err)
 		}
@@ -1164,7 +1166,11 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 		// entirely — pure lexical (BM25 + n-gram + fuzzy) search only.
 		return &nullEmbedder{}, nil
 	}
-	if localEmb, err := sharedLocalEmbedder("", ""); err == nil {
+	if shared, err := sharedLocalEmbedder("", ""); err == nil {
+		localEmb, err := withWindow(shared, o.chunking.Window)
+		if err != nil {
+			return nil, fmt.Errorf("zenith: %w", err)
+		}
 		if o.cacheSize > 0 {
 			if cached, err := embedding.NewCachingEmbedder(localEmb, o.cacheSize); err == nil {
 				return cached, nil
@@ -1173,6 +1179,18 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 		return localEmb, nil
 	}
 	return embedding.NewDeterministicEmbedder(384), nil
+}
+
+// withWindow applies ChunkOptions.Window; 0 is defaultWindow for the default
+// model, the only one it was measured on, and the model's own otherwise.
+func withWindow(e *localembedder.Embedder, window int) (*localembedder.Embedder, error) {
+	if window == 0 && e.Spec().ID == modelspec.DefaultID {
+		window = defaultWindow
+	}
+	if window == 0 {
+		return e, nil
+	}
+	return e.WithWindow(window)
 }
 
 // defaultModelsDir is where `zenith models pull` installs non-bundled models.

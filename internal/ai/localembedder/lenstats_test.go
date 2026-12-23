@@ -34,8 +34,8 @@ func TestMSMARCOLengthStats(t *testing.T) {
 		if len(parts) != 2 {
 			continue
 		}
-		n := len(tok.encodeIDs(parts[1], maxLen))
-		lens = append(lens, seqLenFor(n))
+		n := len(tok.encodeIDs(parts[1], defaultWindow))
+		lens = append(lens, seqLenFor(n, defaultWindow))
 	}
 
 	batchAvg := func(ls []int, batch int) float64 {

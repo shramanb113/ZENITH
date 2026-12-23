@@ -232,6 +232,21 @@ The zero-argument happy path uses the embedded ONNX model automatically. Functio
 
 ---
 
+### Long documents and files
+
+gte-small reads up to 512 tokens. A longer document is cut into passages of up to 400 tokens (200 for a model with a shorter window), so that search covers all of it.
+
+- `Add`, `AddBatch` and the other add calls keep your id. `Get` returns the whole text, `Search` returns one result per document, and `Count` counts documents. `Result.Chunks` says where the matching passage sits (byte offsets, lines, heading).
+- `AddFile` adds a PDF, text file or image as passages with ids such as `notes.md#c2` or `manual.pdf#p3#c1`. Adding the same file again replaces it in one step.
+- `FileID(id)` names the file; an id ending in `#p<number>` or `#ocr<number>` is refused. `FileSource(name)` sets the `source` attribute, for a temporary copy of an upload.
+- `WithChunking(ChunkOptions{MaxTokens: n})` changes the passage size; `Disabled: true` stores `Add` documents whole, and the model then reads only their beginning.
+
+Passages carry these attributes: `source`; `_start`, `_end`, `_line`, `_line_end`, `_heading` (position); `_chunk`, `_page`, `_bbox`, `_image`, `_source` (files). Leave names beginning with `_` to ZENITH; they are not refused, but it reads them.
+
+**Re-indexing an older index.** Documents added before passages existed were embedded from their beginning only. `zenith index` re-indexes files once by itself, and `zenith doctor` reports what is left. Library, MCP and HTTP users add those documents again; `DB.StaleLayout(sample)` counts them.
+
+---
+
 ## How Embedding Works
 
 ZENITH ships the `gte-small` embedding model (int8 ONNX, ~34 MB) **baked into the binary** via `go:embed`. Inference runs in-process via `yalue/onnxruntime_go` — no Python, no network hop, no separate process.
@@ -479,7 +494,7 @@ Every document mutation (`index`, `watch`, `serve`, `txn add/remove`) is durably
 | BM25 + TF-IDF scoring | Active | |
 | Edge n-gram prefix search | Active | |
 | Phonetic matching (Soundex) | Active | |
-| Synonym expansion | Active | |
+| Synonym expansion | Active for `--synonyms` files | the built-in English table is off by default |
 | FST term dictionary | Active | Rebuilt after every flush |
 | RRF hybrid ranking | Active | |
 | ONNX embedder (embedded, in-process) | Active | gte-small (default) / all-MiniLM-L6-v2 / bge-small-en-v1.5, int8, CGo |
@@ -517,7 +532,7 @@ Pebble survives in exactly one place: the embedding cache (`<db>.embcache`), whi
 
 ## Search Pipeline
 
-**Lexical:** inverted index with BM25 and TF-IDF scoring, Porter2 stemming, edge n-grams, phonetic matching (Soundex), synonym expansion.
+**Lexical:** inverted index with BM25 and TF-IDF scoring, Porter2 stemming, edge n-grams, phonetic matching (Soundex), synonym expansion (your own `--synonyms` file; the built-in table is off by default).
 
 **Fuzzy:** a Levenshtein automaton walking the FST (cost proportional to the matches, not the vocabulary). The allowed edit distance scales with word length — 2–3 letter words match exactly, 4–5 letters tolerate one edit, longer words two (`FuzzyMaxDist`, `FuzzyByLength` in `internal/core/config/config.go`). A fixed distance of 2 on every word made short words match hundreds of unrelated terms; on MS MARCO the length rule (with a cap on very common prefixes) cut median lexical latency from 201 ms to 43 ms with Recall@10 unchanged (0.830) and typo-query recall no worse (0.550 → 0.553).
 
@@ -918,6 +933,7 @@ for a collection that doesn't exist, so a non-admin caller can never probe which
 | `GET /v1/collections/{id}/docs/{doc}` | admin or collection | fetch one document's original text |
 | `DELETE /v1/collections/{id}/docs/{doc}` | admin or collection | delete one document |
 | `POST /v1/collections/{id}/search` | admin or collection | same request/response shape as ephemeral search, with `"filter"` support |
+| `POST /v1/collections/{id}/retrieve` | admin or collection | `{"query","max_tokens","diversity","min_relevance","filter"}` → `{"context","citations","tokens","truncated"}`: passages for a prompt. `min_relevance` omitted means 0.3, `-1` keeps every candidate |
 | `GET /v1/collections/{id}/stats` | admin or collection | `Info` plus a live `disk_bytes`/`wal_bytes` walk |
 
 Defaults: 1000 collections, 1,000,000 documents and 8 MiB request body per collection, 1000 docs

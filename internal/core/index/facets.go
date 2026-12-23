@@ -89,6 +89,12 @@ func (e *Engine) FacetCounts(resultIDs []string, fields []string, topK int) (Fac
 //
 // Holds Engine.mu.RLock for the duration.
 func (e *Engine) CorpusFacetCounts(fields []string, topK int) (Facets, error) {
+	return e.CorpusFacetCountsExcept(fields, topK, "")
+}
+
+// CorpusFacetCountsExcept is CorpusFacetCounts without the documents whose
+// numeric attribute skip is above zero ("" leaves none out).
+func (e *Engine) CorpusFacetCountsExcept(fields []string, topK int, skip string) (Facets, error) {
 	if err := checkFacetFields(fields); err != nil {
 		return nil, err
 	}
@@ -96,6 +102,16 @@ func (e *Engine) CorpusFacetCounts(fields []string, topK int) (Facets, error) {
 	defer e.mu.RUnlock()
 
 	x := e.attrIdx
+	skipped := make(map[uint32]bool)
+	if skip != "" {
+		for k, list := range x.eq[skip] {
+			if k.kind == AttrNumber && k.n > 0 {
+				for _, o := range list {
+					skipped[o] = true
+				}
+			}
+		}
+	}
 	counts := make([]map[attrKey]int, len(fields))
 	for i, f := range fields {
 		counts[i] = make(map[attrKey]int)
@@ -109,7 +125,7 @@ func (e *Engine) CorpusFacetCounts(fields []string, topK int) (Facets, error) {
 					continue
 				}
 				prev = o
-				if x.isLive(o) {
+				if x.isLive(o) && !skipped[o] {
 					n++
 				}
 			}

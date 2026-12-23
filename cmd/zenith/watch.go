@@ -133,6 +133,10 @@ var watchStartCmd = &cobra.Command{
 			return fmt.Errorf("engine init: %w", err)
 		}
 		defer teardown()
+		if stale, checked := db.StaleLayout(layoutSample); stale > 0 {
+			fmt.Printf("  %s  %d of %d documents are stored in an older layout — run 'zenith index <directory>' once\n",
+				yellow("!"), stale, checked)
+		}
 		if n := syncStale(context.Background(), db, valid); n > 0 {
 			fmt.Printf("  %s  dropped %d file%s deleted while nobody was watching\n", yellow("!"), n, plural(int64(n)))
 		}

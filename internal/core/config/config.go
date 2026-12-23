@@ -26,6 +26,11 @@ type Config struct {
 	RRFConstant    float64
 	PhoneticWeight float64
 	VectorWeight   float64
+	// SynonymWeight is how much a term from the built-in synonym table counts
+	// against a word the user typed. 0 (the default) leaves the table out: it
+	// showed no benefit on any set measured (design/EVAL.md). Synonyms the user
+	// loads apply whatever this is.
+	SynonymWeight float64
 
 	// WordVectors enables per-token embeddings at index time (used only by zero-result neural
 	// expansion). Small per-request namespaces turn it off: it is the dominant indexing cost.

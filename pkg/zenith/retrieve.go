@@ -108,7 +108,7 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		return PromptContext{}, ErrClosed
 	}
 
-	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), so.weights)
+	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), weightsFor(query, so.weights))
 	if err != nil {
 		return PromptContext{}, fmt.Errorf("zenith: %w", err)
 	}
@@ -141,12 +141,16 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		}
 		parent, _ := parseChunkID(r.ID)
 		text = retrieval.BestPassage(text, query, ro.PassageWords)
+		attrs := db.engine.GetAttrs(r.ID)
+		if ref, ok := fileChunk(r.ID, attrs); ok {
+			parent = ref.Doc
+		}
 		hits = append(hits, retrieval.Hit{
 			ID:     r.ID,
 			Text:   text,
 			Source: parent,
 			Score:  r.Score,
-			Attrs:  index.AttrsToAny(db.engine.GetAttrs(r.ID)),
+			Attrs:  index.AttrsToAny(attrs),
 		})
 	}
 
@@ -168,5 +172,5 @@ func (db *DB) Count() (n int) {
 	}()
 	db.mu.RLock()
 	defer db.mu.RUnlock()
-	return db.engine.Count()
+	return db.documentCount()
 }

@@ -2,21 +2,28 @@ package zenith
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
+	"github.com/shramanb113/ZENITH/internal/core/chunkid"
+	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/ingest/chunk"
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
-	"github.com/shramanb113/ZENITH/internal/ingest/pdf"
+	"github.com/shramanb113/ZENITH/internal/ingest/files"
 )
 
 // FileOption customises AddFile.
 type FileOption func(*fileOptions)
 
 type fileOptions struct {
-	id    string
-	attrs Attrs
+	id     string
+	source string
+	attrs  Attrs
+	warn   func(error)
+	maxNew *int
 }
 
 // FileID names the file inside the index. The default is its absolute path.
@@ -24,19 +31,41 @@ type fileOptions struct {
 // files), so RemoveByPrefix(id + "#") removes the whole file.
 func FileID(id string) FileOption { return func(o *fileOptions) { o.id = id } }
 
+// FileSource sets the "source" attribute of the file's passages, which is its
+// path by default: use it when the path is a temporary copy of an upload. It
+// also gives the id when FileID is absent.
+func FileSource(name string) FileOption { return func(o *fileOptions) { o.source = name } }
+
+// FileOnWarning is told about a problem that did not stop the file from being
+// added, such as an image whose text could not be read.
+func FileOnWarning(fn func(error)) FileOption { return func(o *fileOptions) { o.warn = fn } }
+
+// FileMaxNew refuses the file with ErrIndexFull when adding it would grow the
+// index by more than n passages. Replacing a file counts only the difference.
+func FileMaxNew(n int) FileOption { return func(o *fileOptions) { o.maxNew = &n } }
+
 // FileAttrs attaches attributes to every passage of the file. AddFile also sets
 // "source" (the file's path) and, for a PDF, "page"; those two cannot be overridden.
 func FileAttrs(a Attrs) FileOption { return func(o *fileOptions) { o.attrs = a } }
 
-// AddFile reads a PDF or text file, cuts it into passages and adds them all as
-// one atomic batch, so a search finds the passage (and its page) instead of one
-// huge document. It returns how many passages it added.
+// AddFile reads a PDF, text file or image, cuts it into passages the
+// embedding model can read whole and adds them, so a search finds the passage
+// (and its page or lines) instead of one huge document. It returns how many
+// passages it added.
 //
-// Adding a file that is already in the index replaces it: the new passages go
-// in first, then any passage of the earlier version that no longer exists is
-// removed, so a failure never leaves the file half-indexed. Empty files,
-// binary files, files over 32 MB and unsupported types are an error.
+// Adding a file that is already in the index replaces it in one step: a crash
+// leaves the old version or the new one, never a mix. Empty files, binary
+// files and files over 32 MB are an error.
 func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n int, err error) {
+	if db == nil {
+		return 0, errors.New("zenith: AddFile called on nil DB")
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			db.closed.Store(true)
+			err = fmt.Errorf("zenith: internal error: %v", r)
+		}
+	}()
 	if strings.TrimSpace(path) == "" {
 		return 0, fmt.Errorf("zenith: %w: file path is empty", ErrInvalidOption)
 	}
@@ -44,77 +73,157 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 	if aerr != nil {
 		abs = path
 	}
-	o := fileOptions{id: abs}
+	var o fileOptions
 	for _, fn := range opts {
 		fn(&o)
 	}
-	if strings.TrimSpace(o.id) == "" || strings.Contains(o.id, "#") {
-		return 0, fmt.Errorf("zenith: %w: FileID must be non-empty and must not contain '#'", ErrInvalidID)
+	if o.source == "" {
+		o.source = abs
+		if o.id == "" {
+			o.id = abs
+		}
+	} else if o.id == "" {
+		o.id = o.source
+	}
+	if strings.TrimSpace(o.id) == "" {
+		return 0, fmt.Errorf("zenith: %w: FileID must be non-empty", ErrInvalidID)
+	}
+	if err := validateID(o.id); err != nil {
+		return 0, err
+	}
+	if chunkid.ReadsAsPage(o.id) {
+		return 0, fmt.Errorf("zenith: %w: FileID %q reads as a page of another file", ErrInvalidID, o.id)
 	}
 
-	type passage struct {
-		id, text string
-		page     int
+	ext := strings.ToLower(filepath.Ext(abs))
+	if !files.Supports(ext) {
+		ext = ".txt" // any other file that turns out to be text
 	}
-	var ps []passage
-	if strings.EqualFold(filepath.Ext(abs), ".pdf") {
-		chunks, err := pdf.ExtractChunks(abs)
-		if err != nil {
-			return 0, fmt.Errorf("zenith: %w", err)
-		}
-		for _, c := range chunks {
-			if strings.TrimSpace(c.Text) == "" {
-				continue
-			}
-			id := fmt.Sprintf("%s#p%d#c%d", o.id, c.Page, c.Index)
-			if c.Kind == "image" {
-				id = fmt.Sprintf("%s#ocr%d#c%d", o.id, c.Page, c.Index)
-			}
-			ps = append(ps, passage{id, c.Text, c.Page})
-		}
-	} else {
-		text, err := crawler.ExtractText(abs)
-		if err != nil {
-			return 0, fmt.Errorf("zenith: %s: %w", filepath.Base(abs), err)
-		}
-		for i, t := range pdf.SplitPassages(text) {
-			ps = append(ps, passage{fmt.Sprintf("%s#c%d", o.id, i), t, 0})
-		}
+	passages, ocrErr, err := files.ExtractWithOCRStatus(abs, ext, o.id, db.fileSplitter())
+	if errors.Is(err, crawler.ErrNotIndexable) {
+		return 0, fmt.Errorf("zenith: %s: %w", filepath.Base(abs), err)
 	}
-	if len(ps) == 0 {
+	if err != nil {
+		return 0, fmt.Errorf("zenith: %s: %w: %w", filepath.Base(abs), ErrUnreadableFile, err)
+	}
+	if ocrErr != nil && o.warn != nil {
+		o.warn(ocrErr)
+	}
+	if len(passages) == 0 {
 		return 0, fmt.Errorf("zenith: %s: %w", filepath.Base(abs), crawler.ErrNotIndexable)
 	}
 
-	docs := make(map[string]string, len(ps))
-	attrs := make(map[string]Attrs, len(ps))
-	for _, p := range ps {
+	batch := make([]index.BatchDoc, len(passages))
+	embeds := make(map[string]string, len(passages))
+	keep := make(map[string]bool, len(passages))
+	for i, p := range passages {
+		if err := validateID(p.ID); err != nil {
+			return 0, err
+		}
+		if err := validateText(p.Text); err != nil {
+			return 0, err
+		}
 		a := Attrs{}
 		for k, v := range o.attrs {
 			a[k] = v
 		}
-		a["source"] = abs
-		if p.page > 0 {
-			a["page"] = float64(p.page)
+		for k, v := range p.Attrs {
+			a[k] = v
 		}
-		docs[p.id] = p.text
-		attrs[p.id] = a
+		a["source"] = o.source
+		ia, err := toIndexAttrs(a)
+		if err != nil {
+			return 0, fmt.Errorf("zenith: %w", err)
+		}
+		batch[i] = index.BatchDoc{ID: p.ID, Text: sanitiseText(p.Text), Attrs: ia}
+		embeds[p.ID] = sanitiseText(p.Embed)
+		keep[p.ID] = true
 	}
-	if err := db.AddBatchWithAttrs(ctx, docs, attrs); err != nil {
+	slices.SortFunc(batch, func(a, b index.BatchDoc) int { return strings.Compare(a.ID, b.ID) })
+
+	err = db.commit(ctx, batch, commitOptions{atomic: true, embeds: embeds, drop: func() ([]string, error) {
+		stale := db.staleLocked(o.id, o.source, keep)
+		if o.maxNew == nil {
+			return stale, nil
+		}
+		grow := -len(documentIDs(stale, ""))
+		for id := range keep {
+			if len(db.storedIDs(id)) == 0 {
+				grow++
+			}
+		}
+		if grow > *o.maxNew {
+			return nil, ErrIndexFull
+		}
+		return stale, nil
+	}})
+	if err != nil {
 		return 0, err
 	}
-	// The earlier version may have had passages this one lacks.
-	var stale []string
-	for _, id := range db.IDs(o.id + "#") {
-		if _, keep := docs[id]; !keep {
-			stale = append(stale, id)
-		}
-	}
-	if len(stale) > 0 {
-		sort.Strings(stale)
-		if err := db.RemoveBatch(ctx, stale); err != nil {
-			return len(docs), fmt.Errorf("zenith: file added, but removing the earlier version's passages failed: %w", err)
-		}
-	}
-	return len(docs), nil
+	return len(batch), nil
 }
 
+// staleLocked lists what is stored for an earlier version of the file id and
+// is not being written again. Only passages that ZENITH cut from a file count:
+// a caller's own "id#..." documents stay. source is what this file is being
+// indexed as. Caller holds db.mu exclusively.
+func (db *DB) staleLocked(id, source string, keep map[string]bool) []string {
+	var stale []string
+	owned := db.ownedLocked(id)
+	for doc := range owned {
+		if keep[doc] {
+			continue
+		}
+		stored := db.storedIDs(doc)
+		if len(stored) == 0 {
+			delete(owned, doc) // deleted since it was recorded
+			continue
+		}
+		attrs := db.engine.GetAttrs(doc)
+		if _, whole := db.engine.GetText(doc); !whole {
+			attrs = db.engine.GetAttrs(chunkid.Part(doc, 0))
+		}
+		if cutByAddFile(attrs, source) {
+			stale = append(stale, stored...)
+		}
+	}
+	// An image with no readable text is stored under the file's id itself.
+	if !keep[id] && db.engine.GetAttrs(id)["_source"].S == "filename" {
+		stale = append(stale, id)
+	}
+	slices.Sort(stale)
+	return stale
+}
+
+// cutByAddFile reports whether attrs are those of a passage cut from a file.
+// "source" alone is not enough, as callers use that name themselves; passages
+// stored before positions were recorded carry the file's own path there.
+func cutByAddFile(attrs index.Attrs, source string) bool {
+	for _, name := range []string{"_start", "_chunk", "_page", "_image", "_source"} {
+		if _, has := attrs[name]; has {
+			return true
+		}
+	}
+	at, has := attrs["source"]
+	return has && at.S == source
+}
+
+// fileSplitter cuts files to the size the embedding model reads.
+func (db *DB) fileSplitter() files.Splitter {
+	max, window := db.opts.chunking.MaxTokens, 0
+	var count chunk.Counter
+	if db.counter != nil {
+		window, count = db.counter.TokenBudget(), db.counter.CountTokens
+	}
+	if max == 0 {
+		max = defaultPartSize(window) // no model: window is 0, so 200
+	}
+	if window > 0 {
+		max = min(max, window)
+	}
+	return func(text string, lang chunk.Lang, path string) []chunk.Chunk {
+		return chunk.Split(text, chunk.Options{
+			MaxTokens: max, Window: window, Count: count, Lang: lang, Path: path,
+		})
+	}
+}

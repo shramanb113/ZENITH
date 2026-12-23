@@ -120,17 +120,32 @@ func TestCLI_Doctor_DetectsCorruptSegment(t *testing.T) {
 }
 
 func TestCLI_ModelsList_MentionsEveryRegisteredModel(t *testing.T) {
+	// An empty home, as on a CI runner: no model is installed, so every entry
+	// prints its long "not installed (zenith models pull <id>)" line.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	// Read the pipe while the command writes to it. A Windows pipe buffers about
+	// 4 KB, so reading only after the command returns blocks its writes forever
+	// once the listing outgrows that.
 	old := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-	err := modelsListCmd.RunE(modelsListCmd, nil)
-	w.Close()
-	os.Stdout = old
+	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	out.ReadFrom(r)
+	done := make(chan struct{})
+	go func() { out.ReadFrom(r); close(done) }()
+	os.Stdout = w
+	err = modelsListCmd.RunE(modelsListCmd, nil)
+	w.Close()
+	os.Stdout = old
+	<-done
+	r.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range []string{"all-MiniLM-L6-v2", "gte-small", "bge-small-en-v1.5"} {
 		if !strings.Contains(out.String(), id) {
 			t.Errorf("`zenith models list` output lacks %s:\n%s", id, out.String())

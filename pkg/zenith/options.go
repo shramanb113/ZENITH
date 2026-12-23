@@ -24,6 +24,7 @@ type options struct {
 	modelsDir          string
 	rerank             bool
 	rerankModel        string // registered reranker model id; "" = the default
+	chunking           ChunkOptions
 
 	queryCacheSize              int // -1 = engine/Config default
 	queryCacheTTL               time.Duration

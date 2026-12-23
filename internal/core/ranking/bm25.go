@@ -336,6 +336,27 @@ func (s *BM25Scorer) ScoreDocs(docIDs []uint64, queryTerms []string, k1, b float
 	return out
 }
 
+// ScoreDocsWeighted is ScoreDocsDefault with a weight on each term: the scores
+// QueryWeighted reports, for the listed documents only. Terms must be distinct.
+func (s *BM25Scorer) ScoreDocsWeighted(docIDs []uint64, queryTerms []WeightedTerm) map[uint64]float64 {
+	terms := append([]WeightedTerm(nil), queryTerms...)
+	sort.Slice(terms, func(i, j int) bool { return terms[i].Term < terms[j].Term })
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[uint64]float64, len(docIDs))
+	for _, id := range docIDs {
+		var sc float64
+		for _, t := range terms {
+			sc += s.scoreDocParams(id, []string{t.Term}, s.k1, s.b) * t.Weight
+		}
+		if sc > 0 {
+			out[id] = sc
+		}
+	}
+	return out
+}
+
 // ScoreDocsDefault is ScoreDocs with the scorer's own k1/b. For deduplicated,
 // sorted queryTerms each returned score is bit-identical to the one Query
 // reports for the same document (same per-term arithmetic, same summation
@@ -365,6 +386,21 @@ type BM25Result struct {
 // and were discarded anyway. Repeated query terms contribute once per
 // occurrence, matching the original term-loop semantics.
 func (s *BM25Scorer) Query(queryTerms []string) []BM25Result {
+	terms := make([]WeightedTerm, len(queryTerms))
+	for i, t := range queryTerms {
+		terms[i] = WeightedTerm{Term: t, Weight: 1}
+	}
+	return s.QueryWeighted(terms)
+}
+
+// WeightedTerm is a query term and how much it counts; 1 is a word the user typed.
+type WeightedTerm struct {
+	Term   string
+	Weight float64
+}
+
+// QueryWeighted is Query with a weight on each term. A repeated term adds up.
+func (s *BM25Scorer) QueryWeighted(queryTerms []WeightedTerm) []BM25Result {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -375,13 +411,13 @@ func (s *BM25Scorer) Query(queryTerms []string) []BM25Result {
 
 	// Collapse duplicate terms but preserve their multiplicity so repeated
 	// terms score exactly as the original per-occurrence loop did.
-	termCount := make(map[string]int, len(queryTerms))
+	weights := make(map[string]float64, len(queryTerms))
 	terms := make([]string, 0, len(queryTerms))
-	for _, term := range queryTerms {
-		if termCount[term] == 0 {
-			terms = append(terms, term)
+	for _, t := range queryTerms {
+		if _, ok := weights[t.Term]; !ok {
+			terms = append(terms, t.Term)
 		}
-		termCount[term]++
+		weights[t.Term] += t.Weight
 	}
 	// Accumulate per-term contributions in one canonical order (sorted terms),
 	// never map-iteration order. Float addition is not associative — and on
@@ -395,8 +431,7 @@ func (s *BM25Scorer) Query(queryTerms []string) []BM25Result {
 	avgdl := s.avgdl()
 	scores := make(map[uint64]float64)
 	for _, term := range terms {
-		count := termCount[term]
-		idf := s.idf(term) * float64(count)
+		idf := s.idf(term) * weights[term]
 		for _, docID := range s.postings[term] {
 			freq := float64(s.termFreqs[docID][term])
 			dl := float64(s.docLengths[docID])

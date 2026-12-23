@@ -479,6 +479,36 @@ func (e *Engine) eachDocTerms(fn func(id uint64, has func(term string) bool)) {
 	}
 }
 
+// eachLiveID visits the ids eachDocTerms visits, without their terms, until fn
+// returns false.
+func (e *Engine) eachLiveID(fn func(id uint64) bool) {
+	for id := range e.inverted.GetDocTokens() {
+		if !fn(id) {
+			return
+		}
+	}
+	if f := e.frozen; f != nil {
+		for id := range f.inverted.GetDocTokens() {
+			if _, gone := f.dead[id]; gone {
+				continue
+			}
+			if !fn(id) {
+				return
+			}
+		}
+	}
+	for _, l := range e.segs {
+		for row, n := 0, l.seg.NumDocs(); row < n; row++ {
+			if l.isDead(row) {
+				continue
+			}
+			if !fn(l.seg.DocID(row)) {
+				return
+			}
+		}
+	}
+}
+
 // docTermsOf is eachDocTerms for a single document: the same membership test
 // eachDocTerms would pass for id, and false exactly when eachDocTerms would not
 // visit id at all (unknown, deleted, or — in a memory layer — without a token

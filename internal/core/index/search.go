@@ -51,7 +51,19 @@ func (e *Engine) lexicalPhase(ctx context.Context, query string, f *Filter, phon
 		tokens = e.analyzer.Analyze(query)
 	}
 	rawTokens = make([]string, 0, len(tokens))
+	terms := make([]ranking.WeightedTerm, 0, len(tokens))
 	for _, t := range tokens {
+		qt := ranking.WeightedTerm{Term: t.Term, Weight: 1}
+		switch t.Type {
+		case analysis.SYNONYM:
+			qt.Weight = e.config.SynonymWeight
+		case analysis.USER_SYNONYM:
+			qt.Weight = userSynonymWeight
+		}
+		if qt.Weight <= 0 {
+			continue
+		}
+		terms = append(terms, qt)
 		rawTokens = append(rawTokens, t.Term)
 	}
 
@@ -65,16 +77,19 @@ func (e *Engine) lexicalPhase(ctx context.Context, query string, f *Filter, phon
 
 	e.inverted.RLock()
 	e.phonetics.RLock()
-	keywordScores = e.lexicalPass(rawTokens, phoneticWeight)
+	keywordScores = e.lexicalPass(terms, phoneticWeight)
 	e.phonetics.RUnlock()
 	e.inverted.RUnlock()
 	e.filterCandidates(f.pred(), keywordScores)
 
 	// BM25 over the literal query terms is needed by every fusion below and by
 	// the weak-result check; compute it once.
-	bm25Results = e.bm25.Query(rawTokens)
+	bm25Results = e.bm25.QueryWeighted(terms)
 	return rawTokens, keywordScores, bm25Results, nil
 }
+
+// userSynonymWeight is how much a synonym the user loaded counts.
+const userSynonymWeight = 0.4
 
 // Weights overrides the per-list ranking weights for a single SearchFilteredWeighted
 // call. A zero field uses the engine's configured default (Config.VectorWeight,
@@ -413,11 +428,12 @@ func (e *Engine) expandTokens(rawTokens []string) []string {
 // lexicalPass scores candidate documents by edge-n-gram coverage, phonetic
 // code and fuzzy (edit-distance) matches of the query tokens. Posting lists
 // are read from the delta and every segment (see eachFragDoc).
-func (e *Engine) lexicalPass(queryTokens []string, phoneticWeight float64) map[uint64]float64 {
+func (e *Engine) lexicalPass(queryTerms []ranking.WeightedTerm, phoneticWeight float64) map[uint64]float64 {
 	keywordScores := make(map[uint64]float64)
 	cap := e.prefixCap()
 
-	for _, token := range queryTokens {
+	for _, qt := range queryTerms {
+		token := qt.Term
 		Q := len(token)
 
 		var frags []string
@@ -435,16 +451,18 @@ func (e *Engine) lexicalPass(queryTokens []string, phoneticWeight float64) map[u
 			if cap > 0 && len(frag) < Q && e.fragCount(frag) > cap {
 				continue
 			}
-			w := (float64(len(frag)) / float64(Q)) * 100.0
+			w := (float64(len(frag)) / float64(Q)) * 100.0 * qt.Weight
 			e.eachFragDoc(frag, func(id uint64) { keywordScores[id] += w })
 		}
 
 		if phon := analysis.Soundex(token); phon != "" {
-			w := phoneticWeight
+			w := phoneticWeight * qt.Weight
 			e.eachPhonDoc(phon, func(id uint64) { keywordScores[id] += w })
 		}
 
-		if Q >= 2 {
+		// A discounted term is a synonym: typo-matching it would add words two
+		// steps from anything the user typed.
+		if Q >= 2 && qt.Weight >= 1 {
 			for _, match := range e.fuzzyMatches(token) {
 				if match.Distance == 0 {
 					continue

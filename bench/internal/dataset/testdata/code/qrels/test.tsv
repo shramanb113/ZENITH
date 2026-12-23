@@ -1,0 +1,3 @@
+query-id	corpus-id	score
+q1	auth.go	1
+q2	internal/cache.py	1

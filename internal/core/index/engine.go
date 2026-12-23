@@ -642,6 +642,26 @@ func (e *Engine) IDsWithPrefix(prefix string) []string {
 	return ids
 }
 
+// IDsWithPrefixN is IDsWithPrefix that stops after n ids, for callers that only
+// sample the index.
+func (e *Engine) IDsWithPrefixN(prefix string, n int) []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	e.inverted.RLock()
+	defer e.inverted.RUnlock()
+	var ids []string
+	if n <= 0 {
+		return ids
+	}
+	e.eachLiveID(func(id uint64) bool {
+		if orig := e.origID(id); strings.HasPrefix(orig, prefix) {
+			ids = append(ids, orig)
+		}
+		return len(ids) < n
+	})
+	return ids
+}
+
 // Remove deletes all index entries for originalID.
 // Takes Engine.mu.Lock() for its full duration.
 func (e *Engine) Remove(ctx context.Context, originalID string) error {
@@ -1139,7 +1159,7 @@ type explainCand struct {
 type explainPlan struct {
 	base     []string                 // analysed base query terms, deduplicated
 	cands    map[string][]explainCand // per base term, its candidates in preference order
-	lexTerms []string                 // base terms plus their synonyms, deduplicated (BM25 query)
+	lexTerms []ranking.WeightedTerm   // base terms plus the synonyms search uses, deduplicated (BM25 query)
 	queryVec []float32                // nil = no semantic signal
 }
 
@@ -1181,12 +1201,29 @@ func (e *Engine) planExplain(query string, queryVec []float32) *explainPlan {
 		}
 	}
 	cands := make(map[string][]explainCand, len(base))
-	all := append([]string(nil), base...)
+	lex := make([]ranking.WeightedTerm, 0, len(base))
+	inLex := make(map[string]bool, len(base))
+	addLex := func(term string, weight float64) {
+		if !inLex[term] {
+			inLex[term] = true
+			lex = append(lex, ranking.WeightedTerm{Term: term, Weight: weight})
+		}
+	}
+	for _, t := range base {
+		addLex(t, 1)
+	}
 	for _, t := range base {
 		cs := []explainCand{{tok: t}}
-		for _, s := range analysis.Synonyms(t) {
+		builtin, user := analysis.QuerySynonyms(t)
+		for _, s := range user {
 			cs = append(cs, explainCand{tok: s, syn: true})
-			all = append(all, s)
+			addLex(s, userSynonymWeight)
+		}
+		if w := e.config.SynonymWeight; w > 0 {
+			for _, s := range builtin {
+				cs = append(cs, explainCand{tok: s, syn: true})
+				addLex(s, w)
+			}
 		}
 		if len([]rune(t)) >= 2 {
 			for _, m := range e.fuzzyMatches(t) {
@@ -1203,7 +1240,7 @@ func (e *Engine) planExplain(query string, queryVec []float32) *explainPlan {
 		})
 		cands[t] = cs
 	}
-	return &explainPlan{base: base, cands: cands, lexTerms: dedupe(all), queryVec: queryVec}
+	return &explainPlan{base: base, cands: cands, lexTerms: lex, queryVec: queryVec}
 }
 
 // hit computes one document's signals from a membership test over its terms
@@ -1245,7 +1282,7 @@ func (e *Engine) ExplainFiltered(ctx context.Context, query string, f *Filter) (
 
 	p := e.planExplain(query, nil)
 	lex := make(map[uint64]float64)
-	for _, r := range e.bm25.Query(p.lexTerms) {
+	for _, r := range e.bm25.QueryWeighted(p.lexTerms) {
 		lex[r.DocID] = r.Score
 	}
 	p.queryVec = e.queryEmbeddingForExplain(ctx, query)
@@ -1314,7 +1351,7 @@ func (e *Engine) ExplainIDs(ctx context.Context, query string, ids []string, f *
 	}
 	// Same BM25 as ExplainFiltered's corpus-wide Query, evaluated for these
 	// documents only (identical per-document arithmetic and term order).
-	lex := e.bm25.ScoreDocsDefault(internal, p.lexTerms)
+	lex := e.bm25.ScoreDocsWeighted(internal, p.lexTerms)
 
 	e.inverted.RLock()
 	e.vectors.RLock()
