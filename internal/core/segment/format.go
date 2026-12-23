@@ -61,6 +61,9 @@ const (
 	secAttrRows   uint32 = 21 // u32[K] rows that carry attributes, ascending
 	secAttrOffs   uint32 = 22 // u64[K+1] offsets into secAttrBlob
 	secAttrBlob   uint32 = 23 // encoded attributes, one blob per row in secAttrRows
+	// Sentence-group vectors. Both are absent when no document has any.
+	secGroupOffs uint32 = 24 // u64[N+1] offsets into secGroupVecs, in vectors
+	secGroupVecs uint32 = 25 // u16[G*dims] float16 bits
 )
 
 // ErrCorrupt is returned when a segment fails structural or checksum validation.
