@@ -122,12 +122,16 @@ test('async variants run off the event loop and agree with sync', async () => {
   db.close();
 });
 
+// The test needs a forced collection. Without --expose-gc (a plain `node --test`)
+// there is no global.gc, so turn the flag on here instead of waiting for one.
+const gc = global.gc || (require('node:v8').setFlagsFromString('--expose-gc'), require('node:vm').runInNewContext('gc'));
+
 test('a handle dropped without close releases the file', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zen-gc-'));
   const p = path.join(dir, 'g.zdb');
   (() => { const d = open(p); d.add('a', 'kept'); })();
   for (let i = 0; i < 20; i++) {
-    if (global.gc) global.gc();
+    gc();
     await new Promise((r) => setTimeout(r, 25));
     try { const d = open(p); assert.equal(d.size, 1); d.close(); return; } catch (e) { if (!(e instanceof zenith.LockedError)) throw e; }
   }
