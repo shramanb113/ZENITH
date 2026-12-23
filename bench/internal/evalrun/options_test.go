@@ -87,7 +87,6 @@ func TestKnobs_UnwiredFailsLoudly(t *testing.T) {
 		"-sentence-relevance": {SentenceRelevance: -1},
 		"-group-files":        {GroupFiles: true},
 		"-fusion":             {Fusion: "minmax:0.5"},
-		"-ident-boost":        {IdentBoost: 1},
 		"-rerank-depth":       {RerankDepth: 10},
 		"-rerank-blend":       {RerankBlend: 1},
 		"-path-parts":         {PathParts: 2},

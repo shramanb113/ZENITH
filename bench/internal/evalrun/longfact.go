@@ -131,7 +131,7 @@ func askCase(ctx context.Context, o LongFactOptions, openDB func() (longFactDB, 
 	}
 	indexSeconds = time.Since(start).Seconds()
 	start = time.Now()
-	pc, err = db.Retrieve(ctx, lc.Query, o.Knobs.retrieveOptions())
+	pc, err = db.Retrieve(ctx, lc.Query, o.Knobs.retrieveOptions(), o.Knobs.searchOptions()...)
 	return pc, indexSeconds, time.Since(start), err
 }
 

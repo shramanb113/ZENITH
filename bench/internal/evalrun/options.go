@@ -20,7 +20,7 @@ type Knobs struct {
 	SentenceRelevance int     // leading candidates judged by sentence; 0 = as shipped, -1 = off; not wired
 	GroupFiles        bool    // not wired
 	Fusion            string  // "" (rrf) or "minmax:A"; not wired
-	IdentBoost        float64 // not wired
+	IdentBoost        float64 // WithIdentBoost
 	Reranker          string  // cross-encoder id of the rerank config
 	RerankDepth       int     // not wired
 	RerankBlend       float64 // not wired
@@ -50,7 +50,7 @@ func BindKnobs(fs *flag.FlagSet, k *Knobs) {
 		k.Fusion = s
 		return nil
 	})
-	fs.Float64Var(&k.IdentBoost, "ident-boost", 0, "weight of exact identifier matches (0 = as shipped)")
+	fs.Float64Var(&k.IdentBoost, "ident-boost", 0, "RRF weight of exact identifier matches (0 = as shipped, off)")
 	fs.StringVar(&k.Reranker, "reranker", "", "cross-encoder of the rerank config (default: as shipped)")
 	fs.IntVar(&k.RerankDepth, "rerank-depth", 0, "candidates the reranker reads (0 = as shipped)")
 	fs.Float64Var(&k.RerankBlend, "rerank-blend", 0, "weight of the reranker's rank (0 = as shipped)")
@@ -81,7 +81,6 @@ func (k Knobs) check(configs []config) error {
 		{"-sentence-relevance", k.SentenceRelevance != 0},
 		{"-group-files", k.GroupFiles},
 		{"-fusion", k.Fusion != ""},
-		{"-ident-boost", k.IdentBoost != 0},
 		{"-rerank-depth", k.RerankDepth != 0},
 		{"-rerank-blend", k.RerankBlend != 0},
 		{"-path-parts", k.PathParts != 0},
@@ -143,6 +142,15 @@ func (k Knobs) record(c zenith.ChunkOptions) map[string]string {
 	add("window", c.Window != 0, c.Window)
 	add("whole", c.Disabled, true)
 	return m
+}
+
+// searchOptions are the options every query of a run passes to the library.
+func (k Knobs) searchOptions() []zenith.SearchOption {
+	var opts []zenith.SearchOption
+	if k.IdentBoost != 0 {
+		opts = append(opts, zenith.WithIdentBoost(k.IdentBoost))
+	}
+	return opts
 }
 
 func (k Knobs) retrieveOptions() zenith.RetrieveOptions {

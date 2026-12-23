@@ -162,7 +162,7 @@ func citationFiles(citations []zenith.Citation) []string {
 
 // searchFiles ranks files by their best passage.
 func searchFiles(ctx context.Context, db *zenith.DB, c config, k Knobs, query string) ([]string, int, error) {
-	var opts []zenith.SearchOption
+	opts := k.searchOptions()
 	if w := c.weightFor(query); w > 0 {
 		opts = append(opts, zenith.WithWeights(w, 0, 0))
 	}

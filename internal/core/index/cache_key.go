@@ -58,10 +58,11 @@ func bucketKey(namespace string, writeGen uint64, specJSON []byte, w Weights, ep
 	binary.BigEndian.PutUint64(genBuf[:], writeGen)
 	h.Write(genBuf[:])
 	writeField(h, specJSON)
-	var wBuf [24]byte
+	var wBuf [32]byte
 	binary.BigEndian.PutUint64(wBuf[0:8], math.Float64bits(w.Vector))
 	binary.BigEndian.PutUint64(wBuf[8:16], math.Float64bits(w.Phonetic))
 	binary.BigEndian.PutUint64(wBuf[16:24], math.Float64bits(w.RRF))
+	binary.BigEndian.PutUint64(wBuf[24:32], math.Float64bits(w.Ident))
 	h.Write(wBuf[:])
 	writeField(h, []byte(epoch))
 	return hex.EncodeToString(h.Sum(nil))
@@ -76,6 +77,16 @@ func phraseBucket(bucket, sig string) string {
 	h := sha256.New()
 	writeField(h, []byte(bucket))
 	writeField(h, []byte("phrase"))
+	writeField(h, []byte(sig))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// identBucket narrows a bucket to queries naming the same identifiers, for the
+// same reason as phraseBucket. It applies only while the identifier list is on.
+func identBucket(bucket, sig string) string {
+	h := sha256.New()
+	writeField(h, []byte(bucket))
+	writeField(h, []byte("ident"))
 	writeField(h, []byte(sig))
 	return hex.EncodeToString(h.Sum(nil))
 }

@@ -274,7 +274,7 @@ func score(ctx context.Context, o Options, c config, path string, ids []string) 
 	}()
 
 	search := func(query string) (ranked []string, tokens int, err error) {
-		var opts []zenith.SearchOption
+		opts := o.Knobs.searchOptions()
 		if w := c.weightFor(query); w > 0 {
 			opts = append(opts, zenith.WithWeights(w, 0, 0))
 		}

@@ -11,7 +11,18 @@ import (
 // there the general path is as good.
 const maxHybridShortcutVec = 4096
 
-// hybridTop is the exact top-topN of the fused list without sorting the whole
+// hybridTop is hybridTopList without a third list.
+func (r *RRFRanker) hybridTop(
+	keywordIDs []uint64,
+	keywordScores map[uint64]float64,
+	vectorIDs []uint64,
+	vectorScores map[uint64]float64,
+	nameOf func(uint64) string,
+) ([]ScoredResult, bool) {
+	return r.hybridTopList(keywordIDs, keywordScores, vectorIDs, vectorScores, nil, 0, nameOf)
+}
+
+// hybridTopList is the exact top-topN of the fused list without sorting the whole
 // keyword list. ok is false when the shortcut does not apply (the caller then
 // takes the general path).
 //
@@ -35,16 +46,23 @@ const maxHybridShortcutVec = 4096
 //
 // Requirements, all of which every caller meets: IDs are unique within each
 // list, and vectorScores has an entry per vectorIDs entry and no others.
-func (r *RRFRanker) hybridTop(
+//
+// A third list (see ScoreWithList) is handled like the vector list: its
+// documents are few, so their keyword ranks are found the same way. Below, the
+// "vector-list documents" are those of either list.
+func (r *RRFRanker) hybridTopList(
 	keywordIDs []uint64,
 	keywordScores map[uint64]float64,
 	vectorIDs []uint64,
 	vectorScores map[uint64]float64,
+	list []uint64,
+	listWeight float64,
 	nameOf func(uint64) string,
 ) ([]ScoredResult, bool) {
-	nv := len(vectorIDs)
+	nVec := len(vectorIDs)
+	nv := nVec + len(list) // an upper bound: the two lists may share documents
 	if r.topN <= 0 || nv == 0 || nv > maxHybridShortcutVec ||
-		len(vectorScores) != nv || len(keywordIDs) <= r.topN+nv {
+		len(vectorScores) != nVec || len(keywordIDs) <= r.topN+nv {
 		return nil, false
 	}
 
@@ -64,11 +82,20 @@ func (r *RRFRanker) hybridTop(
 	}
 
 	inVec := make(map[uint64]int, nv) // id -> index into vec
-	vec := make([]entry, nv)
+	vec := make([]entry, nVec, nv)
 	for i, id := range vectorIDs {
 		inVec[id] = i
 		vec[i] = entry{id: id, vec: vectorScores[id]}
 	}
+	listScore := make(map[uint64]float64, len(list))
+	for rank, id := range list {
+		listScore[id] = listWeight / (r.k + float64(rank+1))
+		if _, ok := inVec[id]; !ok {
+			inVec[id] = len(vec)
+			vec = append(vec, entry{id: id})
+		}
+	}
+	nv = len(vec)
 
 	// Pass 1: keyword scores; find which vector-list documents are also in the
 	// keyword list.
@@ -172,7 +199,7 @@ func (r *RRFRanker) hybridTop(
 	}
 
 	// Vector ranks: vector score desc, name asc.
-	byVec := slices.Clone(vec)
+	byVec := slices.Clone(vec[:nVec])
 	slices.SortFunc(byVec, func(a, b entry) int {
 		if a.vec != b.vec {
 			if a.vec > b.vec {
@@ -193,6 +220,7 @@ func (r *RRFRanker) hybridTop(
 		if vecRank > 0 {
 			s += r.wVec / (r.k + float64(vecRank))
 		}
+		s += listScore[id]
 		if s > 0 && !seen[id] {
 			seen[id] = true
 			cand = append(cand, idScore{id: id, score: s})
@@ -200,6 +228,9 @@ func (r *RRFRanker) hybridTop(
 	}
 	for rank, e := range byVec {
 		add(e.id, rank+1)
+	}
+	for _, e := range vec[nVec:] { // in the third list only
+		add(e.id, 0)
 	}
 	for _, e := range h {
 		add(e.id, 0)

@@ -102,6 +102,9 @@ type Weights struct {
 	Vector   float64
 	Phonetic float64
 	RRF      float64
+	// Ident is the RRF weight of the list of documents holding one of the
+	// query's identifiers exactly (ident.go). Experimental; zero is off.
+	Ident float64
 }
 
 // ErrInvalidWeights is returned for a Weights override holding a NaN,
@@ -115,7 +118,7 @@ func (w Weights) Validate() error {
 	for _, f := range [...]struct {
 		name string
 		v    float64
-	}{{"vector", w.Vector}, {"phonetic", w.Phonetic}, {"rrf_k", w.RRF}} {
+	}{{"vector", w.Vector}, {"phonetic", w.Phonetic}, {"rrf_k", w.RRF}, {"ident", w.Ident}} {
 		if math.IsNaN(f.v) || math.IsInf(f.v, 0) || f.v < 0 {
 			return fmt.Errorf("%w: %s = %v", ErrInvalidWeights, f.name, f.v)
 		}
@@ -208,6 +211,11 @@ func (e *Engine) SearchFilteredWeighted(ctx context.Context, query string, f *Fi
 	bucket := bucketKey(e.config.QueryCacheNamespace, gen, specJSON, w, e.processEpoch)
 	if sig := e.phraseSignature(query); sig != "" {
 		bucket = phraseBucket(bucket, sig)
+	}
+	if identWeight(w) > 0 {
+		if sig := e.identSignature(query); sig != "" {
+			bucket = identBucket(bucket, sig)
+		}
 	}
 	key := fullCacheKey(bucket, query)
 
@@ -364,8 +372,9 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 		return cacheResult{}, err
 	}
 
+	ident := e.identMatches(query, keywordScores, bm25Results, identWeight(w))
 	scorer := e.scorerFor(w)
-	ranks, err := e.rankAndFuse(ctx, keywordScores, bm25Results, vectorScores, scorer)
+	ranks, err := e.rankAndFuse(ctx, keywordScores, bm25Results, vectorScores, scorer, ident)
 	if err != nil {
 		return cacheResult{}, err
 	}
@@ -399,7 +408,7 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 			expandedKeywords[id] += score
 		}
 
-		ranks, err = e.rankAndFuse(ctx, expandedKeywords, bm25Results, vectorScores, scorer)
+		ranks, err = e.rankAndFuse(ctx, expandedKeywords, bm25Results, vectorScores, scorer, ident)
 		if err != nil {
 			return cacheResult{}, err
 		}
@@ -702,23 +711,29 @@ func (e *Engine) rankAndFuse(
 	bm25Results []ranking.BM25Result,
 	vScores map[uint64]float64,
 	scorer ranking.Scorer,
+	ident identList,
 ) ([]SearchResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	bm25ByID := make(map[uint64]float64, len(bm25Results))
-	for _, r := range bm25Results {
-		bm25ByID[r.DocID] = r.Score
-	}
+	bm25ByID := bm25Scores(bm25Results)
 	kwRank := buildKwRank(kwScores, bm25ByID)
 	kwIDs := make([]uint64, 0, len(kwRank))
 	for id := range kwRank {
 		kwIDs = append(kwIDs, id)
 	}
 
+	score := scorer.Score
+	if ls, ok := scorer.(listScorer); ok && len(ident.docs) > 0 {
+		list := ident.ordered(bm25ByID, vScores, e.origID)
+		score = func(kwIDs []uint64, kw map[uint64]float64, vcIDs []uint64, vc map[uint64]float64, name ranking.IDLookup) []ranking.ScoredResult {
+			return ls.ScoreWithList(kwIDs, kw, vcIDs, vc, list, ident.weight, name)
+		}
+	}
+
 	// BM25-only mode: no vector scores are present.
 	if len(vScores) == 0 {
-		scored := scorer.Score(kwIDs, kwRank, nil, nil, e.origID)
+		scored := score(kwIDs, kwRank, nil, nil, e.origID)
 		results := make([]SearchResponse, len(scored))
 		for i, r := range scored {
 			results[i] = SearchResponse{ID: r.ID, Score: r.Score}
@@ -735,7 +750,7 @@ func (e *Engine) rankAndFuse(
 	}
 
 	// e.origID is safe here — Engine.mu.RLock() (Search) or Lock() (others) is held.
-	scored := scorer.Score(kwIDs, kwRank, vcIDs, vScores, e.origID)
+	scored := score(kwIDs, kwRank, vcIDs, vScores, e.origID)
 
 	results := make([]SearchResponse, len(scored))
 	for i, r := range scored {

@@ -227,7 +227,27 @@ func WithWeights(vector, phonetic, rrfConstant float64) SearchOption {
 			o.setErr(fmt.Errorf("%w: WithWeights: %v", ErrInvalidOption, err))
 			return
 		}
-		o.weights = w
+		o.weights.Vector, o.weights.Phonetic, o.weights.RRF = vector, phonetic, rrfConstant
+	}
+}
+
+// WithIdentBoost gives the documents that hold one of the query's code
+// identifiers (snake_case, dotted, camelCase, letters with digits) exactly a
+// ranked list of their own in fusion, with this RRF weight relative to the
+// keyword list's 1.0. It only adds score: no document is removed. 0, the
+// default, is off.
+//
+// Experimental: it stays only if its measurement wins.
+//
+// A NaN, infinite or negative weight makes Search return an error wrapping
+// ErrInvalidOption.
+func WithIdentBoost(weight float64) SearchOption {
+	return func(o *searchOptions) {
+		if err := (index.Weights{Ident: weight}).Validate(); err != nil {
+			o.setErr(fmt.Errorf("%w: WithIdentBoost: %v", ErrInvalidOption, err))
+			return
+		}
+		o.weights.Ident = weight
 	}
 }
 

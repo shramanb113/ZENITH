@@ -87,6 +87,21 @@ func (r *RRFRanker) Score(
 	vectorScores map[uint64]float64,
 	idMapping IDLookup,
 ) []ScoredResult {
+	return r.ScoreWithList(keywordIDs, keywordScores, vectorIDs, vectorScores, nil, 0, idMapping)
+}
+
+// ScoreWithList is Score with a third ranked list, already ordered best first
+// with unique IDs: each document in it gains weight/(k+its place). An empty
+// list is Score.
+func (r *RRFRanker) ScoreWithList(
+	keywordIDs []uint64,
+	keywordScores map[uint64]float64,
+	vectorIDs []uint64,
+	vectorScores map[uint64]float64,
+	list []uint64,
+	weight float64,
+	idMapping IDLookup,
+) []ScoredResult {
 
 	// --- 1. Rank each list ---
 	//
@@ -112,7 +127,7 @@ func (r *RRFRanker) Score(
 		return n
 	}
 
-	if out, ok := r.hybridTop(keywordIDs, keywordScores, vectorIDs, vectorScores, nameOf); ok {
+	if out, ok := r.hybridTopList(keywordIDs, keywordScores, vectorIDs, vectorScores, list, weight, nameOf); ok {
 		return out
 	}
 
@@ -130,7 +145,7 @@ func (r *RRFRanker) Score(
 	// exactly the first topN entries of the keyword order — no need to fully sort
 	// the (often tens of thousands of) candidates to find them. Identical output
 	// to the general path below; see TestRRF_LexicalFastPathMatchesFullSort.
-	if len(vectorIDs) == 0 && r.topN > 0 && len(kw) > r.topN {
+	if len(vectorIDs) == 0 && len(list) == 0 && r.topN > 0 && len(kw) > r.topN {
 		lessKw := func(a, b kwEntry) int { // negative when a ranks before b
 			if d := cmpFloat(b.kw, a.kw); d != 0 {
 				return d
@@ -221,6 +236,9 @@ func (r *RRFRanker) Score(
 	}
 	for rank, e := range vc {
 		rrfScores[e.id] += r.wVec / (r.k + float64(rank+1))
+	}
+	for rank, id := range list {
+		rrfScores[id] += weight / (r.k + float64(rank+1))
 	}
 
 	// --- 3. Select the top N: score desc, then ID asc for determinism ---
