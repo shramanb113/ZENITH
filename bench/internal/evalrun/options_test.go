@@ -72,7 +72,7 @@ func TestKnobs_RetrieveSteps(t *testing.T) {
 		}
 	}
 	for name, k := range map[string]Knobs{"-diversity": {Diversity: 1}, "-dup-threshold": {DupThreshold: -1},
-		"-passage-words": {PassageWords: -1}, "-sentence-relevance": {SentenceRelevance: -1}, "-max-tokens": {MaxTokens: 1}, "-candidates": {Candidates: 1}} {
+		"-passage-words": {PassageWords: -1}, "-sentence-relevance": {SentenceRelevance: -1}, "-sentence-trim": {SentenceTrim: 8}, "-max-tokens": {MaxTokens: 1}, "-candidates": {Candidates: 1}} {
 		if err := k.check([]config{{name: "hybrid"}}); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s without a config that reads it: err = %v", name, err)
 		}

@@ -18,6 +18,7 @@ type Knobs struct {
 	MinRelevance      float64 // RetrieveOptions.MinRelevance; negative keeps every candidate
 	MaxPerSource      int     // RetrieveOptions.MaxPerSource; negative is unlimited
 	SentenceRelevance int     // RetrieveOptions.SentenceRelevance; 0 = as shipped, -1 = off
+	SentenceTrim      int     // RetrieveOptions.SentenceTrim; 0 = as shipped, -1 = off
 	GroupFiles        bool    // not wired
 	Fusion            string  // "" (rrf) or "minmax:A"; not wired
 	IdentBoost        float64 // not wired
@@ -41,6 +42,7 @@ func BindKnobs(fs *flag.FlagSet, k *Knobs) {
 	fs.Float64Var(&k.RelativeFloor, "relative-floor", 0, "Retrieve keeps passages within this share of the best relevance (0 = off)")
 	fs.Float64Var(&k.EmptyBelow, "empty-below", 0, "with -relative-floor, Retrieve returns nothing when the best relevance is below this")
 	fs.IntVar(&k.SentenceRelevance,"sentence-relevance", 0, "leading candidates judged by their best sentence (0 = as shipped, -1 = off)")
+	fs.IntVar(&k.SentenceTrim, "sentence-trim", 0, "leading candidates cut around their best sentence (0 = as shipped, -1 = off)")
 	fs.BoolVar(&k.GroupFiles, "group-files", false, "fuse evidence per file")
 	fs.Func("fusion", "rrf (as shipped) or minmax:A", func(s string) error {
 		if s == "rrf" {
@@ -104,6 +106,7 @@ func (k Knobs) check(configs []config) error {
 		set  bool
 	}{
 		{"-sentence-relevance", k.SentenceRelevance != 0},
+		{"-sentence-trim", k.SentenceTrim != 0},
 		{"-diversity", k.Diversity != 0},
 		{"-dup-threshold", k.DupThreshold != 0},
 		{"-passage-words", k.PassageWords != 0},
@@ -136,6 +139,7 @@ func (k Knobs) record(c zenith.ChunkOptions) map[string]string {
 	add("min-relevance", k.MinRelevance != 0, k.MinRelevance)
 	add("max-per-source", k.MaxPerSource != 0, k.MaxPerSource)
 	add("sentence-relevance", k.SentenceRelevance != 0, k.SentenceRelevance)
+	add("sentence-trim", k.SentenceTrim != 0, k.SentenceTrim)
 	add("group-files", k.GroupFiles, true)
 	add("fusion", k.Fusion != "", k.Fusion)
 	add("ident-boost", k.IdentBoost != 0, k.IdentBoost)
@@ -163,5 +167,5 @@ func (k Knobs) retrieveOptions() zenith.RetrieveOptions {
 	}
 	return zenith.RetrieveOptions{MaxTokens: maxTokens, MinRelevance: k.MinRelevance, MaxPerSource: k.MaxPerSource,
 		Diversity: k.Diversity, DuplicateThreshold: k.DupThreshold, PassageWords: k.PassageWords, Candidates: k.Candidates,
-		RelativeFloor: k.RelativeFloor, EmptyBelow: k.EmptyBelow, SentenceRelevance: k.SentenceRelevance}
+		RelativeFloor: k.RelativeFloor, EmptyBelow: k.EmptyBelow, SentenceRelevance: k.SentenceRelevance, SentenceTrim: k.SentenceTrim}
 }
