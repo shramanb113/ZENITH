@@ -29,7 +29,6 @@ const (
 	defaultEmptyBelow    = 0.05
 	defaultFloorFrom     = 0.3 // the old absolute bar: below it relevance is not evidence
 	defaultSentenceTrim  = 10
-	defaultSentenceRank  = 30
 	defaultMaxSentences  = 256 // the smallest of 64, 128, 256 that kept 7 of 9 on both long-fact sets
 )
 
@@ -101,8 +100,10 @@ type RetrieveOptions struct {
 	// things counts as much as a short passage about it. Only candidates read
 	// whole within MaxSentences are reordered, the rest keep their place after
 	// them. It is skipped when the database has a reranker, whose order it
-	// would otherwise replace. 0 means the default, 30; a negative value is
-	// off.
+	// would otherwise replace. The default, 0, is off, as is a negative value:
+	// the group vectors stored with each passage (WithoutSentenceVectors) do
+	// this work without reading passages at search time. An index built without
+	// them can set it, at the cost of embedding sentences in every call.
 	SentenceRank int
 	// MaxSentences bounds how many pieces SentenceRank and SentenceTrim embed
 	// for one Retrieve. When the passages they read hold more sentences,
@@ -121,6 +122,12 @@ type RetrieveOptions struct {
 // parent document as the citation's Source. SearchOptions (filters, weights)
 // apply as for Search; Limit does not (Candidates and the budget bound the
 // output). Finding nothing is an empty context, not an error.
+//
+// Unlike Search, Retrieve also ranks a passage by the best of its sentence
+// groups, when their vectors are stored (see WithoutSentenceVectors): the
+// leading 300 passages by vector similarity are rescored. Relevance, and so
+// MinRelevance, RelativeFloor, EmptyBelow and FloorFrom, still judge the whole
+// passage.
 func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, opts ...SearchOption) (pc PromptContext, err error) {
 	if db == nil {
 		return PromptContext{}, errors.New("zenith: Retrieve called on nil DB")
@@ -185,9 +192,6 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	if ro.SentenceTrim == 0 {
 		ro.SentenceTrim = defaultSentenceTrim
 	}
-	if ro.SentenceRank == 0 {
-		ro.SentenceRank = defaultSentenceRank
-	}
 	if ro.MaxSentences <= 0 {
 		ro.MaxSentences = defaultMaxSentences
 	}
@@ -243,7 +247,9 @@ func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions
 		return nil, ErrClosed
 	}
 
-	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), weightsFor(query, so.weights))
+	weights := weightsFor(query, so.weights)
+	weights.SentenceGroups = !db.opts.noSentenceVectors
+	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), weights)
 	if err != nil {
 		return nil, fmt.Errorf("zenith: %w", err)
 	}

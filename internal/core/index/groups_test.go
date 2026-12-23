@@ -2,6 +2,8 @@ package index
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -188,4 +190,41 @@ func TestGroups_AddBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkGroups(t, "batch", e, map[string][]uint16{"a": g, "b": nil})
+}
+
+// The second pass raises a document to its best group, for the leading
+// vector candidates only.
+func TestSearch_GroupRescore(t *testing.T) {
+	ctx := context.Background()
+	e := diffEngine()
+	defer e.Close()
+	query := []float32{1, 0}
+	// Document i scores less the larger i is, by its own vector.
+	for i := range groupCandidates + 2 {
+		d := BatchDoc{ID: fmt.Sprintf("d%03d", i), Text: "kubernetes", Vector: []float32{1, 0.1 + float32(i)/100}}
+		if i == groupCandidates-1 || i == groupCandidates {
+			d.Groups = EncodeGroups([][]float32{{0, 1}, {1, 0}})
+		}
+		if err := e.AddDoc(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scores, err := e.vectorPass(ctx, query, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := maps.Clone(scores)
+	e.rescoreByGroups(query, scores)
+	in, out := internalDocID(fmt.Sprintf("d%03d", groupCandidates-1)), internalDocID(fmt.Sprintf("d%03d", groupCandidates))
+	if scores[in] < 0.999 {
+		t.Errorf("the last candidate within the cut scores %v, want its group's 1", scores[in])
+	}
+	if scores[out] != before[out] {
+		t.Errorf("a candidate beyond the cut was rescored: %v, was %v", scores[out], before[out])
+	}
+	for id, s := range scores {
+		if id != in && s != before[id] {
+			t.Fatalf("document without groups rescored: %v, was %v", s, before[id])
+		}
+	}
 }

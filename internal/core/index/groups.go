@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 
+	"github.com/shramanb113/ZENITH/internal/core/ann"
 	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 	"github.com/shramanb113/ZENITH/internal/core/segment"
 )
@@ -144,6 +146,33 @@ func (e *Engine) AttachGroups(ctx context.Context, docs []*BatchDoc) {
 		// A group left without a vector makes EncodeGroups return nil.
 		if g := EncodeGroups(vecs[i]); len(g) == len(vecs[i])*len(d.Vector) {
 			d.Groups = g
+		}
+	}
+}
+
+// groupCandidates is how many of the vector pass's best documents the second
+// pass reads group vectors for. A document ranked below it by its own vector is
+// not reached.
+const groupCandidates = 300
+
+// rescoreByGroups raises the score of each of the leading groupCandidates to
+// that of its best sentence group, when that is higher. Engine.mu and the
+// vector lock held for reading.
+func (e *Engine) rescoreByGroups(query []float32, scores map[uint64]float64) {
+	if len(query) == 0 {
+		return
+	}
+	ids := slices.Collect(maps.Keys(scores))
+	// Ties by id, so that which documents make the cut does not vary.
+	slices.SortFunc(ids, func(a, b uint64) int {
+		return cmp.Or(cmp.Compare(scores[b], scores[a]), cmp.Compare(a, b))
+	})
+	for _, id := range ids[:min(groupCandidates, len(ids))] {
+		groups := usableGroups(e.groupsOf(id), len(query))
+		for from := 0; from < len(groups); from += len(query) {
+			if s := ann.DotF32F16(query, groups[from:from+len(query)]); s > scores[id] {
+				scores[id] = s
+			}
 		}
 	}
 }

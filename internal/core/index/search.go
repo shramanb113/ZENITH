@@ -102,6 +102,10 @@ type Weights struct {
 	Vector   float64
 	Phonetic float64
 	RRF      float64
+	// SentenceGroups rescores the leading vector candidates by their best
+	// sentence-group vector (groups.go). Not a weight, but like them it
+	// changes one call's ranking, and it is part of the cache key.
+	SentenceGroups bool
 }
 
 // ErrInvalidWeights is returned for a Weights override holding a NaN,
@@ -361,6 +365,9 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 		vectorScores = e.vectorScoresOf(queryVec, allowed)
 	} else {
 		vectorScores, err = e.vectorPass(ctx, queryVec, f)
+	}
+	if w.SentenceGroups && err == nil {
+		e.rescoreByGroups(queryVec, vectorScores)
 	}
 	e.vectors.RUnlock()
 	if err != nil {
