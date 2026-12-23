@@ -70,14 +70,17 @@ func TestSearch_HidesResultsWhoseFileIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out := runSearch(t, "zebra", 3, 0)
+	out := runSearch(t, "zebra", 10, 0)
 	if strings.Contains(out, "vanished.txt") {
 		t.Fatalf("a deleted file is still shown:\n%s", out)
 	}
-	for _, want := range []string{"1 result hidden", "zenith prune", "kept.txt", "my-note", "/api/v1/zebra", "3 of 3 results"} {
+	for _, want := range []string{"1 result hidden", "If the files are really gone, 'zenith prune'", "kept.txt", "my-note", "/api/v1/zebra", "3 of 3 results"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
+	}
+	if out := runSearch(t, "zebra", 3, 0); !strings.Contains(out, "3 of ") || strings.Contains(out, "vanished.txt") {
+		t.Errorf("the page must stay full:\n%s", out)
 	}
 	if out := runSearch(t, "zebra", 3, 5); !strings.Contains(out, "past offset 5 (3 total)") || !strings.Contains(out, "1 result hidden") {
 		t.Errorf("past the end:\n%s", out)

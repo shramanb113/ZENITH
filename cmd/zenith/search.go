@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -135,11 +138,15 @@ With --facets and no query, it counts over every document in the index.`,
 			return fmt.Errorf("search: %w", err)
 		}
 		// Before paging, so that hidden results do not shrink the page.
-		results, hidden := dropGone(results, pathExists)
+		want := 0 // no page limit
+		if searchFlags.maxResults > 0 {
+			want = searchFlags.offset + searchFlags.maxResults
+		}
+		results, hidden := dropGone(results, want, goneResult(db))
 		alog.Log("SEARCH", fmt.Sprintf("%q → %d results", query, len(results)))
 		elapsed := time.Since(start)
 		if hidden > 0 {
-			fmt.Printf("  %s  %d result%s hidden because the file no longer exists; 'zenith prune' removes them\n\n",
+			fmt.Printf("  %s  %d result%s hidden (of those checked): file not found. If the files are really gone, 'zenith prune' removes them\n\n",
 				yellow("!"), hidden, plural(int64(hidden)))
 		}
 
@@ -182,26 +189,61 @@ With --facets and no query, it counts over every document in the index.`,
 	},
 }
 
-// dropGone leaves out the results whose file has been deleted, and says how
-// many there were. It only filters what is shown: the file may be on a drive
-// that is merely unmounted, so removing documents is left to `zenith prune`.
-func dropGone(results []zenith.Result, exists func(string) bool) ([]zenith.Result, int) {
+// filePresent reports whether a path may still be there: only a certain "does
+// not exist" says otherwise. Windows says that for an unplugged drive or a
+// share that cannot be reached too, so the volume must answer as well.
+func filePresent(stat func(string) (os.FileInfo, error)) func(string) bool {
+	return func(path string) bool {
+		if _, err := stat(path); !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+		_, err := stat(filepath.VolumeName(path) + string(filepath.Separator))
+		return err != nil
+	}
+}
+
+// goneResult reports whether a result came from a file that has been deleted.
+// Only a result whose "source" attribute names the file in its id came from
+// one: a caller's own id may merely look like a path.
+func goneResult(db *zenith.DB) func(id string) bool {
 	seen := map[string]bool{} // one file has many passages; stat it once
+	present := filePresent(os.Stat)
 	cached := func(p string) bool {
 		v, ok := seen[p]
 		if !ok {
-			v = exists(p)
+			v = present(p)
 			seen[p] = v
 		}
 		return v
 	}
-	kept := make([]zenith.Result, 0, len(results))
-	for _, r := range results {
-		if !reconcile.Gone(r.ID, cached) {
-			kept = append(kept, r)
+	return func(id string) bool {
+		attrs, err := db.GetAttrs(id)
+		source, _ := attrs["source"].(string)
+		if err != nil || source == "" || (id != source && !strings.HasPrefix(id, source+"#")) {
+			return false
 		}
+		return reconcile.Gone(id, cached)
 	}
-	return kept, len(results) - len(kept)
+}
+
+// dropGone leaves out results whose file has been deleted. It looks at results
+// in order only until want of them are kept (0: all of them), since each look
+// at a dead network share can take many seconds; the rest are returned
+// unchecked, and hidden counts those left out of the ones checked. It only
+// filters what is shown: removing documents is left to `zenith prune`.
+func dropGone(results []zenith.Result, want int, gone func(id string) bool) (kept []zenith.Result, hidden int) {
+	kept = make([]zenith.Result, 0, len(results))
+	for i, r := range results {
+		if want > 0 && len(kept) == want {
+			return append(kept, results[i:]...), hidden
+		}
+		if gone(r.ID) {
+			hidden++
+			continue
+		}
+		kept = append(kept, r)
+	}
+	return kept, hidden
 }
 
 // pageOf returns results[offset : offset+max] clamped to the slice; max <= 0
