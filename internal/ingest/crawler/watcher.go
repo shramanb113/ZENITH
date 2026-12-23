@@ -144,15 +144,7 @@ func (w *Watcher) IndexDir(ctx context.Context, dir string) error {
 // Watch starts watching dir (and all subdirectories discovered during the
 // initial walk) for file-system changes. It blocks until ctx is cancelled.
 func (w *Watcher) Watch(ctx context.Context, dir string) error {
-	if err := w.addDir(dir); err != nil {
-		return err
-	}
-	if err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
-			return nil
-		}
-		return w.addDir(path)
-	}); err != nil {
+	if err := w.watchTree(dir); err != nil {
 		return err
 	}
 
@@ -183,15 +175,7 @@ func (w *Watcher) Watch(ctx context.Context, dir string) error {
 // calling Watch concurrently when you want to watch several directories.
 func (w *Watcher) WatchMultiple(ctx context.Context, dirs []string) error {
 	for _, dir := range dirs {
-		if err := w.addDir(dir); err != nil {
-			return err
-		}
-		if err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-			if err != nil || !d.IsDir() {
-				return nil
-			}
-			return w.addDir(path)
-		}); err != nil {
+		if err := w.watchTree(dir); err != nil {
 			return err
 		}
 		slog.Info("crawler: watching directory", "dir", dir)
@@ -255,17 +239,18 @@ func (w *Watcher) SetAfterFile(fn func(absPath string)) {
 
 // ─── Internal ──────────────────────────────────────────────────────────────────
 
-func (w *Watcher) addDir(dir string) error {
+// forgetDirs drops the watches on a removed or renamed directory and on those
+// beneath it. A watch left behind would keep reporting under the old name, and
+// would stop a new directory of that name from being watched.
+func (w *Watcher) forgetDirs(path string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if _, ok := w.watching[dir]; ok {
-		return nil
+	for dir := range w.watching {
+		if dir == path || strings.HasPrefix(dir, path+string(filepath.Separator)) {
+			_ = w.watcher.Remove(dir) // fails when fsnotify already dropped it
+			delete(w.watching, dir)
+		}
 	}
-	if err := w.watcher.Add(dir); err != nil {
-		return err
-	}
-	w.watching[dir] = struct{}{}
-	return nil
 }
 
 func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
@@ -279,7 +264,15 @@ func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 			return
 		}
 		if info.IsDir() {
-			_ = w.addDir(path)
+			// A renamed or moved-in folder is one event: its files and
+			// subfolders get none of their own. Watch first, so that nothing
+			// written while indexing is missed.
+			if err := w.watchCreatedDir(path); err != nil {
+				slog.Warn("crawler: watching a new directory failed", "path", path, "error", err)
+			}
+			if err := w.IndexDir(ctx, path); err != nil {
+				slog.Warn("crawler: indexing a new directory failed", "path", path, "error", err)
+			}
 			return
 		}
 		if !SupportedExt(ext) {
@@ -300,6 +293,7 @@ func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 		}
 
 	case event.Has(fsnotify.Remove), event.Has(fsnotify.Rename):
+		w.forgetDirs(path)
 		absPath, _ := filepath.Abs(path)
 		if !SupportedExt(ext) {
 			// A removed or moved directory arrives as one event for the
