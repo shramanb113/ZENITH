@@ -200,7 +200,11 @@ var pruneFlags struct{ dryRun bool }
 var pruneCmd = &cobra.Command{
 	Use:   "prune",
 	Short: "Remove documents whose files no longer exist",
-	Args:  cobra.NoArgs,
+	Long: `Remove documents whose files no longer exist.
+
+On Linux and macOS, files on a drive or share that is not mounted look deleted.
+Run "zenith prune --dry-run" first to see what would be removed.`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		setupLogger()
 		db, _, teardown, err := buildDB()
@@ -247,8 +251,12 @@ var rmCmd = &cobra.Command{
 		var firstErr error
 		for _, a := range args {
 			target := a
-			if abs, err := filepath.Abs(a); err == nil && pathExists(abs) {
-				target = abs
+			// Read a as a path only when a file is really there: ids such as
+			// URLs are not valid file names, which is not "does not exist".
+			if abs, err := filepath.Abs(a); err == nil {
+				if _, err := os.Stat(abs); err == nil {
+					target = abs
+				}
 			}
 			n, err := removeTarget(context.Background(), db, hashes, target)
 			if err != nil {

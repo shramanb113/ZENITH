@@ -8,4 +8,4 @@ command = '/path/to/zenith-mcp'
 args = []
 ```
 
-Restart Codex. The tools are `upsert_document`, `search_collection`, `retrieve`, `get_document` and `list_collections`. `AGENTS.md` in this repository tells Codex how to use them.
+Restart Codex. The tools are `upsert_document`, `delete_document`, `search_collection`, `retrieve`, `get_document` and `list_collections`. `AGENTS.md` in this repository tells Codex how to use them.

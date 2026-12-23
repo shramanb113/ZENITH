@@ -33,6 +33,7 @@ func withTestCLIFlags(t *testing.T) (dir string) {
 	t.Setenv("LocalAppData", dir)
 	t.Setenv("XDG_CACHE_HOME", dir)
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir) // the home directory on Windows
 	return dir
 }
 

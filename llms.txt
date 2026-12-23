@@ -4,7 +4,7 @@
 
 ## Use it from an AI agent (MCP)
 - Install: `zenith-mcp install` registers ZENITH with Claude Code, Cursor and Codex in one step.
-- Tools: `upsert_document`, `search_collection`, `retrieve`, `get_document`, `list_collections`.
+- Tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve`, `get_document`, `list_collections`.
 - Prefer `retrieve` when you need text to answer from; cite its [n] numbers.
 
 ## Use it from code

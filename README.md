@@ -41,7 +41,7 @@ zenith search "quarterly invoice"
 zenith status               # what's indexed, what's stale, what it costs on disk
 ```
 
-The index follows your files. Delete one and `zenith index` (or `zenith prune`) drops its documents; `zenith prune --dry-run` shows what would go first. `zenith watch ~/Documents` keeps it up to date as you work, and `zenith search` in another terminal can read it meanwhile.
+The index follows your files. Delete one and `zenith index` (or `zenith prune`) drops its documents; `zenith prune --dry-run` shows what would go first. Run it first on Linux and macOS: files on a drive or share that is not mounted look deleted there. `zenith watch ~/Documents` keeps it up to date as you work, and `zenith search` in another terminal can read it meanwhile.
 
 ## From Go
 
@@ -102,7 +102,7 @@ go install github.com/shramanb113/ZENITH/cmd/zenith-mcp@latest
 zenith-mcp install      # registers it with Claude Code, Cursor and Codex
 ```
 
-That gives an agent five tools: `upsert_document`, `search_collection`, `retrieve`, `get_document` and `list_collections`. See [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt).
+That gives an agent six tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve`, `get_document` and `list_collections`. See [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt).
 
 ## Things worth knowing
 

@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
+	_ "github.com/shramanb113/ZENITH/internal/ingest/crawler/winrecurse" // rename watched folders on Windows
 	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
 	"github.com/shramanb113/ZENITH/internal/ingest/watchlist"
 	"github.com/shramanb113/ZENITH/internal/serve/autostart"
@@ -228,8 +229,7 @@ Use 'zenith watch add' + 'zenith watch start' for persistent watching.`,
 		if watchRunFlags.indexFirst {
 			fmt.Printf("  Bulk-indexing %s ...\n", dir)
 			if fi, err := fileindex.Open(effectiveFileHashPath()); err == nil {
-				w.SetSkipFile(fi.IsUpToDate)
-				w.SetAfterFile(func(path string) { _ = fi.Mark(path) })
+				useHashCache(w, fi)
 				defer fi.Save()
 			}
 			if err := w.IndexDir(ctx, dir); err != nil {
@@ -241,6 +241,14 @@ Use 'zenith watch add' + 'zenith watch start' for persistent watching.`,
 		fmt.Printf("  %s\n\n", muted("Ctrl-C to stop"))
 		return w.Watch(ctx, dir)
 	},
+}
+
+// useHashCache makes w skip files whose content has not changed since they were
+// last indexed, and forget those whose documents it removes.
+func useHashCache(w *crawler.Watcher, hashes *fileindex.Index) {
+	w.SetSkipFile(hashes.IsUpToDate)
+	w.SetAfterFile(func(path string) { _ = hashes.Mark(path) })
+	w.SetAfterRemove(hashes.RemoveTree)
 }
 
 // ── watch install ─────────────────────────────────────────────────────────────

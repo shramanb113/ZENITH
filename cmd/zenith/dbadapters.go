@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
+	"github.com/shramanb113/ZENITH/internal/ingest/reconcile"
 	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
@@ -37,6 +38,13 @@ func (d dbIndexer) RemoveByIDPrefix(ctx context.Context, prefix string) (int, er
 		return d.db.RemoveFile(ctx, file)
 	}
 	return d.db.RemoveByPrefix(ctx, prefix)
+}
+
+// Sweep drops the documents of vanished files under dir, for the watcher after
+// it has lost events.
+func (d dbIndexer) Sweep(ctx context.Context, dir string) ([]string, error) {
+	res, err := reconcile.Sweep(ctx, d.db, dir, pathExists)
+	return res.GoneSources, err
 }
 
 // dbFileIndexer is a crawler.FileIndexer for every supported file: AddFile cuts

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 )
@@ -68,6 +69,18 @@ func (fi *Index) Remove(absPath string) {
 	fi.mu.Lock()
 	delete(fi.hashes, absPath)
 	fi.mu.Unlock()
+}
+
+// RemoveTree deletes the record for path and for every file beneath it.
+func (fi *Index) RemoveTree(path string) {
+	fi.mu.Lock()
+	defer fi.mu.Unlock()
+	delete(fi.hashes, path)
+	for p := range fi.hashes {
+		if strings.HasPrefix(p, path+string(filepath.Separator)) {
+			delete(fi.hashes, p)
+		}
+	}
 }
 
 // Save persists the index atomically (write to temp + rename).

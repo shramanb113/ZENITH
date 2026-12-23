@@ -61,8 +61,8 @@ func TestInitializeAndToolsList(t *testing.T) {
 	}
 	result = resp.Result.(map[string]any)
 	tools := result["tools"].([]toolDef)
-	if len(tools) != 5 {
-		t.Fatalf("tools/list: want 5 tools, got %d", len(tools))
+	if len(tools) != 6 {
+		t.Fatalf("tools/list: want 6 tools, got %d", len(tools))
 	}
 	names := map[string]bool{}
 	for _, td := range tools {
@@ -74,7 +74,7 @@ func TestInitializeAndToolsList(t *testing.T) {
 			t.Fatalf("tool %s has no input schema", td.Name)
 		}
 	}
-	for _, want := range []string{"list_collections", "search_collection", "upsert_document", "get_document", "retrieve"} {
+	for _, want := range []string{"list_collections", "search_collection", "upsert_document", "get_document", "retrieve", "delete_document"} {
 		if !names[want] {
 			t.Fatalf("tools/list: missing tool %q, got %v", want, names)
 		}
