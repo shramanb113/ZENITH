@@ -125,14 +125,18 @@ All tuneable parameters live in `internal/core/config/config.go` (`DefaultConfig
 
 ### Retrieve
 
-`DB.Retrieve` (`pkg/zenith/retrieve.go`): the first `Candidates` (30) search hits, then the relevance floor, then each passage cut to its best 150-word window (`PassageWords`), then `MaxPerSource`, near-duplicate removal (`DuplicateThreshold` 0.8), MMR (`Diversity` 0.5) and packing into `MaxTokens` (2000). `Search` shares only the ranking.
+`DB.Retrieve` (`pkg/zenith/retrieve.go`): the first `Candidates` (30) search hits, then the relevance floor, then each passage cut to 150 words (`PassageWords`) around its closest sentence (`SentenceTrim`, 10 sources) or the query's words, then `MaxPerSource`, near-duplicate removal (`DuplicateThreshold` 0.8), MMR (`Diversity` 0.5) and packing into `MaxTokens` (2000). `Search` shares only the ranking, and not the group rescoring below.
+
+- **Sentence groups** (`design/SENTENCE_VECTORS.md`, on by default, `WithoutSentenceVectors()` off): a passage of two or more groups of about 40 words stores a vector per group, and `Retrieve` rescores the top 300 vector candidates by the best one. `SentenceRank` is off. `SentenceTrim` still embeds sentences at search time, so a call takes hundreds of ms to seconds. Indexes built earlier need re-indexing (`zenith index` does it; `DB.StaleLayout`, `DB.LacksSentenceVectors`). An older release replaying a new WAL after a crash loses attributes (`design/FORMAT.md`).
+- **Primary embedder:** Ollama (`nomic-embed-text`, `zenith.WithOllama`); the bundled gte-small is the fallback and still what runs when nothing is chosen. Judge ranking changes on Ollama first, then gte-small, on both text and code. Results and limits: `design/EVAL.md`, "Long facts: sentence-group vectors".
 
 - **Floor:** relative by default. A passage stays when its `Relevance` is at least `RelativeFloor` (0.3) of the best candidate's, and nothing is returned when the best is below `EmptyBelow` (0.05). Setting `MinRelevance` replaces this with that absolute bar. Negative values switch a limit off: `RelativeFloor` (which leaves the absolute 0.3 bar), `EmptyBelow`, `MinRelevance` (keeps every candidate) and `MaxPerSource`.
 - **`MaxPerSource`** defaults to 1. It acts on the candidates, so it does not bring in other sources, and a one-document collection gets one passage.
+- **`FloorFrom`** (0.3): with a model, the relative floor drops nothing when the best relevance is below it.
 - These three defaults were chosen on dev runs (`design/EVAL.md`, "After Phase 3") and are not yet confirmed on test.
 - MCP `retrieve`, HTTP `/retrieve`, the C API and the Python and Node bindings take `min_relevance` and `max_per_source`. `RelativeFloor` and `EmptyBelow` are Go only.
 
-Phase 3 experiments that are **not** in this code and not decided sit on their own branches: sentence relevance and sentence trimming (`phase3-t4-sentence`), per-document fusion and min-max fusion (`phase3-t6-group`), the identifier list (`phase3-t8-ident`), the reranker repair and its options (`phase3-t9-reranker`), and new rerankers and embedders (`phase3-t10-models`). The path prefix in embedded passages is unchanged (four components).
+Also in the code and **off** unless asked for: per-document and per-file fusion (`FuseByDocument`, `GroupFiles`), min-max fusion (`WithMinMaxFusion`), the identifier boost (`WithIdentBoost`), the reranker (`WithReranker`, `WithRerankOptions`) and the newer registry rerankers and embedders. The path prefix in embedded passages is unchanged (four components).
 
 ### Retrieval evaluation
 

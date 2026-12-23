@@ -131,7 +131,7 @@ T13 test confirmation (after everything above) -> T14 close
 
 Everything below imports only `pkg/zenith`.
 
-- **Options (`evalrun/options.go`):** one struct for the knobs this phase adds, with matching flags: `-min-relevance F`, `-max-per-source N`, `-sentence-relevance`, `-group-files`, `-fusion rrf|minmax:A`, `-ident-boost W`, `-reranker ID`, `-rerank-depth N`, `-rerank-blend W`, `-path-parts N`. A flag left at zero means "as shipped". Each flag is wired the moment its task adds the option. This task only adds the plumbing and the `-reuse` logic.
+- **Options (`evalrun/options.go`):** one struct for the knobs this phase adds, with matching flags: `-min-relevance F`, `-max-per-source N`, `-group-files`, `-fusion rrf|minmax:A`, `-ident-boost W`, `-reranker ID`, `-rerank-depth N`, `-rerank-blend W`, `-path-parts N`. A flag left at zero means "as shipped". Each flag is wired the moment its task adds the option. This task only adds the plumbing and the `-reuse` logic.
 - **`-reuse`:** keep the built index when a stamp file `<db>.stamp` (model, chunking, path parts, commit of the index-affecting code) matches. This saves about 12 minutes per query-time restic arm.
 - **`-queries FILE`:** score only the listed query ids. It is used for the identifier subset (Task 8). The ids are saved in the report, so `-compare` still checks it compares the same queries.
 - **Retrieve on code:** the `retrieve` config in file mode ranks distinct `Citation.Attrs["file"]`. It already exists for BEIR via `Source`; Phase 2 measured code `retrieve` only on the small in-repo set.
@@ -160,17 +160,7 @@ MaxPerSource int // passages kept per Citation.Source; 0 = default (chosen here)
 
 ## Task 4: Relevance from the best sentence (`Retrieve` only)
 
-The limit (`RELEVANCE_EXPERIMENTS.md`): one mean-pooled vector per passage dilutes a single fact sentence. Its cosine falls from 0.86–0.92 to 0.77–0.81.
-
-- `retrieval.Sentences(text string, maxWords int) []string` (`sentence.go`): split on `. ! ?` followed by a space or newline, on blank lines, and on line ends in code. Merge pieces shorter than 8 words with a neighbour, and cut pieces longer than `maxWords` (40) at whitespace.
-- In `Retrieve`, after `passageRelevance`: take the passages whose relevance is below the floor, **only among the first 8 candidates**. Split them into sentences, keeping at most 64 sentences in all, and embed them in **one** `EmbedTexts` call. A sentence's relevance is `relevance.Confidence(noise, cos, lex)`, with the passage's own lexical evidence and the **corpus** noise floor. The passage's relevance becomes `max(passage, best sentence)`.
-- Option (experimental): `RetrieveOptions.SentenceRelevance int` (0 = default chosen here, −1 = off, N = how many leading candidates to check).
-- Search's `Relevance` is unchanged, so the book calibration (AUC 0.945) is untouched (D5).
-
-**Failing tests:** `TestSentences` (prose, markdown list, Go code, no empty piece, merge and cut); `TestRetrieve_SentenceRelevanceLiftsBuriedFact`, a fake embedder that maps the fact sentence near the query and the passage away from it: off → dropped, on → cited; `TestRetrieve_SentenceRelevanceOneEmbedCall`, which counts the embedder's calls; `TestRetrieve_SentenceRelevanceOffIsUnchanged`.
-**Arms:** off, 4, 8 leading candidates.
-**Accept:** long-fact set **≥ 7 of 9** (baseline 3 of 9) **and** the `Retrieve` row of the rules on dev. **Latency:** `retrieve` p95 rises ≤ 100 ms. **Guard:** book Search numbers identical, since Search is untouched; check this to be sure.
-**Commit:** `zenith: Retrieve judges a passage by its best sentence when the passage as a whole scores low`
+**Dropped.** Sentence-group vectors (`SENTENCE_VECTORS.md`) replaced this task. Its options are not in the code.
 
 ## Task 5: the `Retrieve` relevance floor
 

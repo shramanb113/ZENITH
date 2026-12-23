@@ -39,9 +39,7 @@ CONFIGS=hybrid,retrieve
 KEPT=(
   "max-per-source|retrieve||-max-per-source -1"
   "relative-floor|retrieve||-relative-floor -1"
-  # "sentence-relevance|retrieve|-sentence-relevance 8|"      # if not the default
-  # "sentence-relevance|retrieve||-sentence-relevance -1"     # if the default
-  # "sentence-trim|retrieve|-sentence-trim 4|"
+  # Also on by default and not listed: sentence groups, -floor-from, -sentence-trim.
   # "group|hybrid,retrieve|-group max|"                       # add -group-files if kept
   # "ident-boost|hybrid,retrieve|-ident-boost 1|"
   # "fusion|hybrid,retrieve|-fusion minmax:0.5|"

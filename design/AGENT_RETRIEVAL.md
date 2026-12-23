@@ -252,39 +252,46 @@ Each phase ends with a results table and a go/no-go decision.
 - **Risks:** some modern models need a different tokenizer; check that before choosing. CPU cost. GPU is out of scope.
 - **Non-goals:** learned fusion, training models, changing the default embedder without a migration path.
 
-### Phase 4: evidence for agents
-- **Objective:** an agent can cite, expand and follow up without wasting context.
-- **Changes:** one `Evidence` shape everywhere (document id, chunk id, source, line or page range, text,
-  score, relevance, attributes, content hash as version); `ExcludeIDs`; `Expand(id, before, after)`; merging of
-  overlapping and adjacent chunks; optional per-source cap; MCP tools `search` (with text and budget),
-  `read` (range), `expand`, `add_file`, `delete`, with structured results.
-- **Files:** `pkg/zenith/{retrieve,result}.go`, `internal/core/retrieval`, `cmd/zenith-mcp`, `internal/serve/sidecar`, `internal/capi`, both bindings.
-- **Benchmark:** answer coverage per 1,000 tokens at budgets of 1k, 2k, 4k and 8k. Ablate MMR, duplicate dropping, merging and expansion.
-- **Accept:** coverage at 2k tokens improves; any step that does not help is turned off by default. MMR at 0.5 has never been justified.
-- **Risks:** surface sprawl. Keep the existing MCP tool names working for one release.
-- **Non-goals:** sessions, query planning, framework adapters.
+### Revision, 2026-12-24: what changed before launch (2027-01-02)
 
-### Phase 5: does it help an agent?
-- **Objective:** answer the success criterion honestly.
-- **Changes:** `bench/agent`: a fixed model, prompt and tool loop over the code corpus and its docs; 60 to 100
-  questions, including multi-document and unanswerable ones.
-- **Arms:** no retrieval; **grep and file reading**; keyword only; dense only; hybrid; hybrid with rerank; with context optimisation.
-  Grep is the baseline coding agents actually use, so it is the one to beat.
-- **Metrics:** correctness (blind grading, a sample checked by hand), citation correctness, unsupported claims, tokens, calls, time. Three runs per question.
-- **Accept:** ZENITH beats grep and dense-only on correctness, or matches them with significantly fewer tokens. If not, publish that and revisit.
-- **Risks:** API cost, grader bias, and the model already knowing a famous repository. Choose a recent or lesser-known one.
-- **Non-goals:** a chatbot or a reusable agent framework. This doubles as the demonstration.
+Phase 3 changed the picture, so the phases after it are cut to fit the launch.
 
-### Phase 6: link-aware expansion (experiment)
-Section 7. Behind an option, in its own package. **Accept:** beats "search twice" on multi-hop questions
-and does not hurt single-hop ones. **Otherwise delete it.** Depends on Phases 4 and 5.
+- **Ollama is the primary embedder** for the open core; the bundled model is the fallback. Design, tune and
+  report on Ollama first, then check the bundled model.
+- **Long documents need sentence-group vectors** stored at index time (`SENTENCE_VECTORS.md`). A throwaway
+  test found 26 of 27 long facts on both embedders; the real build is in, and its scores are in `EVAL.md`.
+- **Code and text diverge.** A change that helped long documents made code search clearly worse. Every
+  ranking change is measured on both.
+- **Speed is an open gap.** Retrieval with the new steps takes roughly 0.5 to 1.7 s on the test laptop, far
+  above the Phase 3 bar.
 
-### Phase 7: hardening
-- **Objective:** evidence for a production claim.
-- **Changes:** HTTP admission control (scoped but never started), a release dry run (item F), sustained mixed
-  read/write load, latency at 100k and 1M chunks after Phase 2, a relevance regression gate in CI on a small set.
-- **Accept:** documented limits, and no quality regression can merge unnoticed.
-- **Non-goals:** replication, sharding, hosted service.
+Order after Phase 3: Phase 4 (cut down), Phase 5 (small), the two Phase 7 items. Phase 6 is cut.
+
+### Phase 4: evidence for agents (cut down)
+- **Objective:** an agent can cite a result and read more of it.
+- **Changes:** results that name the file and line or page range; MCP tools to search within a token budget
+  and to read a range. Check first what already exists.
+- **Accept:** both work end to end from an MCP client, with tests. Existing MCP tool names keep working.
+- **After launch:** `Expand`, merging of overlapping chunks, `ExcludeIDs`, the content-hash version field, and
+  the coverage study across token budgets.
+
+### Phase 5: does it help an agent? (small)
+- **Objective:** an honest first answer before any claim.
+- **Changes:** about 30 questions over a code corpus and its docs, one fixed model and tool loop.
+- **Arms:** **grep and file reading**, keyword only, ZENITH with its shipping defaults.
+- **Metrics:** correctness (checked by hand), tokens, time.
+- **Needs:** a model, an API key the maintainer provides and a spending limit.
+- **If it is not run:** the launch makes no claim that ZENITH helps an agent more than grep does.
+- **After launch:** the larger question set, all six arms, three runs per question.
+
+### Phase 6: link-aware expansion (cut)
+Not before launch. Section 7 stays as the record of the idea and its acceptance rule.
+
+### Phase 7: hardening (two items before launch)
+- A release dry run.
+- A relevance regression check in CI on a small set that includes both text and code.
+- **After launch:** admission control, sustained mixed load, latency at 100k and 1M chunks, and speeding up
+  the retrieval steps.
 
 ## 10. Decisions for the maintainer
 

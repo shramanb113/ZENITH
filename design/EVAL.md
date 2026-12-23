@@ -231,6 +231,35 @@ On short slides the context prefix (the last four path components) lowers the re
 and many short passages raise the noise floor the score is measured against. Longer passages
 remove most of the second effect. The first remains.
 
+## Long facts: sentence-group vectors (shipped configuration)
+
+This section is the one place for these numbers; other documents point here.
+
+Each passage gets one vector per group of sentences when it is added (`SENTENCE_VECTORS.md`).
+`Retrieve` uses them by default, with `FloorFrom` 0.3 and `SentenceTrim` 10; `SentenceRank` is off.
+**Ollama (`nomic-embed-text`) is the primary variant; the bundled `gte-small` is the fallback.**
+
+Measured at `c8bafd3` (branch `phase3-sentence-groups`), before the Phase 3 branches were merged. A
+re-measurement of the merged branch is running; replace these numbers when it finishes. First 100
+queries of each choosing split (SciFact `train`, NFCorpus `dev`, restic `dev`), `Retrieve` nDCG@10,
+"without" (`-floor-from -1 -sentence-trim -1 -sentence-rank -1`, no group vectors) -> "with" (the
+defaults). Long facts are the three planted-fact sets, 9 questions each.
+
+| embedder | SciFact | NFCorpus | restic code | long facts (of 27) |
+|---|---|---|---|---|
+| Ollama `nomic-embed-text` | .722 -> .736 (not significant) | .300 -> .320 (significant) | .197 -> .199 | 6 -> 26 |
+| bundled `gte-small` | .722 -> .723 | .320 -> .321 | .238 -> .227 (not significant) | 8 -> 26 |
+
+Limits:
+
+- A `Retrieve` call takes hundreds of milliseconds to seconds on the test laptop, far more than
+  `Search`. The machine was loaded, so no exact latency is given.
+- On the code set `nomic-embed-text` scores lower than `gte-small` (.199 against .227).
+- A faster variant (branch `phase3-groups-speed`: cut the passage around its best stored group, so
+  that a search embeds only the query) is not merged. It found 24 of 27 long facts on Ollama; the
+  bar was 25.
+- Indexes built before this have no group vectors. `zenith index` re-indexes them.
+
 ## Phase 3 baseline
 
 Commit `c452c21`, measured 2026-12-23 on `dev` (SciFact uses `train`, its only other split).
@@ -268,9 +297,11 @@ checked against the books. The cache key now includes the library file (`4ddb4b6
 ## After Phase 3 (draft, 2026-12-23)
 
 This section is a draft. The confirmation run on the `test` splits (Task 13) has not been made, and
-nothing from Phase 3 is merged into `main`. Three `Retrieve` defaults are changed on branch
-`phase3-integration` (commit `0d5414c`). The choices for Tasks 4, 6, 8, 9, 10, 11 and 12 are not
-made. Rows marked **pending** have no result yet.
+nothing from Phase 3 is merged into `main`. The Phase 3 work is merged on branch
+`phase3-integration`. What is on by default: the three `Retrieve` defaults below and the
+sentence-group vectors above. Document grouping, min-max fusion, the identifier boost, the reranker
+and the new models are in the code and off unless asked for. Rows marked **pending** have no result
+recorded here. The tables below predate sentence groups.
 
 Everything below is on the choosing splits: SciFact `train` (809 queries; it has no `dev` split),
 NFCorpus `dev` (324) and restic `dev` (329), with the bundled model. `longfact` is nine planted-fact
@@ -394,7 +425,8 @@ again at `0d5414c`.
 Read this with these limits:
 
 - **The plan's token veto is exceeded on NFCorpus.** The plan rejects a `Retrieve`-only change that
-  raises mean context tokens by more than 15%; here NFCorpus rises 19.4%. This has not been ruled on.
+  raises mean context tokens by more than 15%; here NFCorpus rises 19.4%. The maintainer ruled on
+  2026-12-23 to keep the defaults anyway.
 - The relative floor alone reaches +0.01 nDCG@10 on NFCorpus only. The cap and floor together reach
   it on NFCorpus and restic. SciFact gains +0.0088.
 - 0.3 is the lowest relative floor that was tried. The absolute values the plan listed for Task 5
@@ -404,34 +436,14 @@ Read this with these limits:
   here measures that. A collection of one document now gets at most one passage.
 - How often `Retrieve` returns nothing for a question the collection cannot answer is **pending**.
 
-### Task 4: judging and trimming by sentence (not decided)
+### Task 4: long facts
 
-Commit `ec5bf95` (branch `phase3-t4-sentence`), `-config retrieve`. **Measured on the old defaults**
-(absolute floor 0.3, no cap), so it does not show what these options add on top of the new ones.
+An earlier sentence-by-sentence experiment was dropped in favour of the sentence-group vectors
+above. Its options are not in the code.
 
-| arm | flags | SciFact | NFCorpus | restic | longfact |
-|---|---|---|---|---|---|
-| as shipped | none | 0.7084 / 0.7983 / 1661 | 0.2886 / 0.1159 / 1238 | 0.2107 / 0.2782 / 1420 | 0 of 9 |
-| lift 4 | `-sentence-relevance 4` | 0.7142 / 0.8057 / 1691 | 0.2935 / 0.1183 / 1297 | 0.2107 / 0.2782 / 1426 | 1 of 9 |
-| lift 8 | `-sentence-relevance 8` | 0.7161 / 0.8107 / 1776 | 0.3015 / 0.1231 / 1371 | 0.2110 / 0.2785 / 1429 | 1 of 9 |
-| trim 4 | `-sentence-trim 4` | 0.7086 / 0.7964 / 1663 | 0.2891 / 0.1163 / 1244 | 0.2107 / 0.2782 / 1419 | 0 of 9 |
-| lift 4, trim 4, relative 0.5 | `-sentence-relevance 4 -sentence-trim 4 -relative-floor 0.5 -empty-below 0.05` | 0.7172 / 0.8094 / 1568 | 0.2941 / 0.1182 / 1363 | 0.2104 / 0.2778 / 1425 | 3 of 9 |
+### Task 6: fusing evidence per document (off by default)
 
-Change in nDCG@10 against this build as shipped:
-
-| arm | SciFact | NFCorpus | restic |
-|---|---|---|---|
-| lift 4 | +0.0058 [+0.0016, +0.0111] | +0.0049 [+0.0017, +0.0087] | +0.0000 [+0.0000, +0.0000] |
-| lift 8 | +0.0077 [+0.0030, +0.0132] | +0.0128 [+0.0075, +0.0186] | +0.0004 [+0.0000, +0.0011] |
-| trim 4 | +0.0001 [-0.0014, +0.0015] | +0.0005 [-0.0007, +0.0018] | +0.0000 [+0.0000, +0.0000] |
-| lift 4, trim 4, relative 0.5 | +0.0088 [+0.0036, +0.0148] | +0.0055 [-0.0017, +0.0131] | -0.0003 [-0.0009, +0.0000] |
-
-The plan's long-fact bar (7 of 9) is not met by any arm. The held-out long-fact cases
-(`bench/testdata/longfact-heldout`, on that branch) were not part of these runs.
-
-### Task 6: fusing evidence per document (not decided)
-
-Commit `4f41148` (branch `phase3-t6-group`), `-config hybrid,retrieve -candidate-docs`. **Measured on
+Commit `4f41148` (from branch `phase3-t6-group`), `-config hybrid,retrieve -candidate-docs`. **Measured on
 the old floor, with `-max-per-source 2` in every arm.** "parts" groups the parts of one `Add`
 document; "files" also groups a file's passages. BEIR sets have no file passages, and restic is
 all files.
@@ -467,7 +479,7 @@ On SciFact and NFCorpus no nDCG@10 interval is above zero. Grouping files, best 
 nDCG@10 0.2694. The whole-file, 512-window arm of Phase 2 scored 0.2930 on the same split (an earlier
 commit, so it is a reference and not a paired comparison).
 
-### Task 8: identifier boost (not decided)
+### Task 8: identifier boost (off by default)
 
 Commit `6ed170f` (branch `phase3-t8-ident`), `-config hybrid,retrieve -ident-boost W`. **Measured on
 the old defaults.** restic uses the identifier subset,
@@ -504,7 +516,7 @@ gain. An identifier is detected in 301 of 329 restic `dev` queries (91.5%), 257 
 `train` queries (31.8%) and 4 of 324 NFCorpus `dev` queries (1.2%). The plan expected under 5% on
 the prose sets; on SciFact the matches are mostly gene and protein names.
 
-### Task 9: repaired reranker (in progress)
+### Task 9: repaired reranker (off by default)
 
 Commit `60052fa` (branch `phase3-t9-reranker`), `ms-marco-MiniLM-L-6-v2`, the first 150 queries of
 each set (`-queries`, `-config rerank -rerank-depth D -rerank-blend B`). `Retrieve` is not measured.
@@ -525,9 +537,9 @@ The added latency has to be measured alone on an idle machine and is **pending**
 | best arm, full set | **pending** | **pending** | **pending** |
 | depth 10, full set | **pending** | **pending** | **pending** |
 
-### Tasks 10, 11 and 12: not yet measured
+### Tasks 10, 11 and 12: not measured
 
-The models and the min-max scorer are on branches (`phase3-t10-models`, `phase3-t6-group`).
+The models and the min-max scorer are in the code, opt-in. Task 12 was cut: rank fusion (RRF) stays.
 
 | task | arm | SciFact | NFCorpus | restic |
 |---|---|---|---|---|

@@ -63,7 +63,7 @@ See [design/DECISIONS.md](../design/DECISIONS.md) for the full architectural and
 |---|---|---|
 | Go | 1.25+ | Required |
 | C compiler | gcc / MinGW-w64 | Only to build semantic search from source (CGo). Not needed for the prebuilt release binaries, nor for the lexical-only build. See note below. |
-| Ollama | any | Optional — alternative embedder |
+| Ollama | any | Recommended — primary embedder (`nomic-embed-text`); the bundled model is the fallback |
 
 **C compiler note:** ZENITH uses CGo to run its embedding model (`gte-small` by default) in-process via ONNX Runtime. On Windows, install MinGW-w64:
 
@@ -258,9 +258,15 @@ Passages carry these attributes: `source`; `_start`, `_end`, `_line`, `_line_end
 | `RelativeFloor` | 0.3 | keep passages whose relevance is at least this share of the best one; negative: off |
 | `EmptyBelow` | 0.05 | return nothing when the best relevance is below this; negative: never. Read only with the relative floor |
 | `MinRelevance` | unset | an absolute bar that replaces the relative floor; negative keeps every candidate. 0.3 when the relative floor is off |
-| `PassageWords` | 150 | words taken from a long passage, around the query's words; negative: whole |
+| `PassageWords` | 150 | words taken from a long passage, around its closest sentence (`SentenceTrim`) or the query's words; negative: whole |
+| `SentenceTrim` | 10 | leading sources whose long or repeated passages are read sentence by sentence, to pick the passage and cut it; negative: off. Needs a model |
+| `SentenceRank` | off | reorders the first N candidates by their best sentence, for indexes without sentence-group vectors |
+| `MaxSentences` | 256 | most pieces `SentenceTrim` and `SentenceRank` embed in one call |
+| `FloorFrom` | 0.3 | with a model, the relative floor drops nothing when the best relevance is below this; negative: always apply it |
 | `DuplicateThreshold` | 0.8 | word overlap at which a passage counts as a repeat; negative: off |
 | `Diversity` | 0.5 | 1 keeps relevance order; lower values penalise repeats |
+
+**Sentence-group vectors.** With an embedding model, a passage of two or more groups of sentences (about 40 words each) also gets a vector per group when it is added, and `Retrieve` ranks it by the best one. `Search` does not. This is on by default; `WithoutSentenceVectors()` turns it off for a smaller index that is faster to build. A `Retrieve` call takes hundreds of milliseconds to seconds. Indexes built earlier need re-indexing to get the vectors. Results: [design/EVAL.md](../design/EVAL.md#long-facts-sentence-group-vectors-shipped-configuration).
 
 With the default `MaxPerSource`, a collection that holds one document returns at most one passage. If the answer may be spread over one large file, raise `MaxPerSource` or set it negative. It acts on the `Candidates` hits, so raising it does not bring in other documents.
 
@@ -299,7 +305,8 @@ On out-of-domain text (SciFact, scientific claims) the previous default added al
 
 Which model embeds documents and queries:
 
-- By default, the bundled ONNX model. Without CGo (or if it cannot load) search
+- Recommended: `nomic-embed-text` served by Ollama (the primary setup; you choose it, see below).
+- When you choose nothing, the bundled ONNX model, the fallback. Without CGo (or if it cannot load) search
   is keyword-only (lexical, fuzzy and phonetic).
 - If you choose Ollama or an API (below), only that model. It is never replaced
   by another one or by keyword-only search: a failure is an error.
@@ -320,9 +327,9 @@ zenith search "capital of France" --model labse   # matches a French-language pa
 
 ### Bring your own model (Ollama or an API)
 
-The bundled model is the default and needs no network or key. You can choose a
-model served by [Ollama](https://ollama.com) or by any OpenAI-compatible
-`/v1/embeddings` API instead.
+The primary setup is `nomic-embed-text` served by [Ollama](https://ollama.com).
+The bundled model is the fallback: it needs no network or key and is used when
+you choose nothing. Any OpenAI-compatible `/v1/embeddings` API also works.
 
 **With an API model, the text of every document and query is sent to the
 provider**, and you are billed by them. With Ollama it goes to the server at the
@@ -387,8 +394,8 @@ already indexed and exits with an error; run it again to finish.
 about 400 estimated tokens. Word vectors (used only for query expansion) are not
 computed. Ollama truncates a text longer than the model's window. The first
 search of a process sends a few dozen short fixed sentences to measure the
-model's noise floor for `Relevance`; the relevance thresholds were tuned on the
-bundled model only, so check them on your data.
+model's noise floor for `Relevance`. The default thresholds were chosen on the
+bundled model, so check them on your data.
 
 ### Deterministic only (fully offline, no C compiler)
 

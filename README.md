@@ -26,7 +26,7 @@ Most search libraries are good at one of these. ZENITH runs all of them on every
 - **Meaning.** `how do I look after my vehicle` finds a note about engine oil that never says "vehicle".
 - **Saying no.** Every result has a `relevance` between 0 and 1: how likely it is that the result really answers the question. Ask about pizza in a folder of database notes and the best match scores about 0.1, so you can show nothing instead of the least-bad guess. This is separate from `score`, which only orders results against each other.
 
-The meaning part uses a small embedding model (gte-small) that is built into the binary. No server, no API key, nothing leaves your machine.
+For the meaning part, the recommended setup is `nomic-embed-text` served by [Ollama](https://ollama.com) on your own machine. A small model (gte-small) is also built into the binary as the fallback: it needs no server and no API key, and it is what runs when you choose nothing.
 
 ## Try it
 
@@ -36,8 +36,15 @@ You need Go 1.25 or newer. For meaning-based search you also need a C compiler (
 go install github.com/shramanb113/ZENITH/cmd/zenith@latest
 zenith install              # puts it on your PATH, safe to re-run
 
-zenith index ~/Documents
-zenith search "quarterly invoice"
+# recommended: meaning search with Ollama
+ollama pull nomic-embed-text
+zenith index --embedder ollama ~/Documents
+zenith search --embedder ollama "quarterly invoice"
+
+# fallback: the built-in model, no flags
+#   zenith index ~/Documents
+#   zenith search "quarterly invoice"
+
 zenith status               # what's indexed, what's stale, what it costs on disk
 ```
 
@@ -59,7 +66,7 @@ for _, r := range results {
 }
 ```
 
-`db.Retrieve` is the one to use when the text is going into an LLM prompt. It returns numbered passages with citations, trimmed to a token budget, with near-duplicates removed and anything that doesn't answer the question left out. It takes one passage per document unless you raise `MaxPerSource` (negative: no limit). With an embedding model, each passage also gets a vector per group of sentences when it is added, so `Retrieve` can find a fact in one sentence of a long passage; `WithoutSentenceVectors()` turns that off for smaller, faster-to-build indexes. Documents added by an earlier release need re-indexing to get them.
+`db.Retrieve` is the one to use when the text is going into an LLM prompt. It returns numbered passages with citations, trimmed to a token budget, with near-duplicates removed and anything that doesn't answer the question left out. It takes one passage per document unless you raise `MaxPerSource` (negative: no limit). With an embedding model, each passage also gets a vector per group of sentences when it is added, so `Retrieve` can find a fact in one sentence of a long passage; `WithoutSentenceVectors()` turns that off for smaller, faster-to-build indexes. Documents added by an earlier release need re-indexing to get them; `zenith index` does it. A `Retrieve` call takes hundreds of milliseconds to seconds, much more than a search.
 
 ## From Python or Node
 
@@ -82,7 +89,7 @@ Any other language can load `libzenith`, which is two C functions: `zenith_call(
 
 ## Your own embedding model
 
-The bundled model is the default and works offline. To use a model served by Ollama, or by an OpenAI-compatible API with your own key:
+Ollama with `nomic-embed-text` is the primary setup; the built-in model is the fallback and needs nothing else. Neither wins everywhere: on our code test set `nomic-embed-text` scores lower than the built-in model ([results](design/EVAL.md#long-facts-sentence-group-vectors-shipped-configuration)). To use Ollama, or an OpenAI-compatible API with your own key:
 
 ```bash
 zenith index --embedder ollama --ollama-model nomic-embed-text ~/Documents
@@ -108,7 +115,7 @@ That gives an agent six tools: `upsert_document`, `delete_document`, `search_col
 
 - **Durability.** Every write goes to a write-ahead log before anything else, and a batch is all-or-nothing. The crash tests replay every possible power-cut point, not just a few.
 - **One file, no daemon.** The index is a file plus a few siblings (`.wal`, segments, a fuzzy dictionary). Copy them together to move it.
-- **Relevance is calibrated against your own index.** The first search measures how similar the model finds unrelated text, and once an index holds 50+ passages it re-measures against the index itself, so a book on databases is not fooled by "capital city of Australia". Questions of three or more words lean on meaning; one or two words are looked up as keywords. Measured on two real PDFs with hand-labelled questions (`demo/eval/`), at `min_relevance` 0.5: a 590-page database book (54 answerable, 30 unanswerable) returns the right page first for 85% of questions, answers 96%, and correctly returns nothing for 93% of unanswerable ones; a 276-slide Linux deck (46 and 30) gets 78%, 100% and 97%. The misses are paraphrases with no shared vocabulary ("show how much disk space is left" for a slide about `df`) and a few questions that share real words with the document ("heartbeat monitor for patients"). Only the bundled model has been measured; check the 0.5 default on your own data (`zenith search --explain` shows the evidence behind each number).
+- **Relevance is calibrated against your own index.** The first search measures how similar the model finds unrelated text, and once an index holds 50+ passages it re-measures against the index itself, so a book on databases is not fooled by "capital city of Australia". Questions of three or more words lean on meaning; one or two words are looked up as keywords. Measured on two real PDFs with hand-labelled questions (`demo/eval/`), at `min_relevance` 0.5: a 590-page database book (54 answerable, 30 unanswerable) returns the right page first for 85% of questions, answers 96%, and correctly returns nothing for 93% of unanswerable ones; a 276-slide Linux deck (46 and 30) gets 78%, 100% and 97%. The misses are paraphrases with no shared vocabulary ("show how much disk space is left" for a slide about `df`) and a few questions that share real words with the document ("heartbeat monitor for patients"). These book sets were measured with the bundled model only; check the 0.5 default on your own data (`zenith search --explain` shows the evidence behind each number).
 - **Paraphrases with no shared words.** The bundled `gte-small` finds "how do I stop two copies of the same data from disagreeing" but struggles with "how do I find out how much free space I have" (a slide about `df`): on 10 such questions per document it shows the right page for 9 of 10 in the book and 5 of 10 in the Linux deck. The larger `gte-base` (`zenith models pull gte-base`, then `zenith.open(path, model="gte-base")`) lifts the deck to 7 of 10 and the first-result rate from 78% to 85%, but rejects more unanswerable questions wrongly on the book (80% against 93%) and is about three times slower to index. `bge-base-en-v1.5` and `e5-base-v2` were measured too and did not beat it.
 - **Languages.** The bundled model is English. Multilingual models are available (`zenith models list`) but less tested. Thai and other scripts that need a dictionary to split words are not handled.
 - **Plain text, Markdown, code, HTML, PDF and images** (OCR) are supported. Empty, binary and very large files are skipped with a reason rather than indexed.
