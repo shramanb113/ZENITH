@@ -1,0 +1,2 @@
+# bash reads these: CRLF would break them on a Windows checkout.
+*.sh text eol=lf
