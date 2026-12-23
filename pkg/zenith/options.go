@@ -56,6 +56,9 @@ type searchOptions struct {
 	explain   bool
 	filter    *Filter
 	weights   index.Weights
+	// byDocument and groupFiles turn on grouped fusion (group.go).
+	byDocument bool
+	groupFiles bool
 	sortField string
 	sortDesc  bool
 	// minRelevance drops results less relevant than this (0 keeps all).

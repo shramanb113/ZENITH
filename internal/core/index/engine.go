@@ -27,6 +27,9 @@ import (
 type SearchResponse struct {
 	ID    string
 	Score float64
+	// Rest is set only by grouped fusion (Weights.Group): the group's other
+	// passages, best first. ID is the best one.
+	Rest []string
 }
 
 // BatchDoc is a single entry for AddBatch.

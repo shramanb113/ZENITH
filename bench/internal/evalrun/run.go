@@ -56,6 +56,9 @@ type ConfigResult struct {
 	IndexSeconds float64              `json:"index_seconds"`    // of the index this config reads; configs share it
 	Bytes        int64                `json:"bytes"`            // its size on disk after Close
 	Tokens       float64              `json:"tokens,omitempty"` // retrieve only: mean context size
+	// CandidateDocs is the mean number of distinct documents in Search's whole
+	// candidate list (-candidate-docs).
+	CandidateDocs float64 `json:"candidate_docs,omitempty"`
 }
 
 // Report is one dataset's results.
@@ -298,7 +301,40 @@ func score(ctx context.Context, o Options, c config, path string, ids []string) 
 		return ranked, 0, nil
 	}
 
-	return measure(c, ids, o.Set.Queries, o.Set.Qrels, func(_ string, query string) ([]string, int, error) { return search(query) })
+	res, err = measure(c, ids, o.Set.Queries, o.Set.Qrels, func(_ string, query string) ([]string, int, error) { return search(query) })
+	if err != nil || !o.Knobs.CandidateDocs || c.retrieve {
+		return res, err
+	}
+	// Search returns each document once, so its results count them.
+	res.CandidateDocs, err = meanDocs(ids, func(id string) (int, error) {
+		rs, err := db.Search(ctx, o.Set.Queries[id], candidateOptions(c, o.Knobs, o.Set.Queries[id])...)
+		return len(rs), err
+	})
+	return res, err
+}
+
+// maxCandidates is more than the engine's candidate cap, so a Search with this
+// limit returns the whole list.
+const maxCandidates = 1 << 20
+
+func candidateOptions(c config, k Knobs, query string) []zenith.SearchOption {
+	opts := append(k.searchOptions(), zenith.Limit(maxCandidates), zenith.WithoutRelevance())
+	if w := c.weightFor(query); w > 0 {
+		opts = append(opts, zenith.WithWeights(w, 0, 0))
+	}
+	return opts
+}
+
+func meanDocs(ids []string, count func(id string) (int, error)) (float64, error) {
+	total := 0
+	for _, id := range ids {
+		n, err := count(id)
+		if err != nil {
+			return 0, err
+		}
+		total += n
+	}
+	return float64(total) / float64(len(ids)), nil
 }
 
 // Compare prints, for every config both reports have, the change from a to b in

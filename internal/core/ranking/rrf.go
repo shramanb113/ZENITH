@@ -131,15 +131,7 @@ func (r *RRFRanker) ScoreWithList(
 		return out
 	}
 
-	type kwEntry struct {
-		id  uint64
-		kw  float64
-		vec float64
-	}
-	kw := make([]kwEntry, len(keywordIDs))
-	for i, id := range keywordIDs {
-		kw[i] = kwEntry{id: id, kw: keywordScores[id], vec: vectorScores[id]}
-	}
+	kw := kwEntries(keywordIDs, keywordScores, vectorScores)
 	// Lexical-only fast path. With no vector list the fused score is
 	// wKw/(k+rank), strictly decreasing in keyword rank, so the ranked output is
 	// exactly the first topN entries of the keyword order — no need to fully sort
@@ -200,6 +192,85 @@ func (r *RRFRanker) ScoreWithList(
 		return out
 	}
 
+	rrfScores := r.accumulate(kw, vectorIDs, vectorScores, list, weight, nameOf)
+
+	// --- 3. Select the top N: score desc, then ID asc for determinism ---
+	//
+	// Only topN results are returned, so a bounded min-heap (O(n log topN))
+	// replaces sorting every candidate. IDs are unique, so the order is
+	// total and the result is identical to a full sort truncated to topN.
+
+	better := func(a, b idScore) bool {
+		if d := cmpFloat(a.score, b.score); d != 0 {
+			return d > 0
+		}
+		return cmp.Compare(nameOf(a.id), nameOf(b.id)) < 0
+	}
+
+	limit := r.topN
+	if limit <= 0 || limit > len(rrfScores) {
+		limit = len(rrfScores)
+	}
+	h := &resultHeap{better: better, items: make([]idScore, 0, limit)}
+	for id, score := range rrfScores {
+		if score <= 0 {
+			continue
+		}
+		sr := idScore{id: id, score: score}
+		if len(h.items) < limit {
+			heap.Push(h, sr)
+		} else if better(sr, h.items[0]) {
+			h.items[0] = sr
+			heap.Fix(h, 0)
+		}
+	}
+	top := h.items
+	sort.Slice(top, func(i, j int) bool { return better(top[i], top[j]) })
+	results := make([]ScoredResult, len(top))
+	for i, t := range top {
+		results[i] = ScoredResult{ID: nameOf(t.id), Score: t.score}
+	}
+	return results
+}
+
+// ScoreAll is the fused score of every candidate of ScoreWithList, keyed by id
+// and with no top-N cut.
+func (r *RRFRanker) ScoreAll(
+	keywordIDs []uint64,
+	keywordScores map[uint64]float64,
+	vectorIDs []uint64,
+	vectorScores map[uint64]float64,
+	list []uint64,
+	weight float64,
+	idMapping IDLookup,
+) map[uint64]float64 {
+	return r.accumulate(kwEntries(keywordIDs, keywordScores, vectorScores), vectorIDs, vectorScores, list, weight, idMapping)
+}
+
+type kwEntry struct {
+	id  uint64
+	kw  float64
+	vec float64
+}
+
+func kwEntries(ids []uint64, scores, vectorScores map[uint64]float64) []kwEntry {
+	kw := make([]kwEntry, len(ids))
+	for i, id := range ids {
+		kw[i] = kwEntry{id: id, kw: scores[id], vec: vectorScores[id]}
+	}
+	return kw
+}
+
+// accumulate ranks the lists and adds up each candidate's share of them. It
+// sorts kw in place.
+func (r *RRFRanker) accumulate(
+	kw []kwEntry,
+	vectorIDs []uint64,
+	vectorScores map[uint64]float64,
+	list []uint64,
+	weight float64,
+	nameOf IDLookup,
+) map[uint64]float64 {
 	// Keyword list: keyword score desc, tie-break vector score desc, then ID.
 	slices.SortFunc(kw, func(a, b kwEntry) int {
 		if d := cmpFloat(b.kw, a.kw); d != 0 {
@@ -241,43 +312,7 @@ func (r *RRFRanker) ScoreWithList(
 		rrfScores[id] += weight / (r.k + float64(rank+1))
 	}
 
-	// --- 3. Select the top N: score desc, then ID asc for determinism ---
-	//
-	// Only topN results are returned, so a bounded min-heap (O(n log topN))
-	// replaces sorting every candidate. IDs are unique, so the order is
-	// total and the result is identical to a full sort truncated to topN.
-
-	better := func(a, b idScore) bool {
-		if d := cmpFloat(a.score, b.score); d != 0 {
-			return d > 0
-		}
-		return cmp.Compare(nameOf(a.id), nameOf(b.id)) < 0
-	}
-
-	limit := r.topN
-	if limit <= 0 || limit > len(rrfScores) {
-		limit = len(rrfScores)
-	}
-	h := &resultHeap{better: better, items: make([]idScore, 0, limit)}
-	for id, score := range rrfScores {
-		if score <= 0 {
-			continue
-		}
-		sr := idScore{id: id, score: score}
-		if len(h.items) < limit {
-			heap.Push(h, sr)
-		} else if better(sr, h.items[0]) {
-			h.items[0] = sr
-			heap.Fix(h, 0)
-		}
-	}
-	top := h.items
-	sort.Slice(top, func(i, j int) bool { return better(top[i], top[j]) })
-	results := make([]ScoredResult, len(top))
-	for i, t := range top {
-		results[i] = ScoredResult{ID: nameOf(t.id), Score: t.score}
-	}
-	return results
+	return rrfScores
 }
 
 // idScore is a candidate's fused score keyed by internal ID; its name is

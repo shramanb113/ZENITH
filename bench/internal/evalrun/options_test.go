@@ -79,13 +79,61 @@ func TestKnobs_RetrieveSteps(t *testing.T) {
 	}
 }
 
+// The arms of grouped fusion reach the library, and the candidate count is
+// reported.
+func TestKnobs_Grouping(t *testing.T) {
+	k, err := ParseOptions(strings.Fields("-group sum -group-files -candidate-docs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k != (Knobs{Group: "sum", GroupFiles: true, CandidateDocs: true}) {
+		t.Errorf("knobs = %+v", k)
+	}
+	if rec := k.record(Options{}.Chunking); rec["group"] != "sum" || rec["group-files"] != "true" || len(rec) != 2 {
+		t.Errorf("recorded = %v", rec)
+	}
+	for k, n := range map[Knobs]int{{}: 0, {Group: "max"}: 1, {Group: "sum"}: 1, {GroupFiles: true}: 1, {Group: "sum", GroupFiles: true}: 2} {
+		if got := len(k.searchOptions()); got != n {
+			t.Errorf("%+v: %d search options, want %d", k, got, n)
+		}
+	}
+	if _, err := ParseOptions(strings.Fields("-group mean")); err == nil {
+		t.Error("-group mean accepted")
+	}
+	if err := (Knobs{CandidateDocs: true}).check([]config{{name: "retrieve", retrieve: true}}); err == nil {
+		t.Error("-candidate-docs without a Search config accepted")
+	}
+
+	set, err := dataset.LoadBEIR("../dataset/testdata/tiny", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Run(context.Background(), Options{Set: set, WorkDir: t.TempDir(), Configs: []string{"bm25"}, Knobs: k})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rep.Results[0].CandidateDocs; got <= 0 {
+		t.Errorf("BEIR candidate documents = %v", got)
+	}
+	code, err := dataset.LoadCode("../dataset/testdata/code", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err = RunFiles(context.Background(), FileOptions{Code: code, WorkDir: t.TempDir(), Configs: []string{"bm25"}, Knobs: k})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rep.Results[0].CandidateDocs; got <= 0 {
+		t.Errorf("code candidate documents = %v", got)
+	}
+}
+
 // A knob nothing reads must stop the run, or an arm would report the shipped
 // numbers under the knob's name.
 func TestKnobs_UnwiredFailsLoudly(t *testing.T) {
 	all := []config{{name: "retrieve", retrieve: true}, {name: "rerank", rerank: true}}
 	for name, k := range map[string]Knobs{
 		"-sentence-relevance": {SentenceRelevance: -1},
-		"-group-files":        {GroupFiles: true},
 		"-fusion":             {Fusion: "minmax:0.5"},
 		"-rerank-depth":       {RerankDepth: 10},
 		"-rerank-blend":       {RerankBlend: 1},
@@ -109,16 +157,16 @@ func TestKnobs_UnwiredFailsLoudly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = Run(context.Background(), Options{Set: set, WorkDir: t.TempDir(), Configs: []string{"bm25"}, Knobs: Knobs{GroupFiles: true}})
-	if err == nil || !strings.Contains(err.Error(), "-group-files") {
+	_, err = Run(context.Background(), Options{Set: set, WorkDir: t.TempDir(), Configs: []string{"bm25"}, Knobs: Knobs{PathParts: 2}})
+	if err == nil || !strings.Contains(err.Error(), "-path-parts") {
 		t.Errorf("Run: err = %v", err)
 	}
 	code, err := dataset.LoadCode("../dataset/testdata/code", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = RunFiles(context.Background(), FileOptions{Code: code, WorkDir: t.TempDir(), Configs: []string{"bm25"}, Knobs: Knobs{GroupFiles: true}})
-	if err == nil || !strings.Contains(err.Error(), "-group-files") {
+	_, err = RunFiles(context.Background(), FileOptions{Code: code, WorkDir: t.TempDir(), Configs: []string{"bm25"}, Knobs: Knobs{PathParts: 2}})
+	if err == nil || !strings.Contains(err.Error(), "-path-parts") {
 		t.Errorf("RunFiles: err = %v", err)
 	}
 }

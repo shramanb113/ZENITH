@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -64,7 +65,7 @@ func TestCache_HitReturnsSameResultAsFreshComputation(t *testing.T) {
 		t.Fatalf("cached result differs in length: first=%v second=%v", first, second)
 	}
 	for i := range first {
-		if first[i] != second[i] {
+		if !reflect.DeepEqual(first[i], second[i]) {
 			t.Fatalf("cached result differs at %d: first=%v second=%v", i, first[i], second[i])
 		}
 	}

@@ -18,7 +18,9 @@ type Knobs struct {
 	MinRelevance      float64 // RetrieveOptions.MinRelevance; negative keeps every candidate
 	MaxPerSource      int     // RetrieveOptions.MaxPerSource; negative is unlimited
 	SentenceRelevance int     // leading candidates judged by sentence; 0 = as shipped, -1 = off; not wired
-	GroupFiles        bool    // not wired
+	Group             string  // FuseByDocument: "max" or "sum"; "" = per passage
+	GroupFiles        bool    // GroupFiles
+	CandidateDocs     bool    // report the distinct documents in Search's candidate list
 	Fusion            string  // "" (rrf) or "minmax:A"; not wired
 	IdentBoost        float64 // WithIdentBoost
 	Reranker          string  // cross-encoder id of the rerank config
@@ -37,7 +39,15 @@ func BindKnobs(fs *flag.FlagSet, k *Knobs) {
 	fs.Float64Var(&k.MinRelevance, "min-relevance", 0, "Retrieve's relevance floor (0 = as shipped, negative = none)")
 	fs.IntVar(&k.MaxPerSource, "max-per-source", 0, "passages Retrieve keeps per source (0 = as shipped, negative = unlimited)")
 	fs.IntVar(&k.SentenceRelevance, "sentence-relevance", 0, "leading candidates judged by their best sentence (0 = as shipped, -1 = off)")
-	fs.BoolVar(&k.GroupFiles, "group-files", false, "fuse evidence per file")
+	fs.Func("group", "fuse evidence per document, with the keyword score max (best part) or sum (BM25 of the parts)", func(s string) error {
+		if s != "max" && s != "sum" {
+			return fmt.Errorf("want max or sum")
+		}
+		k.Group = s
+		return nil
+	})
+	fs.BoolVar(&k.GroupFiles, "group-files", false, "fuse evidence per document and per file (keyword score max unless -group sum)")
+	fs.BoolVar(&k.CandidateDocs, "candidate-docs", false, "report the mean number of distinct documents in Search's candidate list")
 	fs.Func("fusion", "rrf (as shipped) or minmax:A", func(s string) error {
 		if s == "rrf" {
 			k.Fusion = ""
@@ -79,7 +89,6 @@ func (k Knobs) check(configs []config) error {
 		set  bool
 	}{
 		{"-sentence-relevance", k.SentenceRelevance != 0},
-		{"-group-files", k.GroupFiles},
 		{"-fusion", k.Fusion != ""},
 		{"-rerank-depth", k.RerankDepth != 0},
 		{"-rerank-blend", k.RerankBlend != 0},
@@ -109,6 +118,9 @@ func (k Knobs) check(configs []config) error {
 			return fmt.Errorf("%s needs the retrieve or longfact config", u.flag)
 		}
 	}
+	if k.CandidateDocs && !slices.ContainsFunc(configs, func(c config) bool { return !c.retrieve }) {
+		return fmt.Errorf("-candidate-docs needs a Search config")
+	}
 	if k.Reranker != "" && !slices.ContainsFunc(configs, func(c config) bool { return c.rerank }) {
 		return fmt.Errorf("-reranker needs the rerank config")
 	}
@@ -126,6 +138,7 @@ func (k Knobs) record(c zenith.ChunkOptions) map[string]string {
 	add("min-relevance", k.MinRelevance != 0, k.MinRelevance)
 	add("max-per-source", k.MaxPerSource != 0, k.MaxPerSource)
 	add("sentence-relevance", k.SentenceRelevance != 0, k.SentenceRelevance)
+	add("group", k.Group != "", k.Group)
 	add("group-files", k.GroupFiles, true)
 	add("fusion", k.Fusion != "", k.Fusion)
 	add("ident-boost", k.IdentBoost != 0, k.IdentBoost)
@@ -147,6 +160,15 @@ func (k Knobs) record(c zenith.ChunkOptions) map[string]string {
 // searchOptions are the options every query of a run passes to the library.
 func (k Knobs) searchOptions() []zenith.SearchOption {
 	var opts []zenith.SearchOption
+	switch k.Group {
+	case "max":
+		opts = append(opts, zenith.FuseByDocument(zenith.KeywordBest))
+	case "sum":
+		opts = append(opts, zenith.FuseByDocument(zenith.KeywordSum))
+	}
+	if k.GroupFiles {
+		opts = append(opts, zenith.GroupFiles())
+	}
 	if k.IdentBoost != 0 {
 		opts = append(opts, zenith.WithIdentBoost(k.IdentBoost))
 	}

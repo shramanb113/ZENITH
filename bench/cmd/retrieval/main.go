@@ -149,6 +149,11 @@ func run() error {
 			r.Mean[evalrun.NDCG10], r.Mean[evalrun.Recall10], r.Mean[evalrun.Precision3], r.Mean[evalrun.MRR10], r.Mean[evalrun.Hit10],
 			r.P50, r.P95, r.P99, r.IndexSeconds, float64(r.Bytes)/1e6, tokens)
 	}
+	for _, r := range rep.Results {
+		if r.CandidateDocs > 0 {
+			fmt.Printf("%s: %.1f distinct documents in the candidate list\n", r.Name, r.CandidateDocs)
+		}
+	}
 	return write(*out, rep)
 }
 
