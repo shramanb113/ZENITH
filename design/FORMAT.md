@@ -51,6 +51,17 @@ first, then the live journal, on top of the last committed manifest; replaying a
 document that already is in a segment is harmless (adding is idempotent, and a
 later delete in the journal still wins).
 
+A put record carries the document's text, vector and attributes, so replay never
+calls the embedding model. When the document has sentence-group vectors they
+follow as a trailer (`'G'`, grouping version, u32 count, count × u16 float16
+bits, big-endian); a record without them is written as before. A release without
+sentence groups that replays a record **with** the trailer (only possible after
+an unclean stop: a clean close empties the journal) keeps its text and vector but
+**loses its attributes**, so re-index rather than filter on such a journal. The
+raw engine's document journal marks the same data with a `0xFF 'ZA3'` prefix,
+which such a release would read
+as the document's text.
+
 ### Manifest (format version 6)
 
 Multi-byte integers are big-endian (so any version's header can be read the same
@@ -86,7 +97,32 @@ IDs; document original-ID and text blobs; BM25 document lengths; float16 documen
 vectors; the BM25 term dictionary with delta-varint postings and per-document
 forward index; edge-n-gram fragment and phonetic-code postings; float16 word
 vectors; the IDs this segment *deletes* from older segments; document attributes;
-opaque metadata.
+metadata (JSON); and, optionally, sentence-group vectors.
+
+### Sentence-group vectors
+
+A passage may carry, beside its own vector, one vector for each group of
+neighbouring sentences (about 40 words; `retrieval.SentenceGroups`), so that
+`Retrieve` can find a passage by one sentence in it. Only the vectors are stored:
+the grouping is a fixed function of the text.
+
+| Section kind | Contents |
+|--------------|----------|
+| 24 | u64[N+1], N = rows: row i's group vectors are numbers `offs[i]` up to `offs[i+1]` in section 25 |
+| 25 | u16[G × dims] float16 bits, L2-normalised, G = `offs[N]` |
+
+Both sections are absent when no row has groups, which leaves the segment laid
+out as before they existed. The grouping rule is versioned: the metadata of a
+segment holds `"sentence_groups": 1`. A release reads the vectors only when that
+number equals its own, and compaction copies them only then, so vectors made
+under another rule are ignored until the text is indexed again. Group vectors
+are replaced, deleted and compacted with their row. A passage with fewer than two
+groups, without a vector, or whose groups could not all be embedded has none.
+
+**Older releases.** A release without these sections opens such a segment and
+passes its checksum verification (unknown kinds are listed in the directory and
+otherwise ignored); this was run against commit 932a3c7. Its compaction writes
+segments without them.
 
 ### Why it is safe to crash
 

@@ -59,7 +59,7 @@ for _, r := range results {
 }
 ```
 
-`db.Retrieve` is the one to use when the text is going into an LLM prompt. It returns numbered passages with citations, trimmed to a token budget, with near-duplicates removed and anything that doesn't answer the question left out. It takes one passage per document unless you raise `MaxPerSource` (negative: no limit).
+`db.Retrieve` is the one to use when the text is going into an LLM prompt. It returns numbered passages with citations, trimmed to a token budget, with near-duplicates removed and anything that doesn't answer the question left out. It takes one passage per document unless you raise `MaxPerSource` (negative: no limit). With an embedding model, each passage also gets a vector per group of sentences when it is added, so `Retrieve` can find a fact in one sentence of a long passage; `WithoutSentenceVectors()` turns that off for smaller, faster-to-build indexes. Documents added by an earlier release need re-indexing to get them.
 
 ## From Python or Node
 
