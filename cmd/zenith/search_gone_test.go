@@ -40,9 +40,9 @@ func runSearch(t *testing.T, query string, max, offset int) string {
 // A file deleted while nothing was watching must not be shown, must not shrink
 // the page, and must stay in the index: its drive may only be unmounted.
 func TestSearch_HidesResultsWhoseFileIsGone(t *testing.T) {
-	t.Setenv("USERPROFILE", withTestCLIFlags(t)) // the activity log, on Windows
+	withTestCLIFlags(t)
 	docs := t.TempDir()
-	gone := filepath.Join(docs, "vanished.txt")
+	gone:= filepath.Join(docs, "vanished.txt")
 	writeFile(t, filepath.Join(docs, "kept.txt"), "zebra migration notes")
 	writeFile(t, gone, "zebra zebra zebra")
 	runIndex(t, docs)
@@ -94,7 +94,7 @@ func TestSearch_HidesResultsWhoseFileIsGone(t *testing.T) {
 }
 
 func TestSearch_SaysSoWhenEveryResultIsGone(t *testing.T) {
-	t.Setenv("USERPROFILE", withTestCLIFlags(t)) // the activity log, on Windows
+	withTestCLIFlags(t)
 	docs := t.TempDir()
 	a, b := filepath.Join(docs, "a.txt"), filepath.Join(docs, "b.txt")
 	writeFile(t, a, "zebra one")
