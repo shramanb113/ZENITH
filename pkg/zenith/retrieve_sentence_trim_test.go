@@ -45,7 +45,7 @@ func TestRetrieve_SentenceTrim(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	filler := strings.Repeat("The committee met on Tuesday and agreed the minutes of the last meeting without changes. ", 20)
+	filler := strings.Repeat("The committee met on Tuesday and agreed the minutes of the last meeting without changes. ", 5)
 	fact := "The aquarium heater stays at twenty-five degrees for the angelfish."
 	// Off centre: with no query word in the text, the keyword window is the
 	// middle one.
@@ -60,7 +60,8 @@ func TestRetrieve_SentenceTrim(t *testing.T) {
 	}{
 		{"keyword window", RetrieveOptions{MinRelevance: -1, PassageWords: 60, SentenceTrim: -1, SentenceRank: -1}, false},
 		{"sentence window by default", RetrieveOptions{MinRelevance: -1, PassageWords: 60}, true},
-		{"sentence window", RetrieveOptions{MinRelevance: -1, PassageWords: 60, SentenceTrim: 5}, true},
+		{"sentence window, rank off", RetrieveOptions{MinRelevance: -1, PassageWords: 60, SentenceTrim: 5, SentenceRank: -1}, true},
+		{"rank alone does not cut by sentence", RetrieveOptions{MinRelevance: -1, PassageWords: 60, SentenceTrim: -1}, false},
 	} {
 		pc, err := db.Retrieve(ctx, query, c.ro)
 		if err != nil {

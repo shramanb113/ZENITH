@@ -137,7 +137,10 @@ func TestLongFactTrace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		noise := db.noiseFloor(ctx)
+		noise, err := db.noiseFloor(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
 		sem := map[string]float64{}
 		lex := map[string]float64{}
 		for _, h := range hits {

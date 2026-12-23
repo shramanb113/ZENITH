@@ -89,55 +89,68 @@ func TestRetrieve_RejectsBadFloors(t *testing.T) {
 }
 
 // FloorFrom switches the relative floor off when even the best candidate is
-// weak: then nothing is dropped for being far below it.
+// weak, but only with an embedding model: without one Relevance is keyword
+// coverage, which is evidence, and the floor always applies.
 func TestRetrieve_FloorFrom(t *testing.T) {
 	ctx := context.Background()
-	db := openRetrieveDB(t)
-	for id, text := range map[string]string{
-		"both": "Refund window: items may be returned within thirty days.",
-		"one":  "The kitchen window was cleaned on Friday by the caretaker.",
-	} {
-		if err := db.Add(ctx, id, text); err != nil {
-			t.Fatal(err)
-		}
-	}
-	const query = "refund window policy for annual subscriptions"
-	rs, err := db.Search(ctx, query)
+	semantic, err := Open(":memory:", WithEmbedder(topicEmbedder{topic: map[string]bool{}}), WithoutWordVectors())
 	if err != nil {
 		t.Fatal(err)
 	}
-	best := 0.0
-	for _, r := range rs {
-		best = math.Max(best, r.Relevance)
-	}
-	if best <= 0 || best >= 1 {
-		t.Fatalf("fixture: best relevance %v", best)
-	}
-	cited := func(ro RetrieveOptions) []string {
-		t.Helper()
-		pc, err := db.Retrieve(ctx, query, ro)
+	defer semantic.Close()
+	for name, db := range map[string]*DB{"semantic": semantic, "keywords only": openRetrieveDB(t)} {
+		for id, text := range map[string]string{
+			"both": "Refund window: items may be returned within thirty days.",
+			"one":  "The kitchen window was cleaned on Friday by the caretaker.",
+		} {
+			if err := db.Add(ctx, id, text); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const query = "refund window policy for annual subscriptions"
+		rs, err := db.Search(ctx, query)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var ids []string
-		for _, c := range pc.Citations {
-			ids = append(ids, c.ID)
+		rel := map[string]float64{}
+		for _, r := range rs {
+			rel[r.ID] = r.Relevance
 		}
-		slices.Sort(ids)
-		return ids
-	}
-	if got := cited(RetrieveOptions{RelativeFloor: 1, FloorFrom: best * 0.99}); !slices.Equal(got, []string{"both"}) {
-		t.Errorf("best above FloorFrom: cited %v, want the floor to apply", got)
-	}
-	if got := cited(RetrieveOptions{RelativeFloor: 1, FloorFrom: math.Min(1, best*1.01)}); !slices.Equal(got, []string{"both", "one"}) {
-		t.Errorf("best below FloorFrom: cited %v, want every candidate", got)
-	}
-	if got := cited(RetrieveOptions{RelativeFloor: 1, FloorFrom: 1, EmptyBelow: math.Min(1, best*1.01)}); got != nil {
-		t.Errorf("EmptyBelow still applies: cited %v", got)
-	}
-	for _, ff := range []float64{1.1, math.NaN()} {
-		if _, err := db.Retrieve(ctx, "q", RetrieveOptions{FloorFrom: ff}); !errors.Is(err, ErrInvalidOption) {
-			t.Errorf("FloorFrom %v: err = %v, want ErrInvalidOption", ff, err)
+		best := rel["both"]
+		if !(best > rel["one"] && best < 1) {
+			t.Fatalf("%s fixture: relevance %v", name, rel)
+		}
+		cited := func(ro RetrieveOptions) []string {
+			t.Helper()
+			ro.SentenceTrim, ro.SentenceRank = -1, -1
+			pc, err := db.Retrieve(ctx, query, ro)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, c := range pc.Citations {
+				ids = append(ids, c.ID)
+			}
+			slices.Sort(ids)
+			return ids
+		}
+		if got := cited(RetrieveOptions{RelativeFloor: 1, FloorFrom: best * 0.99}); !slices.Equal(got, []string{"both"}) {
+			t.Errorf("%s, best above FloorFrom: cited %v, want the floor to apply", name, got)
+		}
+		below := []string{"both", "one"}
+		if name == "keywords only" {
+			below = []string{"both"}
+		}
+		if got := cited(RetrieveOptions{RelativeFloor: 1, FloorFrom: math.Min(1, best*1.01)}); !slices.Equal(got, below) {
+			t.Errorf("%s, best below FloorFrom: cited %v, want %v", name, got, below)
+		}
+		if got := cited(RetrieveOptions{RelativeFloor: 1, FloorFrom: 1, EmptyBelow: math.Min(1, best*1.01)}); got != nil {
+			t.Errorf("%s: EmptyBelow still applies: cited %v", name, got)
+		}
+		for _, ff := range []float64{1.1, math.NaN()} {
+			if _, err := db.Retrieve(ctx, "q", RetrieveOptions{FloorFrom: ff}); !errors.Is(err, ErrInvalidOption) {
+				t.Errorf("FloorFrom %v: err = %v, want ErrInvalidOption", ff, err)
+			}
 		}
 	}
 }
