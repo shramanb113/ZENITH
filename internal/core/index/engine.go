@@ -35,6 +35,9 @@ type BatchDoc struct {
 	Text   string
 	Vector []float32
 	Attrs  Attrs
+	// Groups holds the vectors of the text's sentence groups (EncodeGroups);
+	// nil if none. Ignored without a document vector of the same size.
+	Groups []uint16
 }
 
 // DocumentJournal durably records document mutations before they touch the
@@ -328,7 +331,7 @@ func (e *Engine) Add(ctx context.Context, originalID string, fullText string) er
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.addInternal(ctx, originalID, fullText, docVec, nil)
+	return e.addInternal(ctx, BatchDoc{ID: originalID, Text: fullText, Vector: docVec})
 }
 
 // AddWithVector indexes a document with a pre-computed embedding.
@@ -339,9 +342,15 @@ func (e *Engine) AddWithVector(ctx context.Context, originalID string, fullText 
 // AddWithVectorAttrs is AddWithVector plus per-document metadata used by
 // SearchWithFilter. Re-adding an ID replaces its attributes (nil clears them).
 func (e *Engine) AddWithVectorAttrs(ctx context.Context, originalID string, fullText string, docVec []float32, attrs Attrs) error {
+	return e.AddDoc(ctx, BatchDoc{ID: originalID, Text: fullText, Vector: docVec, Attrs: attrs})
+}
+
+// AddDoc indexes d with the vectors it carries; nothing is embedded but, with
+// Config.WordVectors, its words.
+func (e *Engine) AddDoc(ctx context.Context, d BatchDoc) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.addInternal(ctx, originalID, fullText, docVec, attrs)
+	return e.addInternal(ctx, d)
 }
 
 // EmbedText computes an embedding for text without indexing anything. Like
@@ -505,7 +514,9 @@ func (e *Engine) AddBatch(ctx context.Context, docs []BatchDoc) error {
 					slog.With("doc_id", docs[i].ID).Warn("Embedding failed, indexing purely lexically", "error", err)
 				}
 			}
-			if err := e.addInternal(ctx, docs[i].ID, docs[i].Text, docVec, docs[i].Attrs); err != nil {
+			d := docs[i]
+			d.Vector = docVec
+			if err := e.addInternal(ctx, d); err != nil {
 				// Documents before i are already applied to the live index.
 				// Rebuild the FST so their new terms are still resolvable
 				// even though the batch overall reports an error, instead
@@ -555,7 +566,8 @@ func (e *Engine) AddTransaction(ctx context.Context, docs []BatchDoc, txn Txn) e
 	}
 
 	for i, d := range docs {
-		if err := e.applyInternal(ctx, d.ID, d.Text, vecs[i], d.Attrs); err != nil {
+		d.Vector = vecs[i]
+		if err := e.applyInternal(ctx, d); err != nil {
 			return fmt.Errorf("index: apply after committed txn: %w", err)
 		}
 	}
@@ -882,19 +894,20 @@ func (e *Engine) CacheEnabled() bool {
 
 // addInternal journals then applies one document. Used by Add,
 // AddWithVectorAttrs, AddBatch.
-func (e *Engine) addInternal(ctx context.Context, originalID string, fullText string, preVec []float32, attrs Attrs) error {
+func (e *Engine) addInternal(ctx context.Context, d BatchDoc) error {
 	if e.journal != nil {
-		if err := e.journal.Put(ctx, []byte(originalID), encodeJournalValue(fullText, preVec, attrs)); err != nil {
+		if err := e.journal.Put(ctx, []byte(d.ID), encodeJournalValue(d.Text, d.Vector, d.Attrs)); err != nil {
 			return fmt.Errorf("index: journal write: %w", err)
 		}
 	}
-	return e.applyInternal(ctx, originalID, fullText, preVec, attrs)
+	return e.applyInternal(ctx, d)
 }
 
 // applyInternal applies one document to the in-memory delta without
 // touching the journal — used directly by AddTransaction, whose caller has
 // already durably committed the document via its own Txn.
-func (e *Engine) applyInternal(ctx context.Context, originalID string, fullText string, preVec []float32, attrs Attrs) error {
+func (e *Engine) applyInternal(ctx context.Context, d BatchDoc) error {
+	originalID, fullText, preVec, attrs := d.ID, d.Text, d.Vector, d.Attrs
 
 	tokens := e.analyzer.Analyze(fullText)
 	rawTokens := make([]string, 0, len(tokens))
@@ -1009,6 +1022,7 @@ func (e *Engine) applyInternal(ctx context.Context, originalID string, fullText 
 		docVecStore[internalID] = VectorEntry{
 			Vector:    FloatsToFloat16(docVec),
 			Magnitude: ranking.Magnitude(docVec),
+			Groups:    usableGroups(d.Groups, len(docVec)),
 		}
 		e.annInsertLocked(internalID, docVec, docVecStore[internalID].Vector)
 	} else {

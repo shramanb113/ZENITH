@@ -79,15 +79,25 @@ func mergeSegments(file string, dims int, inputs []mergeInput, embName string, e
 	if err != nil {
 		return 0, err
 	}
+	// The merged segment records this build's grouping rule, so groups made
+	// under another must not be copied into it.
+	groupsOK := make([]bool, len(inputs))
+	for i, in := range inputs {
+		groupsOK[i] = groupsReadable(in.seg)
+	}
 
 	w.WriteDocs(len(order), func(i int) segment.DocIn {
 		r := order[i]
 		s := inputs[r.in].seg
 		orig, text := s.DocRaw(int(r.row))
-		return segment.DocIn{
+		d := segment.DocIn{
 			ID: s.DocID(int(r.row)), Orig: rawString(orig), Text: rawString(text),
 			Attrs: s.AttrsRaw(int(r.row)), Len: s.DocLen(int(r.row)), Vec: s.Vec(int(r.row)),
 		}
+		if groupsOK[r.in] && d.Vec != nil {
+			d.Groups = s.Groups(int(r.row))
+		}
+		return d
 	})
 
 	// --- terms: merged dictionary, with a per-input old-index -> new-index map.
@@ -232,7 +242,8 @@ func mergeSegments(file string, dims int, inputs []mergeInput, embName string, e
 		w.Abort()
 		return 0, err
 	}
-	meta := fmt.Sprintf(`{"embedder":%q,"dims":%d,"created":%q,"merged":%d}`, embName, embDims, time.Now().UTC().Format(time.RFC3339), len(inputs))
+	meta := fmt.Sprintf(`{"embedder":%q,"dims":%d,"created":%q,"merged":%d,"sentence_groups":%d}`,
+		embName, embDims, time.Now().UTC().Format(time.RFC3339), len(inputs), groupVersion)
 	if err := w.Finish([]byte(meta)); err != nil {
 		return 0, err
 	}

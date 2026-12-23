@@ -329,6 +329,7 @@ func (e *Engine) writeMem(m *memLayer, file string) error {
 		}
 		if ent, ok := vecs[id]; ok && len(ent.Vector) == dims {
 			d.Vec = ent.Vector
+			d.Groups = usableGroups(ent.Groups, dims)
 		}
 		return d
 	})
@@ -430,7 +431,8 @@ func (e *Engine) writeMem(m *memLayer, file string) error {
 		return err
 	}
 	name, edims := e.embedderIdentity()
-	return w.Finish([]byte(fmt.Sprintf(`{"embedder":%q,"dims":%d,"created":%q}`, name, edims, time.Now().UTC().Format(time.RFC3339))))
+	return w.Finish([]byte(fmt.Sprintf(`{"embedder":%q,"dims":%d,"created":%q,"sentence_groups":%d}`,
+		name, edims, time.Now().UTC().Format(time.RFC3339), groupVersion)))
 }
 
 // Load replaces the engine's contents with the index at path and binds the
