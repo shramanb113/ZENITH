@@ -327,11 +327,13 @@ zenith search --embedder api --embed-model text-embedding-3-small "query"
 | `zenith-mcp` | `--embedder ollama\|api` with `--embed-url`, `--embed-model` (add them to the `args` in your agent's config; `zenith-mcp install` does not) |
 | gRPC server (`cmd/server`) | `ZENITH_EMBEDDER=ollama\|api`, `ZENITH_EMBED_URL`, `ZENITH_EMBED_MODEL` |
 | Go | `zenith.WithOllama(url, model)` or `zenith.WithAPIEmbedder(url, model, key)`; `""` takes the default URL |
+| C library | `open` options `"ollama": {...}` or `"api_embedder": {...}` with `url`, `model`, `query_prefix`, `document_prefix` (and `allow_insecure_http` for the API) |
+| Python | `zenith.open(path, ollama={"model": ...})` or `api_embedder={...}`; same fields as the C library |
+| Node | `zenith.open(path, { ollama: {...} })` or `{ apiEmbedder: {...} }`; fields in camelCase |
 
 The key is read from `ZENITH_EMBED_API_KEY` by every binary. `--embed-url`
 defaults to `https://api.openai.com`; a URL ending in `/v1` or `/embeddings` is
-also accepted. The C library and the Python and Node bindings cannot choose a
-remote model yet.
+also accepted.
 
 ```go
 db, err := zenith.Open("notes.db", zenith.WithOllama("", "nomic-embed-text"))

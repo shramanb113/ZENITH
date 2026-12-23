@@ -10,5 +10,5 @@
   "keywords": ["search", "rag", "retrieval", "vector", "bm25", "mcp", "embeddings"],
   "repository": { "type": "git", "url": "https://github.com/shramanb113/ZENITH" },
   "dependencies": { "koffi": "^2.9.0" },
-  "scripts": { "test": "node --expose-gc --test test/zenith.test.js" }
+  "scripts": { "test": "node --expose-gc --test test/zenith.test.js test/remote.test.js" }
 }

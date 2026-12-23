@@ -59,6 +59,12 @@ class IndexFullError(ZenithError):
     code = "index_full"
 
 
+class EmbeddingError(ZenithError):
+    """A remote embedding model failed or refused the request. Nothing was stored."""
+
+    code = "embedding"
+
+
 class LibraryError(ZenithError):
     """The native library is missing, unloadable, or the wrong version."""
 
@@ -78,6 +84,6 @@ BY_CODE = {
     c.code: c
     for c in (
         InvalidArgumentError, NotFoundError, ClosedError, LockedError, SemanticUnavailableError,
-        EmbedderMismatchError, IncompatibleVersionError, IndexFullError,
+        EmbedderMismatchError, IncompatibleVersionError, IndexFullError, EmbeddingError,
     )
 }

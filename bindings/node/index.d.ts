@@ -1,6 +1,34 @@
 export type Attrs = Record<string, string | number | boolean | Array<string | number | boolean>>;
 
+/** A model served over HTTP. A prefix left out is the one the model asks for; '' is none. */
+export interface OllamaOptions {
+  /** Default http://localhost:11434. */
+  url?: string;
+  /** Default nomic-embed-text. */
+  model?: string;
+  queryPrefix?: string;
+  documentPrefix?: string;
+}
+
+/**
+ * An OpenAI-compatible /v1/embeddings API. The text of every document and query is sent to it.
+ * The API key is read from the ZENITH_EMBED_API_KEY environment variable, and only from there.
+ */
+export interface ApiEmbedderOptions {
+  /** Default https://api.openai.com. */
+  url?: string;
+  model: string;
+  queryPrefix?: string;
+  documentPrefix?: string;
+  /** Send the key over plain http to a host that is not loopback. */
+  allowInsecureHttp?: boolean;
+}
+
 export interface OpenOptions {
+  /** Embed with a model served by Ollama. Not with model, bm25Only or apiEmbedder. */
+  ollama?: OllamaOptions;
+  /** Embed with an OpenAI-compatible API. Not with model, bm25Only or ollama. */
+  apiEmbedder?: ApiEmbedderOptions;
   /** Keyword search only: never load an embedding model. */
   bm25Only?: boolean;
   /** Fail with SemanticUnavailableError instead of silently going keyword-only. */
@@ -52,4 +80,5 @@ export class SemanticUnavailableError extends ZenithError {}
 export class EmbedderMismatchError extends ZenithError {}
 export class IncompatibleVersionError extends ZenithError {}
 export class IndexFullError extends ZenithError {}
+export class EmbeddingError extends ZenithError {}
 export class LibraryError extends ZenithError {}

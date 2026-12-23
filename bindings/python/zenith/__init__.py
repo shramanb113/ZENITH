@@ -19,6 +19,7 @@ from . import _native
 from .errors import (
     ClosedError,
     EmbedderMismatchError,
+    EmbeddingError,
     ForkError,
     IncompatibleVersionError,
     IndexFullError,
@@ -37,7 +38,7 @@ __all__ = [
     "open", "Database", "library_info", "ABI_VERSION", "__version__",
     "ZenithError", "InvalidArgumentError", "NotFoundError", "ClosedError", "LockedError",
     "SemanticUnavailableError", "EmbedderMismatchError", "IncompatibleVersionError",
-    "IndexFullError", "LibraryError", "ForkError",
+    "IndexFullError", "EmbeddingError", "LibraryError", "ForkError",
 ]
 
 
