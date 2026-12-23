@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 )
@@ -54,6 +55,48 @@ func checkRemoteFlags(kind string) error {
 		}
 	}
 	return nil
+}
+
+// remoteMismatchHint says what to do about an index built with the remote model
+// recorded as id ("ollama:<model>" or "api:<host>/<model>", then "+doc:<hash>"
+// when documents had a prefix). Naming the model again is only offered when the
+// current flags would reproduce that document prefix; otherwise the way forward
+// is to re-index.
+func remoteMismatchHint(id string) string {
+	provider, rest, _ := strings.Cut(id, ":")
+	rest, prefix, _ := strings.Cut(rest, "+doc:")
+
+	model, flags, needs := rest, "", ""
+	if provider == embedding.ProviderAPI {
+		var host string
+		host, model, _ = strings.Cut(rest, "/")
+		url := cliFlags.embedURL
+		if url == "" {
+			url = "https://" + host
+		}
+		flags = "--embedder api --embed-url " + url + " --embed-model " + model
+		needs = ", with " + apiKeyEnv + " set"
+	} else {
+		flags = "--embedder ollama --ollama-model " + model
+		if cliFlags.embedder == embedding.ProviderOllama && cliFlags.ollamaURL != "" && cliFlags.ollamaURL != "http://localhost:11434" {
+			flags += " --ollama-url " + cliFlags.ollamaURL
+		}
+	}
+	if p := cliFlags.embedDocPrefix.v; p != nil {
+		flags += fmt.Sprintf(" --embed-doc-prefix %q", *p)
+	}
+
+	var now string
+	if r, err := embedding.NewRemote(provider, embedding.RemoteConfig{Model: model, DocumentPrefix: cliFlags.embedDocPrefix.v}); err == nil {
+		_, now, _ = strings.Cut(r.Name(), "+doc:")
+	}
+	if now == prefix {
+		return fmt.Sprintf("\n  This index was built with %s. Either open it with %s%s,\n  or remove the index and re-index to switch models.", id, flags, needs)
+	}
+	return fmt.Sprintf("\n  This index was built with %s, and put a different prefix before each document\n"+
+		"  than these settings do, so you have to re-index. Delete the files whose names start with\n"+
+		"  %s (your documents are not touched), then run%s:\n"+
+		"    zenith index --db \"%s\" %s <directory>", id, cliFlags.dbPath, needs, cliFlags.dbPath, flags)
 }
 
 // remoteEmbedder builds the model named by the flags. Nothing is sent.

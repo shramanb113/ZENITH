@@ -238,11 +238,7 @@ func mismatchHint(err error) string {
 	}
 	info, ierr := index.Inspect(cliFlags.dbPath)
 	if ierr == nil && (strings.HasPrefix(info.Embedder, "ollama:") || strings.HasPrefix(info.Embedder, "api:")) {
-		flags := "--embedder ollama --ollama-model <model>"
-		if strings.HasPrefix(info.Embedder, "api:") {
-			flags = "--embedder api --embed-url <url> --embed-model <model>, with " + apiKeyEnv + " set"
-		}
-		return fmt.Sprintf("\n  This index was built with %s. Either open it with %s,\n  or remove the index and re-index to switch models.", info.Embedder, flags)
+		return remoteMismatchHint(info.Embedder)
 	}
 	if ierr == nil && isRemoteKind(cliFlags.embedder) {
 		return fmt.Sprintf("\n  This index was built with %s. To switch models, remove the index and re-index.", info.Embedder)
