@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -189,29 +186,15 @@ With --facets and no query, it counts over every document in the index.`,
 	},
 }
 
-// filePresent reports whether a path may still be there: only a certain "does
-// not exist" says otherwise. Windows says that for an unplugged drive or a
-// share that cannot be reached too, so the volume must answer as well.
-func filePresent(stat func(string) (os.FileInfo, error)) func(string) bool {
-	return func(path string) bool {
-		if _, err := stat(path); !errors.Is(err, fs.ErrNotExist) {
-			return true
-		}
-		_, err := stat(filepath.VolumeName(path) + string(filepath.Separator))
-		return err != nil
-	}
-}
-
 // goneResult reports whether a result came from a file that has been deleted.
 // Only a result whose "source" attribute names the file in its id came from
 // one: a caller's own id may merely look like a path.
 func goneResult(db *zenith.DB) func(id string) bool {
 	seen := map[string]bool{} // one file has many passages; stat it once
-	present := filePresent(os.Stat)
 	cached := func(p string) bool {
 		v, ok := seen[p]
 		if !ok {
-			v = present(p)
+			v = pathExists(p)
 			seen[p] = v
 		}
 		return v

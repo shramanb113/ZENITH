@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,9 +31,21 @@ type indexSummary struct {
 	Failures     []string // "path: reason" for each
 }
 
-func pathExists(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
+// pathExists is the one rule for whether an indexed file is gone: everything
+// that hides or deletes documents on that account uses it.
+var pathExists = filePresent(os.Stat)
+
+// filePresent reports whether a path may still be there: only a certain "does
+// not exist" says otherwise. Windows says that for an unplugged drive or a
+// share that cannot be reached too, so the volume must answer as well.
+func filePresent(stat func(string) (os.FileInfo, error)) func(string) bool {
+	return func(path string) bool {
+		if _, err := stat(path); !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+		_, err := stat(filepath.VolumeName(path) + string(filepath.Separator))
+		return err != nil
+	}
 }
 
 // indexDirectory makes the index agree with dir: new and changed files are

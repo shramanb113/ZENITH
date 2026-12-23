@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -42,9 +41,9 @@ func (d dbIndexer) RemoveByIDPrefix(ctx context.Context, prefix string) (int, er
 }
 
 // Sweep drops the documents of vanished files under dir, for the watcher after
-// it has lost events. Like search, it needs a certain "does not exist".
+// it has lost events.
 func (d dbIndexer) Sweep(ctx context.Context, dir string) ([]string, error) {
-	res, err := reconcile.Sweep(ctx, d.db, dir, filePresent(os.Stat))
+	res, err := reconcile.Sweep(ctx, d.db, dir, pathExists)
 	return res.GoneSources, err
 }
 
