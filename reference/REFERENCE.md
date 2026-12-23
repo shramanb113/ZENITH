@@ -307,7 +307,9 @@ URL you give (your own machine by default).
 
 **Changing the model means re-indexing.** The index records the provider, the
 model and the document prefix, and refuses to open with any other. Remove the
-index (your files are untouched) and index again.
+index (your files are untouched) and index again. This includes an index built
+with `--embedder ollama` and `nomic-embed-text` by an earlier version, which
+did not apply the prefixes the model requires.
 
 ```bash
 ollama pull nomic-embed-text

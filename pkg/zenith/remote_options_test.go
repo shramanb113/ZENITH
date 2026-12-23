@@ -209,6 +209,42 @@ func TestRemoteReplayKeepsVectors(t *testing.T) {
 	}
 }
 
+// Too few probes reaching any document is not a model failure: the search
+// falls back to the generic noise floor.
+func TestRemoteUnmeasurableCorpusIsNotAnError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		var data []map[string]any
+		for i, in := range req.Input {
+			v := []float32{1, 0}
+			if strings.HasPrefix(in, "Q ") { // every query points away from every document
+				v = []float32{-1, 0}
+			}
+			data = append(data, map[string]any{"index": i, "embedding": v})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer srv.Close()
+	db, err := zenith.Open(":memory:", zenith.WithAPIEmbedder(srv.URL, "m", "", zenith.EmbedPrefixes("Q ", "")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	docs := map[string]string{}
+	for i := range 60 {
+		docs[fmt.Sprintf("d%02d", i)] = fmt.Sprintf("zyxwv%02d", i)
+	}
+	if err := db.AddBatch(context.Background(), docs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Search(context.Background(), "zyxwv07"); err != nil {
+		t.Errorf("Search = %v", err)
+	}
+}
+
 func TestRemoteOptionConflicts(t *testing.T) {
 	for name, opts := range map[string][]zenith.Option{
 		"with a local model": {zenith.WithOllama("", ""), zenith.WithModel("gte-small")},

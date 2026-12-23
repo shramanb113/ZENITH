@@ -94,7 +94,7 @@ func (db *DB) noiseFloor(ctx context.Context) (relevance.Noise, error) {
 	}
 	if db.corpusDocs == 0 || docs*2 > db.corpusDocs*3 || docs*3 < db.corpusDocs*2 {
 		corpus, err := db.measureCorpusNoise(ctx)
-		if err != nil && db.remote {
+		if db.remote && errors.Is(err, embedding.ErrRemote) {
 			return relevance.Noise{}, fmt.Errorf("zenith: relevance: %w", err)
 		}
 		db.corpus, db.corpusDocs = corpus, docs
