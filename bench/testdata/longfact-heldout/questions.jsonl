@@ -1,0 +1,9 @@
+{"_id":"allot-start","doc":"allotment","position":"start","fact":"The wifi password for the holiday cottage is printed on the underside of the toaster.","query":"how do I get online at the place we are renting for our vacation"}
+{"_id":"allot-middle","doc":"allotment","position":"middle","fact":"My passport runs out in the second week of April next year.","query":"when will I need to renew my travel document"}
+{"_id":"allot-end","doc":"allotment","position":"end","fact":"The dentist moved Priya's check-up to quarter past three on Tuesday.","query":"what time is the appointment about her teeth now"}
+{"_id":"theatre-start","doc":"theatre","position":"start","fact":"The invoice for the roof repair must be settled within twenty-eight days or a late fee applies.","query":"how long do we have to pay the builders who fixed the leak overhead"}
+{"_id":"theatre-middle","doc":"theatre","position":"middle","fact":"The printer on the third floor only accepts jobs sent from the grey laptop.","query":"which computer can I use to print upstairs"}
+{"_id":"theatre-end","doc":"theatre","position":"end","fact":"Nobody may approve their own expense claim, however small the amount.","query":"am I allowed to sign off money I am reimbursing to myself"}
+{"_id":"furniture-start","doc":"furniture","position":"start","fact":"The neighbour at number seven is feeding the rabbits while we are away.","query":"who looks after the bunnies during our absence"}
+{"_id":"furniture-middle","doc":"furniture","position":"middle","fact":"The release branch is frozen from noon every Friday until Monday morning.","query":"when are changes to the shipping code line not permitted"}
+{"_id":"furniture-end","doc":"furniture","position":"end","fact":"The boiler was last serviced by a fitter from Ashgrove Heating in September.","query":"which company maintained our central heating most recently"}
