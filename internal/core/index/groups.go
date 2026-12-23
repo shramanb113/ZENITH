@@ -1,7 +1,12 @@
 package index
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
+	"log/slog"
+	"slices"
+	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 	"github.com/shramanb113/ZENITH/internal/core/segment"
@@ -83,4 +88,62 @@ func (e *Engine) GroupsOf(originalID string) []uint16 {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return append([]uint16(nil), e.groupsOf(internalDocID(originalID))...)
+}
+
+// maxGroupFailures is how many batches in a row may fail before AttachGroups
+// gives up, so that a model that has gone away is not asked for every batch.
+const maxGroupFailures = 3
+
+// AttachGroups embeds the sentence groups of every document that has a vector
+// and sets its Groups. A document whose groups cannot all be embedded gets
+// none and is searched by its own vector alone: the failure is logged, never
+// returned. Nothing is indexed, and Engine.mu is not taken.
+//
+// The texts are embedded in batches ordered by length and content, so that a
+// model whose output depends on its batch builds the same index every time.
+// The vectors stay out of the embedding caches (see EmbedScratch).
+func (e *Engine) AttachGroups(ctx context.Context, docs []*BatchDoc) {
+	type piece struct {
+		text       string
+		doc, group int
+	}
+	var pieces []piece
+	vecs := make([][][]float32, len(docs))
+	for i, d := range docs {
+		if normalizeVector(d.Vector) == nil {
+			continue
+		}
+		groups := retrieval.SentenceGroups(d.Text)
+		vecs[i] = make([][]float32, len(groups))
+		for j, g := range groups {
+			pieces = append(pieces, piece{g, i, j})
+		}
+	}
+	slices.SortStableFunc(pieces, func(a, b piece) int {
+		return cmp.Or(cmp.Compare(len(a.text), len(b.text)), strings.Compare(a.text, b.text))
+	})
+	failures := 0
+	for from := 0; from < len(pieces) && failures < maxGroupFailures && ctx.Err() == nil; from += docEmbedBatch {
+		batch := pieces[from:min(from+docEmbedBatch, len(pieces))]
+		texts := make([]string, len(batch))
+		for i, p := range batch {
+			texts[i] = p.text
+		}
+		out, err := e.EmbedScratch(ctx, texts)
+		if err != nil {
+			failures++
+			slog.Warn("index: sentence-group embedding failed; those passages are searched whole", "error", err)
+			continue
+		}
+		failures = 0
+		for i, p := range batch {
+			vecs[p.doc][p.group] = out[i]
+		}
+	}
+	for i, d := range docs {
+		// A group left without a vector makes EncodeGroups return nil.
+		if g := EncodeGroups(vecs[i]); len(g) == len(vecs[i])*len(d.Vector) {
+			d.Groups = g
+		}
+	}
 }

@@ -226,6 +226,20 @@ func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[str
 			n++
 		}
 	}
+	if db.semantic && !db.opts.noSentenceVectors {
+		var puts []*index.BatchDoc
+		for _, w := range writes {
+			for j := range w.puts {
+				puts = append(puts, &w.puts[j])
+			}
+		}
+		db.engine.AttachGroups(ctx, puts)
+		// A cancelled call stores nothing, rather than documents that are
+		// silently missing their groups.
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("zenith: %w", err)
+		}
+	}
 	return writes, nil
 }
 

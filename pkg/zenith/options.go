@@ -19,6 +19,7 @@ type options struct {
 	limit              int
 	checkpointInterval time.Duration
 	noWordVectors      bool
+	noSentenceVectors  bool
 	memoryLimitBytes   int64
 	annMinDocs         int    // -1 = engine default
 	model              string // registered embedding model id; "" = the bundled one
@@ -181,6 +182,19 @@ func Limit(n int) SearchOption {
 		if n > 0 {
 			o.limit = n
 		}
+	}
+}
+
+// WithoutSentenceVectors stores one vector per passage only, and makes
+// Retrieve ignore the group vectors an index already holds. By default each
+// passage of two or more sentence groups (about 40 words each) also gets a
+// vector per group, so that Retrieve finds a fact in one sentence of a passage
+// on other things. That makes adding slower and the index several times larger.
+// Without an embedding model there are no vectors either way.
+func WithoutSentenceVectors() Option {
+	return func(o *options) error {
+		o.noSentenceVectors = true
+		return nil
 	}
 }
 
