@@ -45,7 +45,8 @@ class RoundTrip(unittest.TestCase):
         with zenith.open(bm25_only=True) as db:
             db.add("long#c0", "needle alpha bravo", source="long")
             db.add("long#c1", "needle delta echo", source="long")
-            self.assertEqual(len(db.retrieve("needle", min_relevance=-1)["citations"]), 2)
+            self.assertEqual(len(db.retrieve("needle", min_relevance=-1)["citations"]), 1)
+            self.assertEqual(len(db.retrieve("needle", min_relevance=-1, max_per_source=-1)["citations"]), 2)
             self.assertEqual(len(db.retrieve("needle", min_relevance=-1, max_per_source=1)["citations"]), 1)
 
     def test_add_many_is_atomic_and_keeps_attributes(self):

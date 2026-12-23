@@ -442,14 +442,16 @@ func firstSpans(ana *analysis.StandardAnalyzer, text string) map[string]span {
 // retrieveCollection serves POST /v1/collections/{id}/retrieve: the best
 // passages for a question, de-duplicated, packed into a token budget and
 // numbered, ready to paste into a prompt. Body: {"query", "max_tokens",
-// "diversity", "min_relevance", "max_per_source", "filter"}.
+// "diversity", "min_relevance", "max_per_source", "filter"}. min_relevance
+// omitted keeps passages scoring at least 0.3 of the best one (nothing when the
+// best is below 0.05); max_per_source omitted means 1, -1 is no limit.
 func (s *Server) retrieveCollection(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {
 		Query     string          `json:"query"`
 		MaxTokens int             `json:"max_tokens"`
 		Diversity float64         `json:"diversity"`
-		MinRel    float64         `json:"min_relevance"` // as in MCP: 0 = 0.3, -1 keeps all
+		MinRel    float64         `json:"min_relevance"` // as in MCP: 0 = relative to the best, -1 keeps all
 		PerSource int             `json:"max_per_source"`
 		Filter    json.RawMessage `json:"filter"`
 	}

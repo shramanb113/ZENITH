@@ -33,8 +33,13 @@ func TestKnobs_RelativeFloor(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// The library reads EmptyBelow only with RelativeFloor.
-	if err := (Knobs{EmptyBelow: 0.1}).check(retrieve); err == nil || !strings.Contains(err.Error(), "-empty-below") {
+	// The library reads EmptyBelow only with the relative floor, which ships on.
+	if err := (Knobs{EmptyBelow: 0.1}).check(retrieve); err != nil {
 		t.Errorf("-empty-below alone: err = %v", err)
+	}
+	for name, k := range map[string]Knobs{"floor off": {RelativeFloor: -1, EmptyBelow: 0.1}, "-min-relevance": {MinRelevance: 0.3, EmptyBelow: 0.1}} {
+		if err := k.check(retrieve); err == nil || !strings.Contains(err.Error(), "-empty-below") {
+			t.Errorf("-empty-below with %s: err = %v", name, err)
+		}
 	}
 }

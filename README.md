@@ -59,7 +59,7 @@ for _, r := range results {
 }
 ```
 
-`db.Retrieve` is the one to use when the text is going into an LLM prompt. It returns numbered passages with citations, trimmed to a token budget, with near-duplicates removed and anything that doesn't answer the question left out.
+`db.Retrieve` is the one to use when the text is going into an LLM prompt. It returns numbered passages with citations, trimmed to a token budget, with near-duplicates removed and anything that doesn't answer the question left out. It takes one passage per document unless you raise `MaxPerSource` (negative: no limit).
 
 ## From Python or Node
 

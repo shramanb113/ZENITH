@@ -30,7 +30,7 @@ type Knobs struct {
 	PassageWords      int     // RetrieveOptions.PassageWords; negative keeps whole passages
 	MaxTokens         int     // RetrieveOptions.MaxTokens; 0 = 2000
 	Candidates        int     // RetrieveOptions.Candidates
-	RelativeFloor     float64 // RetrieveOptions.RelativeFloor; 0 = off
+	RelativeFloor     float64 // RetrieveOptions.RelativeFloor; negative is off
 	EmptyBelow        float64 // RetrieveOptions.EmptyBelow; read only with RelativeFloor
 }
 
@@ -38,8 +38,8 @@ type Knobs struct {
 func BindKnobs(fs *flag.FlagSet, k *Knobs) {
 	fs.Float64Var(&k.MinRelevance, "min-relevance", 0, "Retrieve's relevance floor (0 = as shipped, negative = none)")
 	fs.IntVar(&k.MaxPerSource, "max-per-source", 0, "passages Retrieve keeps per source (0 = as shipped, negative = unlimited)")
-	fs.Float64Var(&k.RelativeFloor, "relative-floor", 0, "Retrieve keeps passages within this share of the best relevance (0 = off)")
-	fs.Float64Var(&k.EmptyBelow, "empty-below", 0, "with -relative-floor, Retrieve returns nothing when the best relevance is below this")
+	fs.Float64Var(&k.RelativeFloor, "relative-floor", 0, "Retrieve keeps passages within this share of the best relevance (0 = as shipped, negative = off)")
+	fs.Float64Var(&k.EmptyBelow, "empty-below", 0, "Retrieve's relative floor returns nothing when the best relevance is below this (0 = as shipped, negative = never)")
 	fs.IntVar(&k.SentenceRelevance,"sentence-relevance", 0, "leading candidates judged by their best sentence (0 = as shipped, -1 = off)")
 	fs.BoolVar(&k.GroupFiles, "group-files", false, "fuse evidence per file")
 	fs.Func("fusion", "rrf (as shipped) or minmax:A", func(s string) error {
@@ -116,8 +116,10 @@ func (k Knobs) check(configs []config) error {
 			return fmt.Errorf("%s needs the retrieve or longfact config", u.flag)
 		}
 	}
-	if k.EmptyBelow != 0 && k.RelativeFloor == 0 {
-		return fmt.Errorf("-empty-below needs -relative-floor")
+	// The library's relative floor is off when -relative-floor is negative, or
+	// when -min-relevance is set without it.
+	if k.EmptyBelow != 0 && (k.RelativeFloor < 0 || k.RelativeFloor == 0 && k.MinRelevance != 0) {
+		return fmt.Errorf("-empty-below is read only with the relative floor, which these flags switch off")
 	}
 	if k.Reranker != "" &&!slices.ContainsFunc(configs, func(c config) bool { return c.rerank }) {
 		return fmt.Errorf("-reranker needs the rerank config")

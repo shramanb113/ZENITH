@@ -18,9 +18,13 @@ type PromptContext = retrieval.Context
 // parent document id, Attrs that passage's metadata.
 type Citation = retrieval.Citation
 
-// defaultMaxPerSource is what a zero RetrieveOptions.MaxPerSource means;
-// negative is unlimited.
-const defaultMaxPerSource = -1
+// What the zero values of the RetrieveOptions fields of the same names mean.
+const (
+	defaultMaxPerSource  = 1
+	defaultMinRelevance  = 0.3 // the absolute bar, used when the relative floor is off
+	defaultRelativeFloor = 0.3
+	defaultEmptyBelow    = 0.05
+)
 
 // RetrieveOptions tunes Retrieve. The zero value is usable.
 type RetrieveOptions struct {
@@ -44,24 +48,27 @@ type RetrieveOptions struct {
 	// opening. 0 means the default (150 words, or less for a small MaxTokens); a
 	// negative value keeps whole documents.
 	PassageWords int
-	// MinRelevance drops candidate passages whose Relevance (0 to 1, as on
-	// Result) is below it, so text that does not answer the query never reaches
-	// the prompt. 0 means the default, 0.3, which is deliberately looser than
-	// the 0.5 suggested for Search: a model can ignore a weak passage but cannot
-	// use one that was dropped. A negative value keeps every candidate.
+	// MinRelevance is an absolute bar: candidate passages whose Relevance (0 to
+	// 1, as on Result) is below it are dropped. Setting it to anything but 0
+	// replaces the default relative floor (see RelativeFloor); a negative value
+	// keeps every candidate. When the relative floor is off, 0 means 0.3, which
+	// is deliberately looser than the 0.5 suggested for Search: a model can
+	// ignore a weak passage but cannot use one that was dropped.
 	MinRelevance float64
-	// RelativeFloor is experimental. In (0,1], it replaces MinRelevance: a
-	// candidate is kept when its Relevance is at least RelativeFloor times the
-	// best Relevance among the candidates. 0 means off.
+	// RelativeFloor keeps a candidate when its Relevance is at least
+	// RelativeFloor times the best Relevance among the candidates, in place of
+	// MinRelevance. 0 means the default: 0.3, unless MinRelevance is set, which
+	// then applies instead. A negative value switches the relative floor off,
+	// leaving the MinRelevance bar.
 	RelativeFloor float64
-	// EmptyBelow is experimental and read only with RelativeFloor: when even the
-	// best candidate's Relevance is below it, Retrieve returns nothing. It is in
-	// [0,1].
+	// EmptyBelow is read only with the relative floor: when even the best
+	// candidate's Relevance is below it, Retrieve returns nothing. 0 means the
+	// default, 0.05; a negative value never empties the result.
 	EmptyBelow float64
 	// MaxPerSource caps how many passages of one source (Citation.Source: a
 	// chunked document or file) are kept, the best ranked first. 0 means the
-	// default, unlimited; a negative value is always unlimited. It applies to
-	// the Candidates hits, so it does not by itself bring in other sources.
+	// default, 1; a negative value is unlimited. It applies to the Candidates
+	// hits, so it does not by itself bring in other sources.
 	MaxPerSource int
 }
 
@@ -94,11 +101,11 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		return PromptContext{}, fmt.Errorf("%w: Diversity must be between 0 and 1, got %v", ErrInvalidOption, ro.Diversity)
 	}
 	// Written as "not inside" so that NaN is refused too.
-	if !(ro.RelativeFloor >= 0 && ro.RelativeFloor <= 1) {
-		return PromptContext{}, fmt.Errorf("%w: RelativeFloor must be between 0 and 1, got %v", ErrInvalidOption, ro.RelativeFloor)
+	if !(ro.RelativeFloor <= 1) {
+		return PromptContext{}, fmt.Errorf("%w: RelativeFloor must be at most 1, got %v", ErrInvalidOption, ro.RelativeFloor)
 	}
-	if !(ro.EmptyBelow >= 0 && ro.EmptyBelow <= 1) {
-		return PromptContext{}, fmt.Errorf("%w: EmptyBelow must be between 0 and 1, got %v", ErrInvalidOption, ro.EmptyBelow)
+	if !(ro.EmptyBelow <= 1) {
+		return PromptContext{}, fmt.Errorf("%w: EmptyBelow must be at most 1, got %v", ErrInvalidOption, ro.EmptyBelow)
 	}
 	if ro.Diversity == 0 {
 		ro.Diversity = 0.5
@@ -111,8 +118,15 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 			ro.PassageWords = max(w, 20)
 		}
 	}
+	// A caller who set MinRelevance asked for that bar, so it is not replaced.
+	if ro.RelativeFloor == 0 && ro.MinRelevance == 0 {
+		ro.RelativeFloor = defaultRelativeFloor
+	}
 	if ro.MinRelevance == 0 {
-		ro.MinRelevance = 0.3
+		ro.MinRelevance = defaultMinRelevance
+	}
+	if ro.EmptyBelow == 0 {
+		ro.EmptyBelow = defaultEmptyBelow
 	}
 	if ro.DuplicateThreshold == 0 {
 		ro.DuplicateThreshold = 0.8

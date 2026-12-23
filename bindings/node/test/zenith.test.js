@@ -154,7 +154,8 @@ test('retrieve caps the passages per document with maxPerSource', () => {
   const db = open();
   db.add('long#c0', 'needle alpha bravo', { source: 'long' });
   db.add('long#c1', 'needle delta echo', { source: 'long' });
-  assert.equal(db.retrieve('needle', { minRelevance: -1 }).citations.length, 2);
+  assert.equal(db.retrieve('needle', { minRelevance: -1 }).citations.length, 1);
+  assert.equal(db.retrieve('needle', { minRelevance: -1, maxPerSource: -1 }).citations.length, 2);
   assert.equal(db.retrieve('needle', { minRelevance: -1, maxPerSource: 1 }).citations.length, 1);
   assert.throws(() => db.retrieve('needle', { maxPerSource: 1.5 }), /maxPerSource/);
   db.close();

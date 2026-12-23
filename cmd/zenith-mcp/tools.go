@@ -60,8 +60,8 @@ func buildTools(mgr *collections.Manager) ([]toolDef, map[string]toolHandler) {
 					"query":          map[string]any{"type": "string", "description": "Natural-language question or search query."},
 					"max_tokens":     map[string]any{"type": "integer", "description": "Upper bound on the returned context size (default 2000)."},
 					"diversity":      map[string]any{"type": "number", "description": "0-1: 1 = pure relevance order, lower = fewer repeated passages (default 0.5)."},
-					"min_relevance":  map[string]any{"type": "number", "description": "Leave out passages less likely than this to answer the question (default 0.3; -1 keeps every candidate)."},
-					"max_per_source": map[string]any{"type": "integer", "description": "Most passages to take from any one document (omit for the default, no limit; -1 is no limit)."},
+					"min_relevance":  map[string]any{"type": "number", "description": "Leave out passages less likely than this to answer the question. Omit for the default: keep passages scoring at least 0.3 of the best one, and nothing when the best is below 0.05. A value replaces that with an absolute bar; -1 keeps every candidate."},
+					"max_per_source": map[string]any{"type": "integer", "description": "Most passages to take from any one document (default 1; -1 is no limit)."},
 					"filter": map[string]any{
 						"type":        "object",
 						"description": "Optional ZENITH FilterSpec restricting results to documents whose attrs match.",

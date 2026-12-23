@@ -79,8 +79,8 @@ func TestRetrieve_RelativeFloor(t *testing.T) {
 func TestRetrieve_RejectsBadFloors(t *testing.T) {
 	db := openRetrieveDB(t)
 	for _, ro := range []RetrieveOptions{
-		{RelativeFloor: -0.1}, {RelativeFloor: 1.1}, {RelativeFloor: math.NaN()},
-		{EmptyBelow: -0.1}, {EmptyBelow: 1.1}, {EmptyBelow: math.NaN()},
+		{RelativeFloor: 1.1}, {RelativeFloor: math.NaN()},
+		{EmptyBelow: 1.1}, {EmptyBelow: math.NaN()},
 	} {
 		if _, err := db.Retrieve(context.Background(), "q", ro); !errors.Is(err, ErrInvalidOption) {
 			t.Errorf("relative floor %v, empty below %v: err = %v, want ErrInvalidOption", ro.RelativeFloor, ro.EmptyBelow, err)

@@ -45,7 +45,8 @@ other words.
 | Inside a 200-token passage of real prose | 0.77 to 0.81 | 0.04 to 0.57 | 0.00 to 0.40 |
 
 A passage has one mean-pooled vector, so the other sentences dilute the fact.
-`Relevance` can stay below the 0.3 that `Retrieve` keeps by default, even when the
+`Relevance` can stay below the 0.3 that `Retrieve` kept by default when this was measured
+(it now keeps passages relative to the best one), even when the
 right document ranks first. Across nine such questions `Retrieve` returned the
 fact for 3; before passages it was 0, because the model never read past the first
 256 tokens and keyword matching was all that could find it.

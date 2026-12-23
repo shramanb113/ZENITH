@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// max_per_source caps the passages cited from one document; omitted keeps all.
+// max_per_source caps the passages cited from one document; omitted means 1.
 func TestRetrieveHTTP_MaxPerSource(t *testing.T) {
 	_, ts, _, _ := newColTest(t, func(c *Config) { c.Key = "admin-key" })
 	admin := map[string]string{"X-Zenith-Key": "admin-key"}
@@ -42,7 +42,7 @@ func TestRetrieveHTTP_MaxPerSource(t *testing.T) {
 		extra map[string]any
 		long  int
 	}{
-		{nil, 3},
+		{nil, 1},
 		{map[string]any{"max_per_source": 1}, 1},
 		{map[string]any{"max_per_source": 2}, 2},
 		{map[string]any{"max_per_source": -1}, 3},

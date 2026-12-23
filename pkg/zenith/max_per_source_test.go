@@ -32,7 +32,6 @@ func TestRetrieve_MaxPerSource(t *testing.T) {
 	for n, want := range map[int]map[string]int{
 		1: {"doc": 1, "small": 1},
 		2: {"doc": 2, "small": 1},
-		0: unlimited, // the default changes nothing
 	} {
 		if got := cited(n); !reflect.DeepEqual(got, want) {
 			t.Errorf("MaxPerSource %d cites %v, want %v", n, got, want)

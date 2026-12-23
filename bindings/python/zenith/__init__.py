@@ -204,10 +204,12 @@ class Database:
                  max_per_source: int = 0) -> Dict[str, Any]:
         """Prompt-ready context: ``{"context", "citations", "tokens", "truncated"}``.
 
-        Passages that do not answer the query are left out. ``min_relevance`` moves that
-        bar (0 = the default, 0.3; a negative number keeps every candidate).
+        Passages that do not answer the query are left out. By default (``min_relevance``
+        0) those scoring under 0.3 of the best passage are dropped, and nothing is
+        returned when the best scores under 0.05. A positive ``min_relevance`` replaces
+        that with an absolute bar; a negative number keeps every candidate.
         ``max_per_source`` caps the passages taken from one document (0 = the default,
-        no limit; a negative number is no limit).
+        1; a negative number is no limit).
         """
         if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1:
             raise InvalidArgumentError("max_tokens must be a positive integer")

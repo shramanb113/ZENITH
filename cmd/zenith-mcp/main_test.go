@@ -197,8 +197,11 @@ func TestRetrieveHonoursMaxPerSource(t *testing.T) {
 		}
 		return strings.Count(text, "needle passage")
 	}
-	if got := passages(map[string]any{}); got != 3 {
-		t.Fatalf("omitted: %d passages, want 3", got)
+	if got := passages(map[string]any{}); got != 1 {
+		t.Fatalf("omitted: %d passages, want 1", got)
+	}
+	if got := passages(map[string]any{"max_per_source": -1}); got != 3 {
+		t.Fatalf("max_per_source -1: %d passages, want 3", got)
 	}
 	if got := passages(map[string]any{"max_per_source": 1}); got != 1 {
 		t.Fatalf("max_per_source 1: %d passages", got)

@@ -933,7 +933,7 @@ for a collection that doesn't exist, so a non-admin caller can never probe which
 | `GET /v1/collections/{id}/docs/{doc}` | admin or collection | fetch one document's original text |
 | `DELETE /v1/collections/{id}/docs/{doc}` | admin or collection | delete one document |
 | `POST /v1/collections/{id}/search` | admin or collection | same request/response shape as ephemeral search, with `"filter"` support |
-| `POST /v1/collections/{id}/retrieve` | admin or collection | `{"query","max_tokens","diversity","min_relevance","max_per_source","filter"}` → `{"context","citations","tokens","truncated"}`: passages for a prompt. `min_relevance` omitted means 0.3, `-1` keeps every candidate. `max_per_source` caps the passages cited from one document; omitted or negative is no limit |
+| `POST /v1/collections/{id}/retrieve` | admin or collection | `{"query","max_tokens","diversity","min_relevance","max_per_source","filter"}` → `{"context","citations","tokens","truncated"}`: passages for a prompt. `min_relevance` omitted keeps passages whose relevance is at least 0.3 of the best one, and returns nothing when the best is below 0.05; a positive value replaces that with an absolute bar, `-1` keeps every candidate. `max_per_source` caps the passages cited from one document; omitted means 1, negative is no limit |
 | `GET /v1/collections/{id}/stats` | admin or collection | `Info` plus a live `disk_bytes`/`wal_bytes` walk |
 
 Defaults: 1000 collections, 1,000,000 documents and 8 MiB request body per collection, 1000 docs

@@ -90,8 +90,11 @@ func TestCall_RetrieveHonoursMaxPerSource(t *testing.T) {
 		r := capi.Call("retrieve", fmt.Sprintf(`{"handle":%d,"query":"needle","options":%s}`, h, opts))
 		return strings.Count(r, `"id":"long#c`)
 	}
-	if n := call(`{"min_relevance":-1}`); n != 2 {
-		t.Fatalf("omitted: %d passages, want 2", n)
+	if n := call(`{"min_relevance":-1}`); n != 1 {
+		t.Fatalf("omitted: %d passages, want 1", n)
+	}
+	if n := call(`{"min_relevance":-1,"max_per_source":-1}`); n != 2 {
+		t.Fatalf("max_per_source -1: %d passages, want 2", n)
 	}
 	if n := call(`{"min_relevance":-1,"max_per_source":1}`); n != 1 {
 		t.Fatalf("max_per_source 1: %d passages", n)

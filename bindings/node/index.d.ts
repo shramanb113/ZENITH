@@ -14,7 +14,7 @@ export interface OpenOptions {
 /** `relevance` (0-1) is how likely the hit truly answers the query; `score` only ranks hits against each other. */
 export interface Hit { id: string; score: number; relevance: number; text: string; attrs: Attrs | null }
 export interface SearchOptions { /** defaults to the limit given to open() (10 if none) */ limit?: number; /** order by this attribute instead of by score; documents without it come last */ sort?: string; /** with sort: largest first */ desc?: boolean; filter?: object; /** hide hits less relevant than this (0-1) */ minRelevance?: number }
-export interface RetrieveOptions { maxTokens?: number; diversity?: number; filter?: object; /** passages less relevant than this are left out (default 0.3; negative keeps every candidate) */ minRelevance?: number; /** most passages taken from one document (default and negative: no limit) */ maxPerSource?: number }
+export interface RetrieveOptions { maxTokens?: number; diversity?: number; filter?: object; /** absolute bar: passages less relevant than this are left out; negative keeps every candidate. Omit (or 0) for the default: keep those scoring at least 0.3 of the best, nothing when the best is below 0.05 */ minRelevance?: number; /** most passages taken from one document (default 1; negative: no limit) */ maxPerSource?: number }
 export type BatchDoc = [id: string, text: string] | [id: string, text: string, attrs: Attrs] | { id: string; text: string; attrs?: Attrs };
 export interface Citation { n: number; id: string; source: string; attrs: Attrs | null }
 export interface Context { context: string; citations: Citation[]; tokens: number; truncated: boolean }
