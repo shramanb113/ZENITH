@@ -43,7 +43,7 @@ func (e *groupEmbedder) EmbedBatch(_ context.Context, texts []string) ([][]float
 	e.batches = append(e.batches, slices.Clone(texts))
 	out := make([][]float32, len(texts))
 	for i, t := range texts {
-		if e.failOn != "" && strings.Contains(t, e.failOn) {
+		if e.failOn != "" && strings.Contains(t, e.failOn) && len(strings.Fields(t)) < 45 {
 			return nil, errors.New("model is down")
 		}
 		out[i] = groupTestVector(t)

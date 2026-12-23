@@ -3,6 +3,7 @@ package zenith
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -226,21 +227,39 @@ func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[str
 			n++
 		}
 	}
-	if db.semantic && !db.opts.noSentenceVectors {
+	if db.wantsGroups() {
 		var puts []*index.BatchDoc
 		for _, w := range writes {
 			for j := range w.puts {
 				puts = append(puts, &w.puts[j])
 			}
 		}
-		db.engine.AttachGroups(ctx, puts)
+		missing, gerr := db.engine.AttachGroups(ctx, puts)
 		// A cancelled call stores nothing, rather than documents that are
 		// silently missing their groups.
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("zenith: %w", err)
 		}
+		if len(missing) > 0 {
+			slog.Warn(fmt.Sprintf("zenith: %d of %d documents have no sentence vectors because embedding failed; "+
+				"they are stored and searched whole. Add them again, or run 'zenith index', once the model answers",
+				documentsOf(missing), documentsOf(puts)), "error", gerr)
+		}
 	}
 	return writes, nil
+}
+
+// documentsOf counts the documents that passages belong to.
+func documentsOf(passages []*index.BatchDoc) int {
+	seen := make(map[string]bool, len(passages))
+	for _, p := range passages {
+		id := p.ID
+		if ref, ok := chunkid.Parse(id); ok {
+			id = ref.Doc
+		}
+		seen[id] = true
+	}
+	return len(seen)
 }
 
 // commit stores docs, which are validated and sorted by id. With atomic set,

@@ -71,6 +71,9 @@ type DB struct {
 	remote   bool // that model is reached over HTTP: its failures are errors
 	// counter measures texts against the model's window; nil stores all whole.
 	counter embedding.TokenCounter
+	// window is the same, kept also when documents are stored whole; nil when
+	// what the model reads is unknown.
+	window embedding.TokenCounter
 	parts   partStats
 	owned   ownedIndex
 
@@ -180,8 +183,11 @@ func Open(path string, opt ...Option) (*DB, error) {
 		calib:    make(chan struct{}, 1),
 	}
 	db.closing, db.stopRemotes = context.WithCancel(context.Background())
-	if tc, ok := any(emb).(embedding.TokenCounter); ok && !o.chunking.Disabled && tc.TokenBudget() > 0 {
-		db.counter = tc
+	if tc, ok := any(emb).(embedding.TokenCounter); ok && tc.TokenBudget() > 0 {
+		db.window = tc
+		if !o.chunking.Disabled {
+			db.counter = tc
+		}
 	}
 
 	if o.rerank {

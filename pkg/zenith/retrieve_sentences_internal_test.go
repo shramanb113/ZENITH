@@ -66,14 +66,14 @@ func TestApplySentences_RankReorders(t *testing.T) {
 		return hitsFor([2]string{"a", filler(4)}, [2]string{"b", filler(2) + targetSentence + " " + filler(2)}, [2]string{"c", filler(3)})
 	}
 	e := &targetEmbedder{}
-	got, err := applySentences(ctx, "q", mk(), 150, -1, 3, 64, e.embed)
+	got, err := applySentences(ctx, "q", mk(), 150, -1, 3, 64, nil, e.embed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ids(got) != "b a c" {
 		t.Errorf("SentenceRank on: order %q, want b first, the rest in their order", ids(got))
 	}
-	got, _ = applySentences(ctx, "q", mk(), 150, -1, -1, 64, e.embed)
+	got, _ = applySentences(ctx, "q", mk(), 150, -1, -1, 64, nil, e.embed)
 	if ids(got) != "a b c" {
 		t.Errorf("SentenceRank off: order %q, want unchanged", ids(got))
 	}
@@ -86,7 +86,7 @@ func TestApplySentences_SourceSwapAndTrim(t *testing.T) {
 		return hitsFor([2]string{"s#c0", filler(20)}, [2]string{"x", filler(3)}, [2]string{"s#c1", long})
 	}
 	e := &targetEmbedder{}
-	got, err := applySentences(ctx, "q", mk(), 20, 2, -1, 200, e.embed)
+	got, err := applySentences(ctx, "q", mk(), 20, 2, -1, 200, nil, e.embed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestApplySentences_SourceSwapAndTrim(t *testing.T) {
 		t.Errorf("SentenceTrim on: not cut around the best sentence: %q", got[0].Text)
 	}
 	// Trim off, rank on: reordered, but cut by query words only.
-	got, _ = applySentences(ctx, "q", mk(), 20, -1, 3, 200, e.embed)
+	got, _ = applySentences(ctx, "q", mk(), 20, -1, 3, 200, nil, e.embed)
 	if got[0].ID != "s#c1" {
 		t.Fatalf("SentenceRank on: order %q", ids(got))
 	}
@@ -110,7 +110,7 @@ func TestApplySentences_CapAndOneCall(t *testing.T) {
 	ctx := context.Background()
 	hs := hitsFor([2]string{"a", filler(5)}, [2]string{"b", filler(5)}, [2]string{"c", targetSentence + " " + filler(4)})
 	e := &targetEmbedder{}
-	got, err := applySentences(ctx, "q", hs, 150, -1, 3, 10, e.embed)
+	got, err := applySentences(ctx, "q", hs, 150, -1, 3, 10, nil, e.embed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestApplySentences_FailureKeepsOrder(t *testing.T) {
 		"error":         {fail: errors.New("rate limited")},
 		"missing vector": {hole: true},
 	} {
-		got, err := applySentences(context.Background(), "q", mk(), 150, 2, 2, 64, e.embed)
+		got, err := applySentences(context.Background(), "q", mk(), 150, 2, 2, 64, nil, e.embed)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -145,7 +145,34 @@ func TestApplySentences_FailureKeepsOrder(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := applySentences(ctx, "q", mk(), 150, 2, 2, 64, (&targetEmbedder{}).embed); !errors.Is(err, context.Canceled) {
+	if _, err := applySentences(ctx, "q", mk(), 150, 2, 2, 64, nil, (&targetEmbedder{}).embed); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled context: err = %v", err)
+	}
+}
+
+type wordCounter int
+
+func (wordCounter) CountTokens(s string) int { return len(strings.Fields(s)) }
+func (w wordCounter) TokenBudget() int       { return int(w) }
+
+// Sentences joined to fit the cap stay within what the model reads; passages
+// that no longer fit are left unread, and the others are read as before.
+func TestApplySentences_JoinedPiecesFitTheWindow(t *testing.T) {
+	hs := hitsFor([2]string{"a", filler(5)}, [2]string{"b", targetSentence + " " + filler(4)}, [2]string{"c", filler(200)})
+	e := &targetEmbedder{}
+	got, err := applySentences(context.Background(), "q", hs, 150, -1, 3, 10, wordCounter(20), e.embed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e.calls) != 1 {
+		t.Fatalf("%d embedding calls, want 1", len(e.calls))
+	}
+	for _, p := range e.calls[0] {
+		if n := len(strings.Fields(p)); n > 20 {
+			t.Errorf("a piece of %d words, window 20", n)
+		}
+	}
+	if ids(got) != "b a c" {
+		t.Errorf("order %q, want the read passages reordered and c after them", ids(got))
 	}
 }

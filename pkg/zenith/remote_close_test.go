@@ -44,6 +44,8 @@ func TestCloseCancelsRemoteCallsInFlight(t *testing.T) {
 		return err
 	}
 	add := func(db *zenith.DB) error { return db.Add(context.Background(), "b", "beta document") }
+	// A passage longer than PassageWords is read sentence by sentence.
+	long := "alpha " + strings.Repeat("The zzsentence committee met again on Tuesday. ", 40)
 
 	for name, c := range map[string]struct {
 		match func(string) bool
@@ -54,6 +56,7 @@ func TestCloseCancelsRemoteCallsInFlight(t *testing.T) {
 		"retrieve, query":       {isQuery, retrieve},
 		"retrieve, calibration": {isProbe, retrieve},
 		"add":                   {hangs("beta"), add},
+		"retrieve, sentences":   {hangs("zzsentence"), retrieve},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := startHanging(t)
@@ -67,11 +70,16 @@ func TestCloseCancelsRemoteCallsInFlight(t *testing.T) {
 			}
 			cache := &closableCache{}
 			cached.SetPersistentCache(cache)
-			db, err := zenith.Open(":memory:", zenith.WithEmbedder(cached))
+			db, err := zenith.Open(":memory:", zenith.WithEmbedder(cached), zenith.WithoutSentenceVectors())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Add(context.Background(), "a", "alpha document"); err != nil {
+			doc := "alpha document"
+			if name == "retrieve, sentences" {
+				doc = long
+			}
+			// Without sentence vectors the sentences are embedded by the search.
+			if err := db.Add(context.Background(), "a", doc); err != nil {
 				t.Fatal(err)
 			}
 

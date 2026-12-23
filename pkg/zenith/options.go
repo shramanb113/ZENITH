@@ -185,12 +185,17 @@ func Limit(n int) SearchOption {
 	}
 }
 
-// WithoutSentenceVectors stores one vector per passage only, and makes
-// Retrieve ignore the group vectors an index already holds. By default each
-// passage of two or more sentence groups (about 40 words each) also gets a
-// vector per group, so that Retrieve finds a fact in one sentence of a passage
-// on other things. That makes adding slower and the index several times larger.
-// Without an embedding model there are no vectors either way.
+// WithoutSentenceVectors stops sentence vectors from being made for what is
+// added while the database is open with it, and makes Retrieve and StaleLayout
+// ignore them. Vectors an index already holds stay on disk: replaying the log
+// and compaction keep them, and they are used again when the database is opened
+// without this option.
+//
+// By default each passage of two or more sentence groups (about 40 words each)
+// gets a vector per group beside its own, so that Retrieve finds a fact in one
+// sentence of a passage on other things. That makes adding slower and the index
+// several times larger. Without an embedding model there are no vectors either
+// way.
 func WithoutSentenceVectors() Option {
 	return func(o *options) error {
 		o.noSentenceVectors = true

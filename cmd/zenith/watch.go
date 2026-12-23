@@ -134,7 +134,7 @@ var watchStartCmd = &cobra.Command{
 		}
 		defer teardown()
 		if stale, checked := db.StaleLayout(layoutSample); stale > 0 {
-			fmt.Printf("  %s  %d of %d documents are stored in an older layout — run 'zenith index <directory>' once\n",
+			fmt.Printf("  %s  %d of %d documents are stored in an older layout or lack sentence vectors — run 'zenith index <directory>' once\n",
 				yellow("!"), stale, checked)
 		}
 		if n := syncStale(context.Background(), db, valid); n > 0 {

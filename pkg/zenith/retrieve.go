@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 )
@@ -313,8 +314,9 @@ func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions
 
 // sentenceStep cuts every hit to ro.PassageWords and, with a model, applies
 // SentenceTrim and SentenceRank. It runs without db.mu, holding only
-// db.embedding so that Close cannot take the model away meanwhile.
-func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.Hit, ro RetrieveOptions) ([]retrieval.Hit, error) {
+// db.embedding so that Close cannot take the model away meanwhile; Close
+// cancels its calls to a remote model (see useRemote).
+func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.Hit, ro RetrieveOptions) (_ []retrieval.Hit, err error) {
 	rank := ro.SentenceRank
 	if db.reranker != nil {
 		rank = -1 // the reranker's order stands
@@ -322,8 +324,16 @@ func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.H
 	if !db.semantic || (rank <= 0 && ro.SentenceTrim <= 0) {
 		return cutByWords(hits, query, ro.PassageWords), nil
 	}
-	db.embedding.RLock()
-	defer db.embedding.RUnlock()
+	if db.remote {
+		caller := ctx
+		var done func()
+		ctx, done = db.useRemote(ctx)
+		defer done()
+		defer func() { err = db.closedDuring(caller, err) }()
+	} else {
+		db.embedding.RLock()
+		defer db.embedding.RUnlock()
+	}
 	if db.closed.Load() {
 		return nil, ErrClosed
 	}
@@ -335,7 +345,7 @@ func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.H
 		vecs, err := db.engine.EmbedScratch(ctx, texts)
 		return q, vecs, err
 	}
-	return applySentences(ctx, query, hits, ro.PassageWords, ro.SentenceTrim, rank, ro.MaxSentences, embed)
+	return applySentences(ctx, query, hits, ro.PassageWords, ro.SentenceTrim, rank, ro.MaxSentences, db.window, embed)
 }
 
 // cutByWords cuts every hit around the query's words.
@@ -355,6 +365,8 @@ type sentenceEmbedder func(ctx context.Context, texts []string) ([]float32, [][]
 // passages. It embeds at most maxSentences pieces: when the passages hold more
 // sentences than that, neighbouring sentences are joined into pieces of up to
 // a few dozen words, as few as needed, so every wanted passage is still read.
+// Joined sentences stay within what window says the model reads (nil: no
+// bound); a passage that then does not fit under the cap is left unread.
 //
 //   - trim > 0: a long passage of those sources is cut around its sentence
 //     closest to the query, and the passage holding a source's best sentence
@@ -365,7 +377,7 @@ type sentenceEmbedder func(ctx context.Context, texts []string) ([]float32, [][]
 // Every hit not cut by sentence is cut around the query's words. If the
 // embedding fails or returns a bad vector, nothing is reordered or cut by
 // sentence; if ctx is done, its error is returned.
-func applySentences(ctx context.Context, query string, hits []retrieval.Hit, words, trim, rank, maxSentences int, embed sentenceEmbedder) ([]retrieval.Hit, error) {
+func applySentences(ctx context.Context, query string, hits []retrieval.Hit, words, trim, rank, maxSentences int, window embedding.TokenCounter, embed sentenceEmbedder) ([]retrieval.Hit, error) {
 	type read struct {
 		fields  []string
 		spans   [][2]int
@@ -414,24 +426,44 @@ func applySentences(ctx context.Context, query string, hits []retrieval.Hit, wor
 			total += len(spans[i])
 		}
 	}
-	group := func(ss [][2]int, limit int) [][2]int {
+	// tokens[i][k] is the size of sentence k of hit i, as the model counts it.
+	tokens := make([][]int, len(hits))
+	group := func(i, limit int) [][2]int {
 		var out [][2]int
-		for _, sp := range ss {
-			if n := len(out); n > 0 && sp[1]-out[n-1][0] <= limit {
+		size := 0 // of the last piece
+		for k, sp := range spans[i] {
+			t := 0
+			if window != nil {
+				t = tokens[i][k]
+			}
+			if n := len(out); n > 0 && sp[1]-out[n-1][0] <= limit && (window == nil || size+t <= window.TokenBudget()) {
 				out[n-1][1] = sp[1]
+				size += t
 			} else {
 				out = append(out, sp)
+				size = t
 			}
 		}
 		return out
 	}
 	if total > maxSentences {
+		if window != nil {
+			for i := range hits {
+				if !want[i] {
+					continue
+				}
+				fields := strings.Fields(hits[i].Text)
+				for _, sp := range spans[i] {
+					tokens[i] = append(tokens[i], window.CountTokens(strings.Join(fields[sp[0]:sp[1]], " ")))
+				}
+			}
+		}
 		for limit := 40; ; limit += limit / 4 {
 			n := 0
 			grouped := make([][][2]int, len(hits))
 			for i := range hits {
 				if want[i] {
-					grouped[i] = group(spans[i], limit)
+					grouped[i] = group(i, limit)
 					n += len(grouped[i])
 				}
 			}
@@ -447,7 +479,7 @@ func applySentences(ctx context.Context, query string, hits []retrieval.Hit, wor
 		}
 		fields := strings.Fields(hits[i].Text)
 		if len(texts)+len(spans[i]) > maxSentences {
-			continue // only when one passage alone has more words than limit allows
+			continue // it does not fit, joined as far as the window allows
 		}
 		reads[i] = &read{fields: fields, spans: spans[i], from: len(texts), best: -1, bestCos: math.Inf(-1)}
 		for _, sp := range spans[i] {

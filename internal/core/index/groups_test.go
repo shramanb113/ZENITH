@@ -228,3 +228,14 @@ func TestSearch_GroupRescore(t *testing.T) {
 		}
 	}
 }
+
+// Stored groups are the engine's own: a caller may reuse its buffer.
+func TestGroups_StoredCopy(t *testing.T) {
+	e := diffEngine()
+	defer e.Close()
+	g := testGroups(t, e, "copy", 2)
+	want := slices.Clone(g)
+	addGrouped(t, e, "a", "kubernetes cluster search", g)
+	clear(g)
+	checkGroups(t, "after the caller reused its slice", e, map[string][]uint16{"a": want})
+}

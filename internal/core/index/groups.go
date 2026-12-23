@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -92,19 +91,32 @@ func (e *Engine) GroupsOf(originalID string) []uint16 {
 	return append([]uint16(nil), e.groupsOf(internalDocID(originalID))...)
 }
 
+// LacksGroups reports whether the document originalID has a vector and text of
+// two or more sentence groups, but no group vectors this build can use.
+func (e *Engine) LacksGroups(originalID string) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	id := internalDocID(originalID)
+	if e.vecOf(id) == nil || len(e.groupsOf(id)) > 0 {
+		return false
+	}
+	text, ok := e.textOf(id)
+	return ok && retrieval.SentenceGroups(text) != nil
+}
+
 // maxGroupFailures is how many batches in a row may fail before AttachGroups
 // gives up, so that a model that has gone away is not asked for every batch.
 const maxGroupFailures = 3
 
 // AttachGroups embeds the sentence groups of every document that has a vector
 // and sets its Groups. A document whose groups cannot all be embedded gets
-// none and is searched by its own vector alone: the failure is logged, never
-// returned. Nothing is indexed, and Engine.mu is not taken.
+// none and is searched by its own vector alone: those documents are returned,
+// with the last error, for the caller to report. Nothing is indexed, and Engine.mu is not taken.
 //
 // The texts are embedded in batches ordered by length and content, so that a
 // model whose output depends on its batch builds the same index every time.
 // The vectors stay out of the embedding caches (see EmbedScratch).
-func (e *Engine) AttachGroups(ctx context.Context, docs []*BatchDoc) {
+func (e *Engine) AttachGroups(ctx context.Context, docs []*BatchDoc) (missing []*BatchDoc, err error) {
 	type piece struct {
 		text       string
 		doc, group int
@@ -131,10 +143,10 @@ func (e *Engine) AttachGroups(ctx context.Context, docs []*BatchDoc) {
 		for i, p := range batch {
 			texts[i] = p.text
 		}
-		out, err := e.EmbedScratch(ctx, texts)
-		if err != nil {
+		out, eerr := e.EmbedScratch(ctx, texts)
+		if eerr != nil {
 			failures++
-			slog.Warn("index: sentence-group embedding failed; those passages are searched whole", "error", err)
+			err = eerr
 			continue
 		}
 		failures = 0
@@ -147,7 +159,11 @@ func (e *Engine) AttachGroups(ctx context.Context, docs []*BatchDoc) {
 		if g := EncodeGroups(vecs[i]); len(g) == len(vecs[i])*len(d.Vector) {
 			d.Groups = g
 		}
+		if len(vecs[i]) > 0 && len(d.Groups) == 0 {
+			missing = append(missing, d)
+		}
 	}
+	return missing, err
 }
 
 // groupCandidates is how many of the vector pass's best documents the second

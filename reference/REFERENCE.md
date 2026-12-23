@@ -245,6 +245,10 @@ Passages carry these attributes: `source`; `_start`, `_end`, `_line`, `_line_end
 
 **Re-indexing an older index.** Documents added before passages existed were embedded from their beginning only. `zenith index` re-indexes files once by itself, and `zenith doctor` reports what is left. Library, MCP and HTTP users add those documents again; `DB.StaleLayout(sample)` counts them.
 
+The same applies to sentence vectors: `StaleLayout` also counts documents that should have them and have none (added by an earlier release, with `WithoutSentenceVectors()`, or while the model was failing), `DB.LacksSentenceVectors(id)` answers it for one document or file, and `zenith index` indexes such files again even when they are unchanged. Neither reports anything when the database is opened with `WithoutSentenceVectors()`.
+
+**Downgrading.** After a crash, open the index once with the new release and close it before going back to an earlier one; otherwise the attributes of unflushed documents are lost.
+
 ---
 
 ## How Embedding Works

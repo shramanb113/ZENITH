@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1023,7 +1024,7 @@ func (e *Engine) applyInternal(ctx context.Context, d BatchDoc) error {
 		docVecStore[internalID] = VectorEntry{
 			Vector:    FloatsToFloat16(docVec),
 			Magnitude: ranking.Magnitude(docVec),
-			Groups:    usableGroups(d.Groups, len(docVec)),
+			Groups:    slices.Clone(usableGroups(d.Groups, len(docVec))),
 		}
 		e.annInsertLocked(internalID, docVec, docVecStore[internalID].Vector)
 	} else {

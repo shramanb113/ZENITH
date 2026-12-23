@@ -51,6 +51,12 @@ first, then the live journal, on top of the last committed manifest; replaying a
 document that already is in a segment is harmless (adding is idempotent, and a
 later delete in the journal still wins).
 
+> **Release note (downgrading).** After a crash, open the index once with this
+> release, and close it, before going back to an earlier one. Otherwise the
+> earlier release loses the attributes of the documents that had not been flushed
+> yet, and filtering by them no longer finds those documents (negative filters
+> such as `Not(Eq(...))` then include them).
+
 A put record carries the document's text, vector and attributes, so replay never
 calls the embedding model. When the document has sentence-group vectors they
 follow as a trailer (`'G'`, grouping version, u32 count, count × u16 float16
