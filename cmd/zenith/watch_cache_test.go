@@ -37,6 +37,7 @@ func TestWatchHashCache_ForgetsWhatTheWatcherRemoves(t *testing.T) {
 	defer w.Close()
 	registerFileIndexers(w, dbFileIndexer{db: db, log: alog})
 	useHashCache(w, hashes)
+	w.SetOnFileError(func(path string, err error) { t.Logf("could not index %s: %v", path, err) })
 	if err := w.IndexDir(context.Background(), docs); err != nil {
 		t.Fatal(err)
 	}
