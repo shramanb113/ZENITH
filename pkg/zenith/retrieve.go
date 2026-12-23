@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
+	"sort"
 	"strings"
 
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/index"
-	"github.com/shramanb113/ZENITH/internal/core/relevance"
 	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 )
 
@@ -28,20 +28,9 @@ const (
 	defaultMinRelevance  = 0.3 // the absolute bar, used when the relative floor is off
 	defaultRelativeFloor = 0.3
 	defaultEmptyBelow    = 0.05
-)
-
-// defaultSentenceRelevance and defaultSentenceTrim are what a zero
-// RetrieveOptions.SentenceRelevance and SentenceTrim mean; negative is off.
-const (
-	defaultSentenceRelevance = -1
-	defaultSentenceTrim      = -1
-)
-
-const (
-	// maxSentenceWords is the longest piece judged as one sentence.
-	maxSentenceWords = 40
-	// maxSentences bounds the sentences one Retrieve embeds.
-	maxSentences = 64
+	defaultFloorFrom     = 0.3 // the old absolute bar: below it relevance is not evidence
+	defaultSentenceTrim  = 10
+	defaultMaxSentences  = 256 // the smallest of 64, 128, 256 that kept 7 of 9 on both long-fact sets
 )
 
 // RetrieveOptions tunes Retrieve. The zero value is usable.
@@ -88,23 +77,43 @@ type RetrieveOptions struct {
 	// default, 1; a negative value is unlimited. It applies to the Candidates
 	// hits, so it does not by itself bring in other sources.
 	MaxPerSource int
-	// SentenceRelevance is experimental. One vector for a whole passage dilutes
-	// a single fact in it: N > 0 also judges, sentence by sentence, those of the
-	// first N candidates that are below the floor, and a passage takes its best
-	// sentence's Relevance when that is higher. 0 means the default, off; a
-	// negative value is always off.
-	SentenceRelevance int
-	// SentenceTrim is experimental. N > 0 cuts those of the first N candidates
-	// that are longer than PassageWords around the sentence closest in meaning
-	// to the query, instead of around the query's words. 0 means the default,
-	// off; a negative value is always off.
-	//
-	// The two share one embedding call of at most 64 sentences, spent on
-	// SentenceRelevance first, so in a long list not every candidate is read.
-	// Neither has an effect without an embedding model. The sentences are
-	// embedded without the database lock; a passage that is written to or
-	// deleted meanwhile is left out of the result.
+	// FloorFrom: with an embedding model, the relative floor drops
+	// candidates only when the best candidate's Relevance is at least
+	// FloorFrom. Below that no candidate's Relevance is evidence enough to drop
+	// another (for a paraphrased question about one sentence in a long passage
+	// it measures a few shared common words), so all are kept in ranked order.
+	// EmptyBelow still applies. It also overrides a RelativeFloor the caller
+	// set. Without a model Relevance is keyword coverage, which is evidence,
+	// and FloorFrom is not applied. 0 means the default, 0.3; a negative value
+	// applies the floor always.
+	FloorFrom float64
+	// SentenceTrim reads the candidate passages of the first N sources (after
+	// the floor) sentence by sentence, when a source is longer than
+	// PassageWords or has several passages: each long passage is cut around
+	// its sentence closest in meaning to the query instead of around the
+	// query's words (which a paraphrased question does not share), and the
+	// passage holding the source's best sentence is the one MaxPerSource
+	// keeps. 0 means the default, 10; a negative value is off.
 	SentenceTrim int
+	// SentenceRank reorders the first N candidates (after the floor) by their
+	// best sentence's similarity to the query instead of by the search's rank,
+	// so that one sentence about the question inside a long passage on other
+	// things counts as much as a short passage about it. Only candidates read
+	// whole within MaxSentences are reordered, the rest keep their place after
+	// them. It is skipped when the database has a reranker, whose order it
+	// would otherwise replace. The default, 0, is off, as is a negative value:
+	// the group vectors stored with each passage (WithoutSentenceVectors) do
+	// this work without reading passages at search time. An index built without
+	// them can set it, at the cost of embedding sentences in every call.
+	SentenceRank int
+	// MaxSentences bounds how many pieces SentenceRank and SentenceTrim embed
+	// for one Retrieve. When the passages they read hold more sentences,
+	// neighbouring sentences are joined into longer pieces so that all of them
+	// are still read. The pieces are embedded in one batch, after the database lock is released, without
+	// touching the embedding caches. If that embedding fails nothing is
+	// reordered or cut by sentence. 0 means the default, 256. Without an
+	// embedding model SentenceTrim and SentenceRank have no effect.
+	MaxSentences int
 }
 
 // Retrieve searches like Search, then turns the hits into prompt material:
@@ -114,6 +123,12 @@ type RetrieveOptions struct {
 // parent document as the citation's Source. SearchOptions (filters, weights)
 // apply as for Search; Limit does not (Candidates and the budget bound the
 // output). Finding nothing is an empty context, not an error.
+//
+// Unlike Search, Retrieve also ranks a passage by the best of its sentence
+// groups, when their vectors are stored (see WithoutSentenceVectors): the
+// leading 300 passages by vector similarity are rescored. Relevance, and so
+// MinRelevance, RelativeFloor, EmptyBelow and FloorFrom, still judge the whole
+// passage.
 func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, opts ...SearchOption) (pc PromptContext, err error) {
 	if db == nil {
 		return PromptContext{}, errors.New("zenith: Retrieve called on nil DB")
@@ -138,6 +153,9 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	// Written as "not inside" so that NaN is refused too.
 	if !(ro.RelativeFloor <= 1) {
 		return PromptContext{}, fmt.Errorf("%w: RelativeFloor must be at most 1, got %v", ErrInvalidOption, ro.RelativeFloor)
+	}
+	if !(ro.FloorFrom <= 1) {
+		return PromptContext{}, fmt.Errorf("%w: FloorFrom must be at most 1, got %v", ErrInvalidOption, ro.FloorFrom)
 	}
 	if !(ro.EmptyBelow <= 1) {
 		return PromptContext{}, fmt.Errorf("%w: EmptyBelow must be at most 1, got %v", ErrInvalidOption, ro.EmptyBelow)
@@ -169,12 +187,14 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	if ro.MaxPerSource == 0 {
 		ro.MaxPerSource = defaultMaxPerSource
 	}
-
-	if ro.SentenceRelevance == 0 {
-		ro.SentenceRelevance = defaultSentenceRelevance
+	if ro.FloorFrom == 0 {
+		ro.FloorFrom = defaultFloorFrom
 	}
 	if ro.SentenceTrim == 0 {
 		ro.SentenceTrim = defaultSentenceTrim
+	}
+	if ro.MaxSentences <= 0 {
+		ro.MaxSentences = defaultMaxSentences
 	}
 
 	so := &searchOptions{limit: db.opts.limit}
@@ -185,217 +205,22 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		return PromptContext{}, so.err
 	}
 
-	found, err := db.candidates(ctx, query, so, ro)
+	ctx, err = db.remoteVectors(ctx, query, ro.MinRelevance > 0)
 	if err != nil {
 		return PromptContext{}, err
 	}
-	// floorFor is the relevance a candidate needs, and the best one any has.
-	floorFor := func() (floor, best float64) {
-		for _, c := range found.list {
-			best = max(best, c.relevance)
-		}
-		if ro.RelativeFloor > 0 {
-			return ro.RelativeFloor * best, best
-		}
-		return ro.MinRelevance, best
-	}
-	if (ro.SentenceRelevance > 0 || ro.SentenceTrim > 0) && db.semantic {
-		floor, _ := floorFor()
-		if err := db.judgeSentences(ctx, query, &found, floor, ro); err != nil {
-			return PromptContext{}, err
-		}
-	}
-	floor, best := floorFor()
-	if ro.RelativeFloor > 0 && best < ro.EmptyBelow {
-		found.list = nil
-	}
 
-	hits := make([]retrieval.Hit, 0, len(found.list))
-	for _, c := range found.list {
-		if found.judged && c.relevance < floor {
-			continue
-		}
-		parent, _ := parseChunkID(c.id)
-		if ref, ok := fileChunk(c.id, c.attrs); ok {
-			parent = ref.Doc
-		}
-		hits = append(hits, retrieval.Hit{
-			ID:     c.id,
-			Text:   cutPassage(c.text, query, c.sentence, ro.PassageWords),
-			Source: parent,
-			Score:  c.score,
-			Attrs:  index.AttrsToAny(c.attrs),
-		})
+	hits, err := db.candidateHits(ctx, query, so, ro)
+	if err != nil {
+		return PromptContext{}, err
 	}
-
+	if hits, err = db.sentenceStep(ctx, query, hits, ro); err != nil {
+		return PromptContext{}, err
+	}
 	hits = retrieval.CapPerSource(hits, ro.MaxPerSource)
 	hits = retrieval.DropNearDuplicates(hits, ro.DuplicateThreshold, nil)
 	hits = retrieval.Diversify(hits, len(hits), ro.Diversity, nil)
 	return retrieval.Assemble(hits, retrieval.Budget{MaxTokens: ro.MaxTokens, Count: ro.CountTokens}), nil
-}
-
-// candidate is one search hit of Retrieve, copied out of the index.
-type candidate struct {
-	id, text  string
-	attrs     index.Attrs
-	score     float64
-	relevance float64
-	lex       relevance.Lexical
-	explained bool   // lex holds the engine's evidence
-	sentence  string // the sentence to cut the passage around; "" for none
-}
-
-type candidateList struct {
-	list   []candidate
-	judged bool // there is a floor, and relevance is set
-	noise  relevance.Noise
-}
-
-// candidates searches and copies out what Retrieve needs of each hit, so that
-// nothing later has to hold the database lock while it works.
-func (db *DB) candidates(ctx context.Context, query string, so *searchOptions, ro RetrieveOptions) (out candidateList, err error) {
-	db.mu.RLock()
-	defer db.mu.RUnlock()
-	if db.closed.Load() {
-		return out, ErrClosed
-	}
-
-	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), so.rankingWeights(query))
-	if err != nil {
-		return out, fmt.Errorf("zenith: %w", err)
-	}
-	raw = db.rerank(ctx, query, so.weights, raw)
-	if so.byDocument {
-		raw = expandGroups(raw, ro.MaxPerSource, ro.Candidates)
-	}
-	if len(raw) > ro.Candidates {
-		raw = raw[:ro.Candidates]
-	}
-
-	var lex map[string]relevance.Lexical
-	var cos map[string]float64
-	out.judged = (ro.MinRelevance > 0 || ro.RelativeFloor > 0) && len(raw) > 0
-	if out.judged {
-		ids := make([]string, len(raw))
-		for i, r := range raw {
-			ids[i] = r.ID
-		}
-		if lex, cos, err = db.passageEvidence(ctx, query, so.indexFilter(), ids); err != nil {
-			return out, err
-		}
-		out.noise = db.noiseFloor(ctx)
-	}
-
-	out.list = make([]candidate, 0, len(raw))
-	for _, r := range raw {
-		text, ok := db.engine.GetText(r.ID)
-		if !ok {
-			continue
-		}
-		c := candidate{id: r.ID, text: text, attrs: db.engine.GetAttrs(r.ID), score: r.Score}
-		if c.lex, c.explained = lex[r.ID]; c.explained {
-			c.relevance = relevance.Confidence(out.noise, cos[r.ID], c.lex)
-		}
-		out.list = append(out.list, c)
-	}
-	return out, ctx.Err()
-}
-
-// judgeSentences looks inside the leading candidates, embedding their sentences
-// in one call. First come those that SentenceRelevance can lift over floor,
-// each judged with its passage's own keyword evidence; what is left of
-// maxSentences goes to those that SentenceTrim has to cut. It holds db.mu only
-// after the embedding, to drop candidates that changed during it.
-func (db *DB) judgeSentences(ctx context.Context, query string, found *candidateList, floor float64, ro RetrieveOptions) error {
-	type span struct {
-		at       int // index in found.list
-		from, to int // its sentences in all
-		whole    bool
-		lift     bool
-	}
-	var all []string
-	var spans []span
-	below := func(c candidate) bool { return found.judged && c.relevance < floor }
-	long := func(c candidate) bool { return ro.PassageWords > 0 && len(strings.Fields(c.text)) > ro.PassageWords }
-
-	for i, c := range found.list[:max(0, min(ro.SentenceRelevance, len(found.list)))] {
-		if !below(c) || len(all) == maxSentences {
-			continue
-		}
-		ss := retrieval.Sentences(c.text, maxSentenceWords)
-		n := min(len(ss), maxSentences-len(all))
-		spans = append(spans, span{at: i, from: len(all), to: len(all) + n, whole: n == len(ss), lift: true})
-		all = append(all, ss[:n]...)
-	}
-	for i, c := range found.list[:max(0, min(ro.SentenceTrim, len(found.list)))] {
-		// A passage below the floor is not returned, unless it was lifted and
-		// so has been read already.
-		if below(c) || !long(c) {
-			continue
-		}
-		// A partly read passage cannot be cut by its best sentence.
-		if ss := retrieval.Sentences(c.text, maxSentenceWords); len(ss) <= maxSentences-len(all) {
-			spans = append(spans, span{at: i, from: len(all), to: len(all) + len(ss), whole: true})
-			all = append(all, ss...)
-		}
-	}
-	if len(all) == 0 {
-		return ctx.Err()
-	}
-
-	// Lock order, as in Close: embedding before mu.
-	db.embedding.RLock()
-	defer db.embedding.RUnlock()
-	if db.closed.Load() {
-		return ErrClosed
-	}
-	cos := db.engine.Similarities(ctx, query, all)
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	for _, s := range spans {
-		c := &found.list[s.at]
-		best := -1
-		for i := s.from; i < s.to; i++ {
-			// NaN, a sentence that could not be embedded, is never chosen.
-			if !math.IsNaN(cos[i]) && (best < 0 || cos[i] > cos[best]) {
-				best = i
-			}
-		}
-		if best < 0 {
-			continue
-		}
-		if s.whole && s.at < ro.SentenceTrim && long(*c) {
-			c.sentence = all[best]
-		}
-		if s.lift && c.explained {
-			c.relevance = max(c.relevance, relevance.Confidence(found.noise, cos[best], c.lex))
-		}
-	}
-
-	db.mu.RLock()
-	defer db.mu.RUnlock()
-	if db.closed.Load() {
-		return ErrClosed
-	}
-	found.list = slices.DeleteFunc(found.list, func(c candidate) bool {
-		text, ok := db.engine.GetText(c.id)
-		// Compared as printed, so that a NaN attribute equals itself.
-		return !ok || text != c.text || fmt.Sprint(db.engine.GetAttrs(c.id)) != fmt.Sprint(c.attrs)
-	})
-	return nil
-}
-
-// cutPassage cuts text to at most words words: around sentence when it is given
-// and text holds it, otherwise around the query's words.
-func cutPassage(text, query, sentence string, words int) string {
-	if sentence != "" {
-		if p := retrieval.PassageAround(text, sentence, words); p != "" {
-			return p
-		}
-	}
-	return retrieval.BestPassage(text, query, words)
 }
 
 // Count returns how many documents are currently indexed.
@@ -412,4 +237,358 @@ func (db *DB) Count() (n int) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	return db.documentCount()
+}
+
+// candidateHits searches and returns Retrieve's candidates after the floor,
+// with their whole texts copied out, so that nothing after it holds db.mu.
+func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions, ro RetrieveOptions) ([]retrieval.Hit, error) {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	if db.closed.Load() {
+		return nil, ErrClosed
+	}
+
+	weights := so.rankingWeights(query)
+	weights.SentenceGroups = !db.opts.noSentenceVectors
+	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), weights)
+	if err != nil {
+		return nil, fmt.Errorf("zenith: %w", err)
+	}
+	raw = db.rerank(ctx, query, so.weights, raw)
+	if so.byDocument {
+		raw = expandGroups(raw, ro.MaxPerSource, ro.Candidates)
+	}
+	if len(raw) > ro.Candidates {
+		raw = raw[:ro.Candidates]
+	}
+
+	var rel map[string]float64
+	if (ro.MinRelevance > 0 || ro.RelativeFloor > 0) && len(raw) > 0 {
+		ids := make([]string, len(raw))
+		for i, r := range raw {
+			ids[i] = r.ID
+		}
+		if rel, err = db.passageRelevance(ctx, query, so.indexFilter(), ids); err != nil {
+			return nil, err
+		}
+	}
+
+	floor := ro.MinRelevance
+	if ro.RelativeFloor > 0 {
+		best := 0.0
+		for _, r := range raw {
+			best = max(best, rel[r.ID])
+		}
+		if best < ro.EmptyBelow {
+			raw = nil
+		}
+		floor = ro.RelativeFloor * best
+		if db.semantic && best < ro.FloorFrom {
+			floor = 0
+		}
+	}
+
+	hits := make([]retrieval.Hit, 0, len(raw))
+	for _, r := range raw {
+		if rel != nil && rel[r.ID] < floor {
+			continue
+		}
+		text, ok := db.engine.GetText(r.ID)
+		if !ok {
+			continue
+		}
+		parent, _ := parseChunkID(r.ID)
+		attrs := db.engine.GetAttrs(r.ID)
+		if ref, ok := fileChunk(r.ID, attrs); ok {
+			parent = ref.Doc
+		}
+		hits = append(hits, retrieval.Hit{
+			ID:     r.ID,
+			Text:   text,
+			Source: parent,
+			Score:  r.Score,
+			Attrs:  index.AttrsToAny(attrs),
+		})
+	}
+	return hits, nil
+}
+
+// sentenceStep cuts every hit to ro.PassageWords and, with a model, applies
+// SentenceTrim and SentenceRank. It runs without db.mu, holding only
+// db.embedding so that Close cannot take the model away meanwhile; Close
+// cancels its calls to a remote model (see useRemote).
+func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.Hit, ro RetrieveOptions) (_ []retrieval.Hit, err error) {
+	rank := ro.SentenceRank
+	if db.reranker != nil {
+		rank = -1 // the reranker's order stands
+	}
+	if !db.semantic || (rank <= 0 && ro.SentenceTrim <= 0) {
+		return cutByWords(hits, query, ro.PassageWords), nil
+	}
+	if db.remote {
+		caller := ctx
+		var done func()
+		ctx, done = db.useRemote(ctx)
+		defer done()
+		defer func() { err = db.closedDuring(caller, err) }()
+	} else {
+		db.embedding.RLock()
+		defer db.embedding.RUnlock()
+	}
+	if db.closed.Load() {
+		return nil, ErrClosed
+	}
+	embed := func(ctx context.Context, texts []string) ([]float32, [][]float32, error) {
+		q := db.engine.EmbedQueryText(ctx, query)
+		if len(q) == 0 {
+			return nil, nil, errors.New("zenith: query embedding failed")
+		}
+		vecs, err := db.engine.EmbedScratch(ctx, texts)
+		return q, vecs, err
+	}
+	return applySentences(ctx, query, hits, ro.PassageWords, ro.SentenceTrim, rank, ro.MaxSentences, db.window, embed)
+}
+
+// cutByWords cuts every hit around the query's words.
+func cutByWords(hits []retrieval.Hit, query string, words int) []retrieval.Hit {
+	for i := range hits {
+		hits[i].Text = retrieval.BestPassage(hits[i].Text, query, words)
+	}
+	return hits
+}
+
+// sentenceEmbedder returns the query's vector and one vector per text, all
+// in one call, or an error.
+type sentenceEmbedder func(ctx context.Context, texts []string) ([]float32, [][]float32, error)
+
+// applySentences reads hits sentence by sentence: the leading rank hits, and
+// every passage of the first trim sources that are long or have several
+// passages. It embeds at most maxSentences pieces: when the passages hold more
+// sentences than that, neighbouring sentences are joined into pieces of up to
+// a few dozen words, as few as needed, so every wanted passage is still read.
+// Joined sentences stay within what window says the model reads (nil: no
+// bound); a passage that then does not fit under the cap is left unread.
+//
+//   - trim > 0: a long passage of those sources is cut around its sentence
+//     closest to the query, and the passage holding a source's best sentence
+//     takes the place of the source's best-ranked passage.
+//   - rank > 0: the leading hits that were read are reordered by their best
+//     sentence; the rest keep their places after them.
+//
+// Every hit not cut by sentence is cut around the query's words. If the
+// embedding fails or returns a bad vector, nothing is reordered or cut by
+// sentence; if ctx is done, its error is returned.
+func applySentences(ctx context.Context, query string, hits []retrieval.Hit, words, trim, rank, maxSentences int, window embedding.TokenCounter, embed sentenceEmbedder) ([]retrieval.Hit, error) {
+	type read struct {
+		fields  []string
+		spans   [][2]int
+		from    int // its first sentence in texts
+		best    int // its best sentence in spans
+		bestCos float64
+	}
+	reads := make([]*read, len(hits)) // by position in hits; nil = not read
+	var texts []string
+	// Which hits to read: the leading rank hits, then every passage of the
+	// first trim sources that are long or have several passages.
+	want := make([]bool, len(hits))
+	ranked := min(len(hits), max(rank, 0)) // hits[:ranked] are reordered
+	for i := 0; i < ranked; i++ {
+		want[i] = true
+	}
+	trimmed := map[string]bool{} // sources SentenceTrim reads
+	if trim > 0 && words > 0 {
+		bySource := map[string][]int{}
+		var order []string
+		for i, h := range hits {
+			if _, ok := bySource[h.Source]; !ok {
+				order = append(order, h.Source)
+			}
+			bySource[h.Source] = append(bySource[h.Source], i)
+		}
+		for _, src := range order[:min(len(order), trim)] {
+			at := bySource[src]
+			if len(at) == 1 && len(strings.Fields(hits[at[0]].Text)) <= words {
+				continue
+			}
+			trimmed[src] = true
+			for _, i := range at {
+				want[i] = true
+			}
+		}
+	}
+	// Sentences are joined into pieces of up to limit words so that all the
+	// wanted passages fit in maxSentences pieces: one sentence each when they
+	// fit, a few sentences each when they do not.
+	spans := make([][][2]int, len(hits))
+	total := 0
+	for i := range hits {
+		if want[i] {
+			spans[i] = retrieval.SentenceSpans(hits[i].Text)
+			total += len(spans[i])
+		}
+	}
+	// tokens[i][k] is the size of sentence k of hit i, as the model counts it.
+	tokens := make([][]int, len(hits))
+	group := func(i, limit int) [][2]int {
+		var out [][2]int
+		size := 0 // of the last piece
+		for k, sp := range spans[i] {
+			t := 0
+			if window != nil {
+				t = tokens[i][k]
+			}
+			if n := len(out); n > 0 && sp[1]-out[n-1][0] <= limit && (window == nil || size+t <= window.TokenBudget()) {
+				out[n-1][1] = sp[1]
+				size += t
+			} else {
+				out = append(out, sp)
+				size = t
+			}
+		}
+		return out
+	}
+	if total > maxSentences {
+		if window != nil {
+			for i := range hits {
+				if !want[i] {
+					continue
+				}
+				fields := strings.Fields(hits[i].Text)
+				for _, sp := range spans[i] {
+					tokens[i] = append(tokens[i], window.CountTokens(strings.Join(fields[sp[0]:sp[1]], " ")))
+				}
+			}
+		}
+		for limit := 40; ; limit += limit / 4 {
+			n := 0
+			grouped := make([][][2]int, len(hits))
+			for i := range hits {
+				if want[i] {
+					grouped[i] = group(i, limit)
+					n += len(grouped[i])
+				}
+			}
+			if n <= maxSentences || limit > 1<<20 {
+				spans = grouped
+				break
+			}
+		}
+	}
+	for i := range hits {
+		if !want[i] || len(spans[i]) == 0 {
+			continue
+		}
+		fields := strings.Fields(hits[i].Text)
+		if len(texts)+len(spans[i]) > maxSentences {
+			continue // it does not fit, joined as far as the window allows
+		}
+		reads[i] = &read{fields: fields, spans: spans[i], from: len(texts), best: -1, bestCos: math.Inf(-1)}
+		for _, sp := range spans[i] {
+			texts = append(texts, strings.Join(fields[sp[0]:sp[1]], " "))
+		}
+	}
+	// A rank hit that could not be read ends the reordered prefix; a trim
+	// source with an unread passage is not trimmed.
+	for i := 0; i < ranked; i++ {
+		if reads[i] == nil {
+			ranked = i
+			break
+		}
+	}
+	for i, h := range hits {
+		if trimmed[h.Source] && reads[i] == nil {
+			delete(trimmed, h.Source)
+		}
+	}
+	if len(texts) == 0 {
+		return cutByWords(hits, query, words), ctx.Err()
+	}
+	q, vecs, err := embed(ctx, texts)
+	if cerr := ctx.Err(); cerr != nil {
+		return nil, cerr
+	}
+	if err != nil || len(vecs) != len(texts) {
+		return cutByWords(hits, query, words), nil
+	}
+	for _, r := range reads {
+		if r == nil {
+			continue
+		}
+		for k := range r.spans {
+			c := cosine(q, vecs[r.from+k])
+			if math.IsInf(c, -1) || math.IsNaN(c) {
+				return cutByWords(hits, query, words), nil
+			}
+			if c > r.bestCos {
+				r.best, r.bestCos = k, c
+			}
+		}
+	}
+
+	for i, r := range reads {
+		if r != nil && trimmed[hits[i].Source] && words > 0 && len(r.fields) > words {
+			hits[i].Text = retrieval.WindowAround(r.fields, r.spans[r.best], words)
+		} else {
+			hits[i].Text = retrieval.BestPassage(hits[i].Text, query, words)
+		}
+	}
+	// SentenceTrim: a source's best sentence moves to its first place.
+	if len(trimmed) > 0 {
+		first, bestAt := map[string]int{}, map[string]int{}
+		for i, r := range reads {
+			src := hits[i].Source
+			if r == nil || !trimmed[src] {
+				continue
+			}
+			if _, ok := first[src]; !ok {
+				first[src], bestAt[src] = i, i
+			} else if r.bestCos > reads[bestAt[src]].bestCos {
+				bestAt[src] = i
+			}
+		}
+		for src, f := range first {
+			if b := bestAt[src]; b != f {
+				hits[f], hits[b] = hits[b], hits[f]
+				reads[f], reads[b] = reads[b], reads[f]
+			}
+		}
+	}
+	// SentenceRank: the leading hits by their best sentence. A swap above can
+	// only move a read hit into the prefix, so every prefix hit is read.
+	if ranked > 1 {
+		idx := make([]int, ranked)
+		for i := range idx {
+			idx[i] = i
+		}
+		key := func(i int) float64 {
+			if reads[i] == nil {
+				return math.Inf(-1)
+			}
+			return reads[i].bestCos
+		}
+		sort.SliceStable(idx, func(a, b int) bool { return key(idx[a]) > key(idx[b]) })
+		lead := make([]retrieval.Hit, ranked)
+		for k, i := range idx {
+			lead[k] = hits[i]
+		}
+		copy(hits, lead)
+	}
+	return hits, nil
+}
+
+// cosine is the cosine of a and b; NaN-free: an empty or zero vector gives -Inf.
+func cosine(a, b []float32) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return math.Inf(-1)
+	}
+	var d, na, nb float64
+	for i := range a {
+		d += float64(a[i]) * float64(b[i])
+		na += float64(a[i]) * float64(a[i])
+		nb += float64(b[i]) * float64(b[i])
+	}
+	if na == 0 || nb == 0 {
+		return math.Inf(-1)
+	}
+	return d / math.Sqrt(na*nb)
 }

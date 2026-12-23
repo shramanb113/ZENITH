@@ -88,11 +88,18 @@ moment of a kill are still lost, same as any other crash-safe system.`,
 
 		printHeader("serve", addr)
 
-		if cliFlags.model == "" {
+		if cliFlags.model == "" && !isRemoteKind(cliFlags.embedder) {
 			cliFlags.model = modelFromIndex(cliFlags.dbPath)
 		}
+		if err := preflightEmbedder(context.Background()); err != nil {
+			return err
+		}
 		alog := activitylog.Open()
-		emb, _ := resolveEmbedder(alog)
+		emb, _, err := resolveEmbedder(alog)
+		if err != nil {
+			alog.Close()
+			return err
+		}
 
 		// Pebble's only job here is the embedding cache; documents are made
 		// durable by the library's own write-ahead log.
@@ -228,6 +235,9 @@ func runHTTP(addr string) error {
 	if err != nil {
 		return err
 	}
+	if err := preflightEmbedder(context.Background()); err != nil {
+		return err
+	}
 
 	synHash := ""
 	if serveFlags.synonyms != "" {
@@ -322,6 +332,9 @@ func runHTTP(addr string) error {
 // An explicitly requested --model that cannot load is a hard error — it must never
 // silently degrade to a different model (same rule as localEmbedderOrFallback).
 func sidecarEmbedder(kind, model string) (zenith.Embedder, string, error) {
+	if err := checkRemoteFlags(kind); err != nil {
+		return nil, "", err
+	}
 	switch kind {
 	case "deterministic":
 		if model != "" {
@@ -343,8 +356,17 @@ func sidecarEmbedder(kind, model string) (zenith.Embedder, string, error) {
 			return cached, le.Spec().ID, nil
 		}
 		return metrics.InstrumentEmbedder(le), le.Spec().ID, nil
+	case embedding.ProviderOllama, embedding.ProviderAPI:
+		r, err := remoteEmbedder(kind, model)
+		if err != nil {
+			return nil, "", err
+		}
+		cached, err := embedding.NewCachingEmbedder(metrics.InstrumentEmbedder(r), 10_000)
+		if err != nil {
+			return nil, "", err
+		}
+		return cached, r.Name(), nil
 	default:
-		slog.Warn("embedder not supported in HTTP mode; using BM25 + fuzzy only", "embedder", kind)
-		return nil, "none", nil
+		return nil, "", fmt.Errorf("unknown --embedder %q (want auto, local, ollama, api or deterministic)", kind)
 	}
 }

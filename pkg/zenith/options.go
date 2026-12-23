@@ -12,6 +12,7 @@ import (
 type options struct {
 	readOnly bool
 	embedder           Embedder
+	remote             *remoteModel // WithOllama / WithAPIEmbedder
 	bm25Only           bool
 	requireSemantic    bool
 	cacheSize          int
@@ -19,6 +20,7 @@ type options struct {
 	limit              int
 	checkpointInterval time.Duration
 	noWordVectors      bool
+	noSentenceVectors  bool
 	memoryLimitBytes   int64
 	annMinDocs         int    // -1 = engine default
 	model              string // registered embedding model id; "" = the bundled one
@@ -186,6 +188,24 @@ func Limit(n int) SearchOption {
 		if n > 0 {
 			o.limit = n
 		}
+	}
+}
+
+// WithoutSentenceVectors stops sentence vectors from being made for what is
+// added while the database is open with it, and makes Retrieve and StaleLayout
+// ignore them. Vectors an index already holds stay on disk: replaying the log
+// and compaction keep them, and they are used again when the database is opened
+// without this option.
+//
+// By default each passage of two or more sentence groups (about 40 words each)
+// gets a vector per group beside its own, so that Retrieve finds a fact in one
+// sentence of a passage on other things. That makes adding slower and the index
+// several times larger. Without an embedding model there are no vectors either
+// way.
+func WithoutSentenceVectors() Option {
+	return func(o *options) error {
+		o.noSentenceVectors = true
+		return nil
 	}
 }
 

@@ -8,7 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -39,6 +39,9 @@ type BatchDoc struct {
 	Text   string
 	Vector []float32
 	Attrs  Attrs
+	// Groups holds the vectors of the text's sentence groups (EncodeGroups);
+	// nil if none. Ignored without a document vector of the same size.
+	Groups []uint16
 }
 
 // DocumentJournal durably records document mutations before they touch the
@@ -332,7 +335,7 @@ func (e *Engine) Add(ctx context.Context, originalID string, fullText string) er
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.addInternal(ctx, originalID, fullText, docVec, nil)
+	return e.addInternal(ctx, BatchDoc{ID: originalID, Text: fullText, Vector: docVec})
 }
 
 // AddWithVector indexes a document with a pre-computed embedding.
@@ -343,9 +346,15 @@ func (e *Engine) AddWithVector(ctx context.Context, originalID string, fullText 
 // AddWithVectorAttrs is AddWithVector plus per-document metadata used by
 // SearchWithFilter. Re-adding an ID replaces its attributes (nil clears them).
 func (e *Engine) AddWithVectorAttrs(ctx context.Context, originalID string, fullText string, docVec []float32, attrs Attrs) error {
+	return e.AddDoc(ctx, BatchDoc{ID: originalID, Text: fullText, Vector: docVec, Attrs: attrs})
+}
+
+// AddDoc indexes d with the vectors it carries; nothing is embedded but, with
+// Config.WordVectors, its words.
+func (e *Engine) AddDoc(ctx context.Context, d BatchDoc) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.addInternal(ctx, originalID, fullText, docVec, attrs)
+	return e.addInternal(ctx, d)
 }
 
 // EmbedText computes an embedding for text without indexing anything. Like
@@ -361,6 +370,44 @@ func (e *Engine) EmbedText(ctx context.Context, text string) []float32 {
 	return vec
 }
 
+// EmbedQueryText embeds text as a search query (with the model's query prefix,
+// if it has one) without searching. It returns nil when embedding fails.
+func (e *Engine) EmbedQueryText(ctx context.Context, text string) []float32 {
+	vec, err := embedding.EmbedQuery(ctx, e.embedder, text)
+	if err != nil {
+		return nil
+	}
+	return vec
+}
+
+// EmbedScratch embeds texts in one batch call that bypasses every embedding
+// cache: the texts are query-time scratch (sentences of search results) whose
+// vectors must not evict document vectors or grow a persistent cache. A
+// failure, or a vector missing from the result, is an error.
+func (e *Engine) EmbedScratch(ctx context.Context, texts []string) ([][]float32, error) {
+	var emb embedding.Embedder = e.embedder
+	for {
+		b, ok := emb.(interface{ Base() embedding.Embedder })
+		if !ok {
+			break
+		}
+		emb = b.Base()
+	}
+	vecs, err := emb.EmbedBatch(ctx, texts)
+	if err != nil {
+		return nil, err
+	}
+	if len(vecs) != len(texts) {
+		return nil, fmt.Errorf("index: embedder returned %d vectors for %d texts", len(vecs), len(texts))
+	}
+	for i, v := range vecs {
+		if len(v) == 0 {
+			return nil, fmt.Errorf("index: embedder returned no vector for text %d", i)
+		}
+	}
+	return vecs, nil
+}
+
 // EmbedTexts computes one embedding per text without indexing anything,
 // using the same length-bucketed batching as AddBatch. The result aligns by
 // index with texts; a failed batch leaves the corresponding entries nil.
@@ -372,21 +419,35 @@ func (e *Engine) EmbedTexts(ctx context.Context, texts []string) [][]float32 {
 	return e.embedDocs(ctx, docs)
 }
 
-// Similarities returns the cosine of query to each text, embedding the texts
-// in one EmbedTexts call. It is NaN where either could not be embedded.
-func (e *Engine) Similarities(ctx context.Context, query string, texts []string) []float64 {
-	q := e.queryEmbeddingForExplain(ctx, query)
-	out := make([]float64, len(texts))
-	for i, v := range e.EmbedTexts(ctx, texts) {
-		var dot, qq, vv float64
-		for j := range min(len(q), len(v)) {
-			dot += float64(q[j]) * float64(v[j])
-			qq += float64(q[j]) * float64(q[j])
-			vv += float64(v[j]) * float64(v[j])
-		}
-		out[i] = dot / math.Sqrt(qq*vv) // 0/0 is NaN
+// EmbedTextsStrict is EmbedTexts for an embedder whose failures must be
+// reported: it returns one vector per text or an error. Batching is left to the
+// embedder.
+func (e *Engine) EmbedTextsStrict(ctx context.Context, texts []string) ([][]float32, error) {
+	vecs, err := e.embedder.EmbedBatch(ctx, texts)
+	if err != nil {
+		return nil, fmt.Errorf("index: embed: %w", err)
 	}
-	return out
+	if len(vecs) != len(texts) {
+		return nil, fmt.Errorf("index: embed: %w: got %d vectors for %d texts", embedding.ErrRemote, len(vecs), len(texts))
+	}
+	for _, v := range vecs {
+		if len(v) == 0 {
+			return nil, fmt.Errorf("index: embed: %w: got an empty vector", embedding.ErrRemote)
+		}
+	}
+	return vecs, nil
+}
+
+// EmbedQueryStrict embeds a search query and returns the model's error.
+func (e *Engine) EmbedQueryStrict(ctx context.Context, query string) ([]float32, error) {
+	v, err := embedding.EmbedQuery(ctx, e.embedder, query)
+	if err == nil && len(v) == 0 {
+		err = fmt.Errorf("%w: got an empty vector", embedding.ErrRemote)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("index: embed: %w", err)
+	}
+	return v, nil
 }
 
 // docEmbedBatch is the ONNX inference sweet spot measured on 12-thread
@@ -457,7 +518,9 @@ func (e *Engine) AddBatch(ctx context.Context, docs []BatchDoc) error {
 					slog.With("doc_id", docs[i].ID).Warn("Embedding failed, indexing purely lexically", "error", err)
 				}
 			}
-			if err := e.addInternal(ctx, docs[i].ID, docs[i].Text, docVec, docs[i].Attrs); err != nil {
+			d := docs[i]
+			d.Vector = docVec
+			if err := e.addInternal(ctx, d); err != nil {
 				// Documents before i are already applied to the live index.
 				// Rebuild the FST so their new terms are still resolvable
 				// even though the batch overall reports an error, instead
@@ -496,7 +559,7 @@ func (e *Engine) AddTransaction(ctx context.Context, docs []BatchDoc, txn Txn) e
 				slog.With("doc_id", d.ID).Warn("Embedding failed, indexing purely lexically", "error", err)
 			}
 		}
-		if err := txn.Put([]byte(d.ID), encodeJournalValue(d.Text, vecs[i], d.Attrs)); err != nil {
+		if err := txn.Put([]byte(d.ID), withJournalGroups(encodeJournalValue(d.Text, vecs[i], d.Attrs), d.Groups)); err != nil {
 			_ = txn.Discard()
 			return fmt.Errorf("index: txn stage put %q: %w", d.ID, err)
 		}
@@ -507,7 +570,8 @@ func (e *Engine) AddTransaction(ctx context.Context, docs []BatchDoc, txn Txn) e
 	}
 
 	for i, d := range docs {
-		if err := e.applyInternal(ctx, d.ID, d.Text, vecs[i], d.Attrs); err != nil {
+		d.Vector = vecs[i]
+		if err := e.applyInternal(ctx, d); err != nil {
 			return fmt.Errorf("index: apply after committed txn: %w", err)
 		}
 	}
@@ -834,19 +898,21 @@ func (e *Engine) CacheEnabled() bool {
 
 // addInternal journals then applies one document. Used by Add,
 // AddWithVectorAttrs, AddBatch.
-func (e *Engine) addInternal(ctx context.Context, originalID string, fullText string, preVec []float32, attrs Attrs) error {
+func (e *Engine) addInternal(ctx context.Context, d BatchDoc) error {
 	if e.journal != nil {
-		if err := e.journal.Put(ctx, []byte(originalID), encodeJournalValue(fullText, preVec, attrs)); err != nil {
+		value := withJournalGroups(encodeJournalValue(d.Text, d.Vector, d.Attrs), d.Groups)
+		if err := e.journal.Put(ctx, []byte(d.ID), value); err != nil {
 			return fmt.Errorf("index: journal write: %w", err)
 		}
 	}
-	return e.applyInternal(ctx, originalID, fullText, preVec, attrs)
+	return e.applyInternal(ctx, d)
 }
 
 // applyInternal applies one document to the in-memory delta without
 // touching the journal — used directly by AddTransaction, whose caller has
 // already durably committed the document via its own Txn.
-func (e *Engine) applyInternal(ctx context.Context, originalID string, fullText string, preVec []float32, attrs Attrs) error {
+func (e *Engine) applyInternal(ctx context.Context, d BatchDoc) error {
+	originalID, fullText, preVec, attrs := d.ID, d.Text, d.Vector, d.Attrs
 
 	tokens := e.analyzer.Analyze(fullText)
 	rawTokens := make([]string, 0, len(tokens))
@@ -858,6 +924,11 @@ func (e *Engine) applyInternal(ctx context.Context, originalID string, fullText 
 	// AddBatch all embed before calling addInternal) — this function never
 	// makes its own embedding call, so it never holds Engine.mu across one.
 	docVec := normalizeVector(preVec)
+	// A vector may arrive without the embedder having run (log replay), and a
+	// segment is written with the embedder's size: tell it that size.
+	if a, ok := e.embedder.(embedding.DimensionAdopter); ok && docVec != nil {
+		a.AdoptDimensions(len(docVec))
+	}
 
 	tempWordVectors := make(map[string]VectorEntry)
 	if e.config.WordVectors {
@@ -956,6 +1027,7 @@ func (e *Engine) applyInternal(ctx context.Context, originalID string, fullText 
 		docVecStore[internalID] = VectorEntry{
 			Vector:    FloatsToFloat16(docVec),
 			Magnitude: ranking.Magnitude(docVec),
+			Groups:    slices.Clone(usableGroups(d.Groups, len(docVec))),
 		}
 		e.annInsertLocked(internalID, docVec, docVecStore[internalID].Vector)
 	} else {
@@ -1185,17 +1257,20 @@ type explainPlan struct {
 }
 
 // queryEmbeddingForExplain embeds query for the semantic signal; a failing
-// embedder degrades to no semantic signal rather than an error.
-func (e *Engine) queryEmbeddingForExplain(ctx context.Context, query string) []float32 {
+// local embedder degrades to no semantic signal, a remote one is an error.
+func (e *Engine) queryEmbeddingForExplain(ctx context.Context, query string) ([]float32, error) {
 	if e.embedder == nil {
-		return nil
+		return nil, nil
 	}
 	queryVec, err := embedding.EmbedQuery(ctx, e.embedder, query)
 	if err != nil {
 		slog.Warn("explain: semantic signal unavailable — embedder failed", "error", err)
-		return nil
+		if embedding.IsRemote(e.embedder) {
+			return nil, err
+		}
+		return nil, nil
 	}
-	return queryVec
+	return queryVec, nil
 }
 
 // planExplain analyses query and resolves each base term's exact, synonym and
@@ -1306,7 +1381,11 @@ func (e *Engine) ExplainFiltered(ctx context.Context, query string, f *Filter) (
 	for _, r := range e.bm25.QueryWeighted(p.lexTerms) {
 		lex[r.DocID] = r.Score
 	}
-	p.queryVec = e.queryEmbeddingForExplain(ctx, query)
+	queryVec, err := e.queryEmbeddingForExplain(ctx, query)
+	if err != nil {
+		return nil, nil, fmt.Errorf("index: explain: %w", err)
+	}
+	p.queryVec = queryVec
 
 	// A quoted phrase is a required clause here too (phrase.go): a document
 	// without it has no business in the explanation of the results.
@@ -1351,7 +1430,10 @@ func (e *Engine) ExplainIDs(ctx context.Context, query string, ids []string, f *
 	pred := f.pred()
 	// The embedder is fixed at construction, so the query can be embedded
 	// before taking the engine lock (as searchUncached does).
-	queryVec := e.queryEmbeddingForExplain(ctx, query)
+	queryVec, err := e.queryEmbeddingForExplain(ctx, query)
+	if err != nil {
+		return nil, nil, fmt.Errorf("index: explain: %w", err)
+	}
 
 	e.mu.RLock()
 	defer e.mu.RUnlock()

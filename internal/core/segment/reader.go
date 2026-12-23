@@ -37,8 +37,11 @@ type Segment struct {
 	fwdData  []byte
 	words    dict
 	wordVecs []uint16
-	dels     []uint64
-	meta     []byte
+	// Sentence-group vectors; both nil when the segment has none.
+	groupOffs []uint64
+	groupVecs []uint16
+	dels      []uint64
+	meta      []byte
 }
 
 // dict is a sorted table of variable-length entries: offs[i]..offs[i+1]
@@ -159,6 +162,8 @@ func fromBytes(data []byte) (*Segment, error) {
 	s.words = dict{offs: viewU64(s.dir[secWordOffs]), data: s.dir[secWordData]}
 	s.wordVecs = viewU16(s.dir[secWordVecs])
 	s.dels = viewU64(s.dir[secDels])
+	s.groupOffs = viewU64(s.dir[secGroupOffs])
+	s.groupVecs = viewU16(s.dir[secGroupVecs])
 	s.meta = s.dir[secMeta]
 
 	check := func(name string, ok bool) error {
@@ -184,6 +189,9 @@ func fromBytes(data []byte) (*Segment, error) {
 		{"word offsets", s.words.n() == int(hdr.numWords)},
 		{"word vectors", len(s.wordVecs) == int(hdr.numWords)*dims},
 		{"deletes", len(s.dels) == int(hdr.numDels)},
+		{"sentence groups", len(s.groupOffs) == 0 && len(s.groupVecs) == 0 ||
+			len(s.groupOffs) == nDocs+1 && s.groupOffs[nDocs] <= uint64(len(s.groupVecs)) &&
+				s.groupOffs[nDocs]*uint64(dims) == uint64(len(s.groupVecs))},
 	} {
 		if err := check(c.name, c.ok); err != nil {
 			return nil, err
@@ -248,6 +256,7 @@ func (s *Segment) Close() error {
 	}
 	err := s.mm.close()
 	s.data, s.docIDs, s.docBlob, s.vectors, s.wordVecs = nil, nil, nil, nil, nil
+	s.groupOffs, s.groupVecs = nil, nil
 	return err
 }
 
@@ -349,6 +358,20 @@ func (s *Segment) Vec(i int) []uint16 {
 	}
 	d := int(s.hdr.dims)
 	return s.vectors[int(v)*d : int(v)*d+d : int(v)*d+d]
+}
+
+// Groups returns the sentence-group vectors of the document at row i, one
+// after another (each Dims long), or nil if it has none. Aliases the mapping.
+func (s *Segment) Groups(i int) []uint16 {
+	if len(s.groupOffs) == 0 {
+		return nil
+	}
+	from, to, d := s.groupOffs[i], s.groupOffs[i+1], uint64(s.hdr.dims)
+	// Offsets are only checksummed by Verify, so a damaged one must not panic.
+	if from >= to || to > s.groupOffs[len(s.groupOffs)-1] {
+		return nil
+	}
+	return s.groupVecs[from*d : to*d : to*d]
 }
 
 // NumVecs is the number of documents that carry a vector.

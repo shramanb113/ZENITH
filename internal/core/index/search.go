@@ -117,6 +117,10 @@ type Weights struct {
 	// "minmax:A" adds min-max normalised scores with weight A on the vector
 	// side (Vector and RRF are then unused). Experimental.
 	Fusion string
+	// SentenceGroups rescores the leading vector candidates by their best
+	// sentence-group vector (groups.go). Not a weight, but like them it
+	// changes one call's ranking, and it is part of the cache key.
+	SentenceGroups bool
 }
 
 // ErrInvalidWeights is returned for a Weights override holding a NaN,
@@ -368,6 +372,9 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 		}
 	}
 	if qe.err != nil {
+		if embedding.IsRemote(e.embedder) {
+			return cacheResult{}, qe.err
+		}
 		warnOnce("search-vectors-degraded", "Search vectors degraded — embedder unreachable", "error", qe.err)
 	}
 	queryVec := normalizeVector(qe.vec)
@@ -399,6 +406,9 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 		vectorScores = e.vectorScoresOf(queryVec, allowed)
 	} else {
 		vectorScores, err = e.vectorPass(ctx, queryVec, f)
+	}
+	if w.SentenceGroups && err == nil {
+		e.rescoreByGroups(queryVec, vectorScores)
 	}
 	e.vectors.RUnlock()
 	if err != nil {

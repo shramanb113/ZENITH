@@ -20,6 +20,9 @@ type DocIn struct {
 	Attrs []byte
 	Len   int      // BM25 document length (token count)
 	Vec   []uint16 // float16 bits; nil = no vector, otherwise len == dims
+	// Groups holds the vectors of the document's sentence groups one after
+	// another; its length is a multiple of dims. Nil when it has none.
+	Groups []uint16
 }
 
 // Posting is one (document row, term frequency) pair. Rows index the docs
@@ -231,6 +234,30 @@ func (w *Writer) WriteDocs(n int, at func(i int) DocIn) {
 			if v := at(i).Vec; v != nil {
 				putU16s(s, v)
 			}
+		}
+	})
+
+	groupOffs := make([]uint64, 1, n+1)
+	for i := 0; i < n; i++ {
+		g := len(at(i).Groups)
+		if g != 0 && (w.hdr.dims == 0 || g%int(w.hdr.dims) != 0) {
+			if w.err == nil {
+				w.err = fmt.Errorf("segment: doc %d has %d group values, not a multiple of %d", i, g, w.hdr.dims)
+			}
+			return
+		}
+		if g != 0 {
+			g /= int(w.hdr.dims)
+		}
+		groupOffs = append(groupOffs, groupOffs[i]+uint64(g))
+	}
+	if groupOffs[n] == 0 {
+		return
+	}
+	w.section(secGroupOffs, func(s *secWriter) { putU64s(s, groupOffs) })
+	w.section(secGroupVecs, func(s *secWriter) {
+		for i := 0; i < n; i++ {
+			putU16s(s, at(i).Groups)
 		}
 	})
 }

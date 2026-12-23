@@ -63,7 +63,9 @@ func keyFor(o Options, c config, input string) (stampKey, bool) {
 		Chunking: o.Chunking, PathParts: o.Knobs.PathParts, BM25: c.bm25, Input: input,
 	}
 	known := k.Commit != "" && k.Binary != "" && k.Input != ""
-	if !c.bm25 && o.Model != "" {
+	// Ollama holds its own model files; the id stands for them, so a model
+	// pulled again under the same name is not noticed.
+	if _, remote := ollamaModel(o.Model); !c.bm25 && o.Model != "" && !remote {
 		k.ModelFile = modelFiles(o.ModelsDir, o.Model)
 		known = known && k.ModelFile != ""
 	}

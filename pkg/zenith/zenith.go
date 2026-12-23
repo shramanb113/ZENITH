@@ -68,19 +68,30 @@ type DB struct {
 
 	engine   *index.Engine
 	semantic bool // a working embedding model is active (see Semantic)
+	remote   bool // that model is reached over HTTP: its failures are errors
 	// counter measures texts against the model's window; nil stores all whole.
 	counter embedding.TokenCounter
+	// window is the same, kept also when documents are stored whole; nil when
+	// what the model reads is unknown.
+	window embedding.TokenCounter
 	parts   partStats
 	owned   ownedIndex
 
 	// embedding is held for reading while texts are embedded outside mu, and
 	// for writing by Close, which takes the model away.
 	embedding sync.RWMutex
+	// closing is cancelled as Close begins, to end calls to a remote model
+	// that Close would otherwise wait for (see useRemote).
+	closing     context.Context
+	stopRemotes context.CancelFunc
 
 	// noise is the embedder's background similarity, measured on first use so
 	// Relevance can tell a real match from the model's usual floor. corpus is
 	// the same measured against this index's own documents, redone when the
 	// index has grown or shrunk by half (see noiseFloor).
+	// calib and probeVecs serve a remote model only (see calibrateRemote).
+	calib      chan struct{}
+	probeVecs  map[string][]float32 // guarded by calib
 	noiseMu    sync.Mutex
 	noiseDone  bool
 	noise      relevance.Noise
@@ -135,7 +146,10 @@ func Open(path string, opt ...Option) (*DB, error) {
 
 	cfg := config.DefaultConfig()
 	cfg.FuzzyMaxDist = o.fuzzyDistance
-	cfg.WordVectors = !o.noWordVectors
+	// A remote model is not sent the vocabulary word by word: that is a
+	// request (and a bill) per batch of words, for neural expansion only.
+	remote := embedding.IsRemote(emb)
+	cfg.WordVectors = !o.noWordVectors && !remote
 	if o.queryCacheSize >= 0 {
 		cfg.QueryCacheSize = o.queryCacheSize
 	}
@@ -165,9 +179,15 @@ func Open(path string, opt ...Option) (*DB, error) {
 		engine:   eng,
 		opts:     o,
 		semantic: semantic,
+		remote:   remote,
+		calib:    make(chan struct{}, 1),
 	}
-	if tc, ok := any(emb).(embedding.TokenCounter); ok && !o.chunking.Disabled && tc.TokenBudget() > 0 {
-		db.counter = tc
+	db.closing, db.stopRemotes = context.WithCancel(context.Background())
+	if tc, ok := any(emb).(embedding.TokenCounter); ok && tc.TokenBudget() > 0 {
+		db.window = tc
+		if !o.chunking.Disabled {
+			db.counter = tc
+		}
 	}
 
 	if o.rerank {
@@ -277,8 +297,11 @@ func Open(path string, opt ...Option) (*DB, error) {
 		for _, r := range members {
 			switch r.Op {
 			case wal.OpTypePut:
-				text, vec, attrs := decodeWALValue(r.Value)
-				_ = eng.AddWithVectorAttrs(context.Background(), string(r.Key), text, vec, attrs)
+				body, groups := splitWALGroups(r.Value)
+				text, vec, attrs := decodeWALValue(body)
+				_ = eng.AddDoc(context.Background(), index.BatchDoc{
+					ID: string(r.Key), Text: text, Vector: vec, Attrs: attrs, Groups: groups,
+				})
 			case wal.OpTypeDelete:
 				_ = eng.Remove(context.Background(), string(r.Key))
 			}
@@ -436,6 +459,11 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 	}
 	if so.err != nil {
 		return nil, nil, so.err
+	}
+
+	ctx, err = db.remoteVectors(ctx, query, !so.noRelevance)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	db.mu.RLock()
@@ -850,6 +878,7 @@ func (db *DB) Close() (err error) {
 			db.ckptStop = nil
 		}
 
+		db.stopRemotes()
 		db.embedding.Lock()
 		defer db.embedding.Unlock()
 		db.mu.Lock()
@@ -1174,6 +1203,9 @@ func parseChunkID(rawID string) (string, *Chunk) {
 // buildEmbedder constructs the embedder based on options.
 // Falls back to deterministic (hash-based) embeddings if ONNX is unavailable.
 func buildEmbedder(o *options) (embedding.Embedder, error) {
+	if o.remote != nil {
+		return buildRemoteEmbedder(o)
+	}
 	if o.embedder != nil {
 		return o.embedder, nil
 	}
@@ -1267,7 +1299,8 @@ func embedderIsSemantic(e embedding.Embedder) bool {
 	case *embedding.DeterministicEmbedder, *nullEmbedder:
 		return false
 	}
-	return e != nil && e.Dimensions() > 0
+	// A remote model's size is unknown until it first answers.
+	return e != nil && (e.Dimensions() > 0 || embedding.IsRemote(e))
 }
 
 // sharedEmbedders holds one model session per (model, directory) for the whole

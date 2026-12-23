@@ -61,7 +61,7 @@ func TestNoiseFloor_SurvivesACancelledTriggeringContext(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if !db.noiseFloor(ctx).Valid() {
+	if n, err := db.noiseFloor(ctx); err != nil || !n.Valid() {
 		t.Fatal("a cancelled first context left relevance uncalibrated")
 	}
 }

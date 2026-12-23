@@ -39,6 +39,7 @@ func pathExists(p string) bool {
 // indexed, unchanged ones are skipped, and documents of files that no longer
 // exist are removed. Skipping trusts the content-hash cache only for files the
 // index actually holds, so a file that vanished and came back is indexed again.
+// An unchanged file whose passages lack sentence vectors is indexed again too.
 // progress, if non-nil, is called as files are indexed.
 func indexDirectory(ctx context.Context, db *zenith.DB, alog *activitylog.Logger, dir string, attrs zenith.Attrs,
 	hashes *fileindex.Index, progress func(n int64, path string)) (indexSummary, error) {
@@ -83,7 +84,7 @@ func indexDirectory(ctx context.Context, db *zenith.DB, alog *activitylog.Logger
 	})
 	if hashes != nil {
 		w.SetSkipFile(func(p string) bool {
-			if held[p] && hashes.IsUpToDate(p) {
+			if held[p] && hashes.IsUpToDate(p) && !db.LacksSentenceVectors(p) {
 				unchanged.Add(1)
 				return true
 			}

@@ -322,7 +322,7 @@ func (m *Manager) acquire(id string) (*entry, error) {
 			}
 			e.db = db
 			if stale, checked := db.StaleLayout(layoutSample); stale > 0 {
-				slog.Warn("collection holds documents stored in an older layout; add them again to update them",
+				slog.Warn("collection holds documents stored in an older layout or without sentence vectors; add them again to update them",
 					"collection", id, "stale", stale, "checked", checked)
 			}
 			m.mu.Lock()

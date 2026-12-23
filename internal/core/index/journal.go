@@ -21,6 +21,12 @@ import (
 //	0xFF 'Z' 'A' '2' | uvarint(len(attrs JSON)) | attrs JSON |
 //	    uvarint(vecDim) | vecDim*4 bytes (float32 little-endian) | text
 //
+// v3 puts sentence-group vectors (groups.go) in front of any of the above, and
+// is written only for documents that have them:
+//
+//	0xFF 'Z' 'A' '3' | grouping version | uvarint(count) |
+//	    count*2 bytes (float16 little-endian) | the value without groups
+//
 // vecDim=0 means no vector was available to journal (e.g. embedding failed);
 // a replay then falls back to re-embedding, same as before this format
 // existed. 0xFF can never begin valid UTF-8, so plain text is never mistaken
@@ -28,6 +34,49 @@ import (
 
 var journalMagicV1 = []byte{0xFF, 'Z', 'A', '1'}
 var journalMagicV2 = []byte{0xFF, 'Z', 'A', '2'}
+var journalMagicV3 = []byte{0xFF, 'Z', 'A', '3'}
+
+// withJournalGroups puts groups in front of a journalled value.
+func withJournalGroups(value []byte, groups []uint16) []byte {
+	if len(groups) == 0 {
+		return value
+	}
+	out := append(make([]byte, 0, len(journalMagicV3)+1+binary.MaxVarintLen64+2*len(groups)+len(value)), journalMagicV3...)
+	out = append(out, byte(groupVersion))
+	out = binary.AppendUvarint(out, uint64(len(groups)))
+	for _, g := range groups {
+		out = binary.LittleEndian.AppendUint16(out, g)
+	}
+	return append(out, value...)
+}
+
+// splitJournalGroups separates a journalled value from the group vectors in
+// front of it. Groups of another grouping rule are dropped.
+func splitJournalGroups(v []byte) (rest []byte, groups []uint16) {
+	if !bytes.HasPrefix(v, journalMagicV3) || len(v) <= len(journalMagicV3) {
+		return v, nil
+	}
+	version, b := v[len(journalMagicV3)], v[len(journalMagicV3)+1:]
+	n, k := binary.Uvarint(b)
+	// Divided, not multiplied: a corrupt count must not overflow.
+	if k <= 0 || n > uint64(len(b)-k)/2 {
+		return v, nil
+	}
+	b = b[k:]
+	if int(version) == groupVersion && n > 0 {
+		groups = make([]uint16, n)
+		for i := range groups {
+			groups[i] = binary.LittleEndian.Uint16(b[2*i:])
+		}
+	}
+	return b[2*n:], groups
+}
+
+// JournalGroups returns the group vectors of a journalled value, or nil.
+func JournalGroups(v []byte) []uint16 {
+	_, groups := splitJournalGroups(v)
+	return groups
+}
 
 func encodeJournalValue(text string, vector []float32, attrs Attrs) []byte {
 	enc := encodeAttrs(attrs)
@@ -58,6 +107,7 @@ func encodeJournalValue(text string, vector []float32, attrs Attrs) []byte {
 // vector (nil if none was journalled), and its attributes (nil if it had
 // none).
 func DecodeJournalValue(v []byte) (text string, vector []float32, attrs Attrs) {
+	v, _ = splitJournalGroups(v)
 	switch {
 	case bytes.HasPrefix(v, journalMagicV2):
 		return decodeJournalV2(v[len(journalMagicV2):], v)

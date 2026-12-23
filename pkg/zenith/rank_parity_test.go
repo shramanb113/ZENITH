@@ -88,7 +88,7 @@ func TestRetrieveRanksLikeSearch(t *testing.T) {
 		}
 		pc, err := db.Retrieve(ctx, q, RetrieveOptions{
 			Diversity: 1, DuplicateThreshold: -1, MinRelevance: -1, PassageWords: -1,
-			MaxTokens: 100000, Candidates: 30,
+			MaxTokens: 100000, Candidates: 30, SentenceTrim: -1, SentenceRank: -1,
 		})
 		if err != nil {
 			t.Fatal(err)

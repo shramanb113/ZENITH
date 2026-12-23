@@ -17,8 +17,7 @@ import (
 type Knobs struct {
 	MinRelevance      float64 // RetrieveOptions.MinRelevance; negative keeps every candidate
 	MaxPerSource      int     // RetrieveOptions.MaxPerSource; negative is unlimited
-	SentenceRelevance int     // RetrieveOptions.SentenceRelevance; 0 = as shipped, -1 = off
-	SentenceTrim      int     // RetrieveOptions.SentenceTrim; 0 = as shipped, -1 = off
+	SentenceRelevance int     // leading candidates judged by sentence; 0 = as shipped, -1 = off; not wired
 	Group             string  // FuseByDocument: "max" or "sum"; "" = per passage
 	GroupFiles        bool    // GroupFiles
 	CandidateDocs     bool    // report the distinct documents in Search's candidate list
@@ -35,6 +34,10 @@ type Knobs struct {
 	Candidates        int     // RetrieveOptions.Candidates
 	RelativeFloor     float64 // RetrieveOptions.RelativeFloor; negative is off
 	EmptyBelow        float64 // RetrieveOptions.EmptyBelow; read only with RelativeFloor
+	FloorFrom         float64 // RetrieveOptions.FloorFrom; 0 = as shipped, negative = floor always
+	SentenceTrim      int     // RetrieveOptions.SentenceTrim; 0 = as shipped, negative = off
+	SentenceRank      int     // RetrieveOptions.SentenceRank; 0 = as shipped, negative = off
+	MaxSentences      int     // RetrieveOptions.MaxSentences; 0 = as shipped
 }
 
 // BindKnobs adds one flag per knob to fs, filling k when fs is parsed.
@@ -43,8 +46,11 @@ func BindKnobs(fs *flag.FlagSet, k *Knobs) {
 	fs.IntVar(&k.MaxPerSource, "max-per-source", 0, "passages Retrieve keeps per source (0 = as shipped, negative = unlimited)")
 	fs.Float64Var(&k.RelativeFloor, "relative-floor", 0, "Retrieve keeps passages within this share of the best relevance (0 = as shipped, negative = off)")
 	fs.Float64Var(&k.EmptyBelow, "empty-below", 0, "Retrieve's relative floor returns nothing when the best relevance is below this (0 = as shipped, negative = never)")
+	fs.Float64Var(&k.FloorFrom, "floor-from", 0, "Retrieve's relative floor applies only from this best relevance (0 = as shipped, negative = always)")
+	fs.IntVar(&k.SentenceTrim, "sentence-trim", 0, "Retrieve reads this many sources by sentence to cut them (0 = as shipped, negative = off)")
+	fs.IntVar(&k.SentenceRank, "sentence-rank", 0, "Retrieve reorders this many leading candidates by their best sentence (0 = as shipped, negative = off)")
+	fs.IntVar(&k.MaxSentences, "max-sentences", 0, "sentences Retrieve embeds per query for -sentence-rank and -sentence-trim (0 = as shipped)")
 	fs.IntVar(&k.SentenceRelevance, "sentence-relevance", 0, "leading candidates judged by their best sentence (0 = as shipped, -1 = off)")
-	fs.IntVar(&k.SentenceTrim, "sentence-trim", 0, "leading candidates cut around their best sentence (0 = as shipped, -1 = off)")
 	fs.Func("group", "fuse evidence per document, with the keyword score max (best part) or sum (BM25 of the parts)", func(s string) error {
 		if s != "max" && s != "sum" {
 			return fmt.Errorf("want max or sum")
@@ -103,6 +109,7 @@ func (k Knobs) check(configs []config) error {
 		flag string
 		set  bool
 	}{
+		{"-sentence-relevance", k.SentenceRelevance != 0},
 		{"-path-parts", k.PathParts != 0},
 	} {
 		if u.set {
@@ -119,8 +126,6 @@ func (k Knobs) check(configs []config) error {
 		flag string
 		set  bool
 	}{
-		{"-sentence-relevance", k.SentenceRelevance != 0},
-		{"-sentence-trim", k.SentenceTrim != 0},
 		{"-diversity", k.Diversity != 0},
 		{"-dup-threshold", k.DupThreshold != 0},
 		{"-passage-words", k.PassageWords != 0},
@@ -128,6 +133,10 @@ func (k Knobs) check(configs []config) error {
 		{"-candidates", k.Candidates != 0},
 		{"-relative-floor", k.RelativeFloor != 0},
 		{"-empty-below", k.EmptyBelow != 0},
+		{"-floor-from", k.FloorFrom != 0},
+		{"-sentence-trim", k.SentenceTrim != 0},
+		{"-sentence-rank", k.SentenceRank != 0},
+		{"-max-sentences", k.MaxSentences != 0},
 	} {
 		if u.set && !slices.ContainsFunc(configs, func(c config) bool { return c.retrieve }) {
 			return fmt.Errorf("%s needs the retrieve or longfact config", u.flag)
@@ -186,6 +195,10 @@ func (k Knobs) record(c zenith.ChunkOptions) map[string]string {
 	add("candidates", k.Candidates != 0, k.Candidates)
 	add("relative-floor", k.RelativeFloor != 0, k.RelativeFloor)
 	add("empty-below", k.EmptyBelow != 0, k.EmptyBelow)
+	add("floor-from", k.FloorFrom != 0, k.FloorFrom)
+	add("sentence-trim", k.SentenceTrim != 0, k.SentenceTrim)
+	add("sentence-rank", k.SentenceRank != 0, k.SentenceRank)
+	add("max-sentences", k.MaxSentences != 0, k.MaxSentences)
 	add("chunk-tokens", c.MaxTokens != 0, c.MaxTokens)
 	add("window", c.Window != 0, c.Window)
 	add("whole", c.Disabled, true)
@@ -220,5 +233,6 @@ func (k Knobs) retrieveOptions() zenith.RetrieveOptions {
 	}
 	return zenith.RetrieveOptions{MaxTokens: maxTokens, MinRelevance: k.MinRelevance, MaxPerSource: k.MaxPerSource,
 		Diversity: k.Diversity, DuplicateThreshold: k.DupThreshold, PassageWords: k.PassageWords, Candidates: k.Candidates,
-		RelativeFloor: k.RelativeFloor, EmptyBelow: k.EmptyBelow, SentenceRelevance: k.SentenceRelevance, SentenceTrim: k.SentenceTrim}
+		RelativeFloor: k.RelativeFloor, EmptyBelow: k.EmptyBelow, FloorFrom: k.FloorFrom, SentenceTrim: k.SentenceTrim,
+		SentenceRank: k.SentenceRank, MaxSentences: k.MaxSentences}
 }

@@ -48,6 +48,10 @@ Supported formats:
 
 		printHeader("index", dir)
 
+		if err := preflightEmbedder(context.Background()); err != nil {
+			return err
+		}
+
 		db, alog, teardown, err := buildDB()
 		if err != nil {
 			return fmt.Errorf("engine init: %w", err)
@@ -71,6 +75,9 @@ Supported formats:
 			return fmt.Errorf("index: %w", err)
 		}
 		printIndexSummary(sum, time.Since(start))
+		if sum.Failed > 0 && isRemoteKind(cliFlags.embedder) {
+			return fmt.Errorf("index: %d file(s) were not indexed; run again once the embedding model answers", sum.Failed)
+		}
 		return nil
 	},
 }

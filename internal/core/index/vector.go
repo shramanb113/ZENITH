@@ -10,6 +10,7 @@ import (
 type VectorEntry struct {
 	Vector    []uint16 // Stored as float16 representation
 	Magnitude float64
+	Groups    []uint16 // sentence-group vectors, see groups.go; nil if none
 }
 
 // Memory optimization helpers

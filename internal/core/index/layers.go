@@ -29,7 +29,8 @@ type segLayer struct {
 	seg      *segment.Segment
 	file     string // path of the segment file
 	gen      uint64
-	totalLen int // Σ DocLen over every row
+	totalLen int  // Σ DocLen over every row
+	groupsOK bool // its group vectors follow this build's grouping rule
 
 	dead       []uint64 // bitset over rows
 	nDead      int
@@ -39,7 +40,7 @@ type segLayer struct {
 }
 
 func newSegLayer(seg *segment.Segment, file string, gen uint64) *segLayer {
-	l := &segLayer{seg: seg, file: file, gen: gen, dead: make([]uint64, (seg.NumDocs()+63)/64)}
+	l := &segLayer{seg: seg, file: file, gen: gen, groupsOK: groupsReadable(seg), dead: make([]uint64, (seg.NumDocs()+63)/64)}
 	for i := 0; i < seg.NumDocs(); i++ {
 		l.totalLen += seg.DocLen(i)
 	}

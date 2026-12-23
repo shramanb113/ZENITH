@@ -66,3 +66,35 @@ func (i *instrumentedEmbedder) EmbedQuery(ctx context.Context, text string) ([]f
 	EmbeddingTextsTotal.WithLabelValues("query").Inc()
 	return v, err
 }
+
+// IsRemote, AdoptDimensions and the token methods keep a remote model behaving
+// the same when it is instrumented. Token counting is forwarded for remote
+// models only; wrapped local models keep behaving as they did.
+func (i *instrumentedEmbedder) IsRemote() bool { return embedding.IsRemote(i.inner) }
+
+func (i *instrumentedEmbedder) AdoptDimensions(n int) {
+	if a, ok := i.inner.(embedding.DimensionAdopter); ok {
+		a.AdoptDimensions(n)
+	}
+}
+
+func (i *instrumentedEmbedder) CountTokens(text string) int {
+	if t, ok := i.inner.(embedding.TokenCounter); ok && i.IsRemote() {
+		return t.CountTokens(text)
+	}
+	return 0
+}
+
+func (i *instrumentedEmbedder) TokenBudget() int {
+	if t, ok := i.inner.(embedding.TokenCounter); ok && i.IsRemote() {
+		return t.TokenBudget()
+	}
+	return 0
+}
+
+func (i *instrumentedEmbedder) CacheIdentity() string {
+	if c, ok := i.inner.(interface{ CacheIdentity() string }); ok {
+		return c.CacheIdentity()
+	}
+	return i.Name()
+}

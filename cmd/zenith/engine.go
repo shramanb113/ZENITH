@@ -27,10 +27,16 @@ var cliFlags struct {
 	dbPath      string
 	fstPath     string
 	storageDir  string // Pebble-backed document journal + persistent embedding cache
-	embedder    string // "auto" | "local" | "ollama" | "deterministic"
+	embedder    string // "auto" | "local" | "ollama" | "api" | "deterministic"
 	model       string // registered local model id; "" = the bundled one
 	ollamaURL   string
 	ollamaModel string
+
+	embedURL          string // --embedder api
+	embedModel        string // --embedder api
+	embedQueryPrefix  optionalString
+	embedDocPrefix    optionalString
+	embedInsecureHTTP bool
 
 	queryCacheSize              int
 	queryCacheTTL               time.Duration
@@ -51,12 +57,16 @@ func buildDB(opts ...zenith.Option) (*zenith.DB, *activitylog.Logger, func(), er
 	// The index decides which embedding model to use: an existing index records
 	// the model that built its vectors, and opening it with any other would mix
 	// vector spaces. So unless --model says otherwise, follow the index.
-	if cliFlags.model == "" {
+	if cliFlags.model == "" && !isRemoteKind(cliFlags.embedder) {
 		cliFlags.model = modelFromIndex(cliFlags.dbPath)
 	}
 
 	alog := activitylog.Open()
-	emb, _ := resolveEmbedder(alog)
+	emb, _, err := resolveEmbedder(alog)
+	if err != nil {
+		alog.Close()
+		return nil, nil, nil, err
+	}
 
 	cache, cerr := storage.OpenEmbeddingCache(embedCacheDir())
 	if cerr != nil {
@@ -165,29 +175,31 @@ func effectiveFileHashPath() string {
 }
 
 // resolveEmbedder selects the embedder based on cliFlags.embedder.
-func resolveEmbedder(alog *activitylog.Logger) (embedding.Embedder, string) {
+func resolveEmbedder(alog *activitylog.Logger) (embedding.Embedder, string, error) {
+	if err := checkRemoteFlags(cliFlags.embedder); err != nil {
+		return nil, "", err
+	}
 	switch cliFlags.embedder {
-	case "auto", "local":
-		return localEmbedderOrFallback(alog)
+	case "", "auto", "local":
+		emb, name := localEmbedderOrFallback(alog)
+		return emb, name, nil
 
-	case "ollama":
-		base := cliFlags.ollamaURL
-		if base == "" {
-			base = "http://localhost:11434"
+	case embedding.ProviderOllama, embedding.ProviderAPI:
+		raw, err := remoteEmbedder(cliFlags.embedder, cliFlags.model)
+		if err != nil {
+			return nil, "", err
 		}
-		model := cliFlags.ollamaModel
-		if model == "" {
-			model = "nomic-embed-text"
-		}
-		raw := embedding.NewOllamaEmbedder(base, model, 30*time.Second)
 		cached, err := embedding.NewCachingEmbedder(raw, 10_000)
 		if err != nil {
-			return embedding.NewDeterministicEmbedder(384), "deterministic"
+			return nil, "", err
 		}
-		return cached, "ollama"
+		return cached, cliFlags.embedder, nil
 
-	default: // "deterministic"
-		return embedding.NewDeterministicEmbedder(384), "deterministic"
+	case "deterministic":
+		return embedding.NewDeterministicEmbedder(384), "deterministic", nil
+
+	default:
+		return nil, "", fmt.Errorf("unknown --embedder %q (want auto, local, ollama, api or deterministic)", cliFlags.embedder)
 	}
 }
 
@@ -221,10 +233,16 @@ func setupLogger() {
 // mismatchHint turns an embedder-mismatch error into the two ways forward.
 // The model that built the index is read from its header (nothing is loaded).
 func mismatchHint(err error) string {
-	if !errors.Is(err, index.ErrEmbedderMismatch) {
+	if !errors.Is(err, index.ErrEmbedderMismatch) && !errors.Is(err, zenith.ErrEmbedderMismatch) {
 		return ""
 	}
 	info, ierr := index.Inspect(cliFlags.dbPath)
+	if ierr == nil && (strings.HasPrefix(info.Embedder, "ollama:") || strings.HasPrefix(info.Embedder, "api:")) {
+		return remoteMismatchHint(info.Embedder)
+	}
+	if ierr == nil && isRemoteKind(cliFlags.embedder) {
+		return fmt.Sprintf("\n  This index was built with %s. To switch models, remove the index and re-index.", info.Embedder)
+	}
 	if ierr != nil || !strings.HasPrefix(info.Embedder, "onnx:") {
 		return "\n  This index was built with a different embedding model. Re-index, or open it with the model that built it (--model <id>; see 'zenith models list')."
 	}

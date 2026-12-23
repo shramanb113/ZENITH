@@ -40,6 +40,9 @@ type openOpts struct {
 	RequireSemantic bool   `json:"require_semantic"`
 	Limit           int    `json:"limit"`
 	Model           string `json:"model"`
+	// Ollama or APIEmbedder selects a remote model (see remote.go).
+	Ollama      *remoteOpts `json:"ollama"`
+	APIEmbedder *apiOpts    `json:"api_embedder"`
 }
 
 // Open opens (or creates) the index at path (":memory:" for a temporary one)
@@ -65,7 +68,11 @@ func Open(path, optsJSON string) (int64, error) {
 	if o.Model != "" {
 		opts = append(opts, zenith.WithModel(o.Model))
 	}
-	db, err := zenith.Open(path, opts...)
+	remote, err := remoteOptions(o.Ollama, o.APIEmbedder)
+	if err != nil {
+		return 0, err
+	}
+	db, err := zenith.Open(path, append(opts, remote...)...)
 	if err != nil {
 		return 0, err
 	}

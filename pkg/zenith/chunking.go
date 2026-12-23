@@ -3,6 +3,7 @@ package zenith
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -181,9 +182,17 @@ func (db *DB) writable() error {
 // prepare cuts and embeds docs. It takes no part of db.mu, so that reads carry
 // on however much there is to embed. The vectors are computed once and used for
 // both the log (so replay never re-embeds) and the index.
-func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[string]string) ([]docWrite, error) {
-	db.embedding.RLock()
-	defer db.embedding.RUnlock()
+func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[string]string) (_ []docWrite, err error) {
+	if db.remote {
+		caller := ctx
+		var done func()
+		ctx, done = db.useRemote(ctx)
+		defer done()
+		defer func() { err = db.closedDuring(caller, err) }()
+	} else {
+		db.embedding.RLock()
+		defer db.embedding.RUnlock()
+	}
 	if err := db.writable(); err != nil {
 		return nil, err
 	}
@@ -200,7 +209,13 @@ func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[str
 	}
 
 	var vecs [][]float32
-	if len(texts) == 1 {
+	if db.remote {
+		// Every vector or nothing: a document stored without one would be
+		// missing from semantic search with nothing to show it.
+		if vecs, err = db.engine.EmbedTextsStrict(ctx, texts); err != nil {
+			return nil, fmt.Errorf("zenith: %w", err)
+		}
+	} else if len(texts) == 1 {
 		vecs = [][]float32{db.engine.EmbedText(ctx, texts[0])}
 	} else {
 		vecs = db.engine.EmbedTexts(ctx, texts)
@@ -212,7 +227,39 @@ func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[str
 			n++
 		}
 	}
+	if db.wantsGroups() {
+		var puts []*index.BatchDoc
+		for _, w := range writes {
+			for j := range w.puts {
+				puts = append(puts, &w.puts[j])
+			}
+		}
+		missing, gerr := db.engine.AttachGroups(ctx, puts)
+		// A cancelled call stores nothing, rather than documents that are
+		// silently missing their groups.
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("zenith: %w", err)
+		}
+		if len(missing) > 0 {
+			slog.Warn(fmt.Sprintf("zenith: %d of %d documents have no sentence vectors because embedding failed; "+
+				"they are stored and searched whole. Add them again, or run 'zenith index', once the model answers",
+				documentsOf(missing), documentsOf(puts)), "error", gerr)
+		}
+	}
 	return writes, nil
+}
+
+// documentsOf counts the documents that passages belong to.
+func documentsOf(passages []*index.BatchDoc) int {
+	seen := make(map[string]bool, len(passages))
+	for _, p := range passages {
+		id := p.ID
+		if ref, ok := chunkid.Parse(id); ok {
+			id = ref.Doc
+		}
+		seen[id] = true
+	}
+	return len(seen)
 }
 
 // commit stores docs, which are validated and sorted by id. With atomic set,
@@ -269,7 +316,7 @@ func (db *DB) writeLocked(ctx context.Context, writes []docWrite, atomic bool) e
 			recs = append(recs, &wal.Record{Op: wal.OpTypeDelete, Key: []byte(id)})
 		}
 		for _, p := range w.puts {
-			recs = append(recs, &wal.Record{Op: wal.OpTypePut, Key: []byte(p.ID), Value: encodeWALValue(p.Text, p.Vector, p.Attrs)})
+			recs = append(recs, &wal.Record{Op: wal.OpTypePut, Key: []byte(p.ID), Value: withWALGroups(encodeWALValue(p.Text, p.Vector, p.Attrs), p.Groups)})
 		}
 		puts = append(puts, w.puts...)
 		dels = append(dels, w.dels...)
@@ -318,8 +365,7 @@ func (db *DB) writeLocked(ctx context.Context, writes []docWrite, atomic bool) e
 	switch len(puts) {
 	case 0:
 	case 1:
-		p := puts[0]
-		if err := db.engine.AddWithVectorAttrs(ctx, p.ID, p.Text, p.Vector, p.Attrs); err != nil {
+		if err := db.engine.AddDoc(ctx, puts[0]); err != nil {
 			return fmt.Errorf("zenith: %w", err)
 		}
 	default:
