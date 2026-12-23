@@ -45,6 +45,8 @@ func codeOf(err error) string {
 		return "incompatible_version"
 	case errors.Is(err, zenith.ErrIndexFull):
 		return "index_full"
+	case errors.Is(err, zenith.ErrEmbedding):
+		return "embedding"
 	}
 	return "internal"
 }
