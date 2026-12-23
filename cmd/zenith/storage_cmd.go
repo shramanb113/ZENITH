@@ -67,6 +67,9 @@ func runStorageInspect(cmd *cobra.Command, args []string) (bool, error) {
 	} else {
 		fmt.Printf("vector:  not journaled (legacy entry or embedding was unavailable)\n")
 	}
+	if g := index.JournalGroups(raw); len(g) > 0 && len(vector) > 0 {
+		fmt.Printf("groups:  %d sentence-group vectors\n", len(g)/len(vector))
+	}
 	return true, nil
 }
 

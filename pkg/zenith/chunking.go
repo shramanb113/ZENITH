@@ -283,7 +283,7 @@ func (db *DB) writeLocked(ctx context.Context, writes []docWrite, atomic bool) e
 			recs = append(recs, &wal.Record{Op: wal.OpTypeDelete, Key: []byte(id)})
 		}
 		for _, p := range w.puts {
-			recs = append(recs, &wal.Record{Op: wal.OpTypePut, Key: []byte(p.ID), Value: encodeWALValue(p.Text, p.Vector, p.Attrs)})
+			recs = append(recs, &wal.Record{Op: wal.OpTypePut, Key: []byte(p.ID), Value: withWALGroups(encodeWALValue(p.Text, p.Vector, p.Attrs), p.Groups)})
 		}
 		puts = append(puts, w.puts...)
 		dels = append(dels, w.dels...)
@@ -332,8 +332,7 @@ func (db *DB) writeLocked(ctx context.Context, writes []docWrite, atomic bool) e
 	switch len(puts) {
 	case 0:
 	case 1:
-		p := puts[0]
-		if err := db.engine.AddWithVectorAttrs(ctx, p.ID, p.Text, p.Vector, p.Attrs); err != nil {
+		if err := db.engine.AddDoc(ctx, puts[0]); err != nil {
 			return fmt.Errorf("zenith: %w", err)
 		}
 	default:

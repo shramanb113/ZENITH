@@ -291,8 +291,11 @@ func Open(path string, opt ...Option) (*DB, error) {
 		for _, r := range members {
 			switch r.Op {
 			case wal.OpTypePut:
-				text, vec, attrs := decodeWALValue(r.Value)
-				_ = eng.AddWithVectorAttrs(context.Background(), string(r.Key), text, vec, attrs)
+				body, groups := splitWALGroups(r.Value)
+				text, vec, attrs := decodeWALValue(body)
+				_ = eng.AddDoc(context.Background(), index.BatchDoc{
+					ID: string(r.Key), Text: text, Vector: vec, Attrs: attrs, Groups: groups,
+				})
 			case wal.OpTypeDelete:
 				_ = eng.Remove(context.Background(), string(r.Key))
 			}
