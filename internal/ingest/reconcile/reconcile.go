@@ -159,6 +159,16 @@ func isPathID(id string) bool {
 	return (filepath.IsAbs(src) || strings.HasPrefix(src, "/")) && filepath.Ext(src) != ""
 }
 
+// Gone reports whether id belongs to a file that no longer exists: exactly the
+// documents SweepAll would remove. Ids that are not paths are never gone.
+func Gone(id string, exists func(string) bool) bool {
+	if !isPathID(id) {
+		return false
+	}
+	_, found := SourceOf(id, exists)
+	return !found
+}
+
 // SweepAll is Sweep over the whole index: every document whose id is a file
 // path and whose file no longer exists is removed. Ids that are not paths are
 // never touched.

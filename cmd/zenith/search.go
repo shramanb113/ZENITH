@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/ingest/reconcile"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 	"github.com/spf13/cobra"
 )
@@ -133,13 +134,19 @@ With --facets and no query, it counts over every document in the index.`,
 		if err != nil {
 			return fmt.Errorf("search: %w", err)
 		}
+		// Before paging, so that hidden results do not shrink the page.
+		results, hidden := dropGone(results, pathExists)
 		alog.Log("SEARCH", fmt.Sprintf("%q → %d results", query, len(results)))
 		elapsed := time.Since(start)
+		if hidden > 0 {
+			fmt.Printf("  %s  %d result%s hidden because the file no longer exists; 'zenith prune' removes them\n\n",
+				yellow("!"), hidden, plural(int64(hidden)))
+		}
 
 		total := len(results)
 		page := pageOf(results, searchFlags.offset, searchFlags.maxResults)
 		if len(page) == 0 {
-			if total == 0 && !searchFlags.showAll && searchFlags.minRelevance > 0 {
+			if total == 0 && hidden == 0 && !searchFlags.showAll && searchFlags.minRelevance > 0 {
 				fmt.Println(dim("  nothing relevant found"))
 				fmt.Println(dim("  (--all shows the closest weak matches)"))
 			} else if total == 0 {
@@ -173,6 +180,28 @@ With --facets and no query, it counts over every document in the index.`,
 		)
 		return nil
 	},
+}
+
+// dropGone leaves out the results whose file has been deleted, and says how
+// many there were. It only filters what is shown: the file may be on a drive
+// that is merely unmounted, so removing documents is left to `zenith prune`.
+func dropGone(results []zenith.Result, exists func(string) bool) ([]zenith.Result, int) {
+	seen := map[string]bool{} // one file has many passages; stat it once
+	cached := func(p string) bool {
+		v, ok := seen[p]
+		if !ok {
+			v = exists(p)
+			seen[p] = v
+		}
+		return v
+	}
+	kept := make([]zenith.Result, 0, len(results))
+	for _, r := range results {
+		if !reconcile.Gone(r.ID, cached) {
+			kept = append(kept, r)
+		}
+	}
+	return kept, len(results) - len(kept)
 }
 
 // pageOf returns results[offset : offset+max] clamped to the slice; max <= 0
