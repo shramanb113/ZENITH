@@ -18,12 +18,18 @@ func addEngineFlags(cmd *cobra.Command) {
 		`Embedding backend:
   auto          Embedded ONNX model (requires CGo build; see docs/DECISIONS.md)
   local         Alias for auto
-  ollama        Local Ollama (needs: ollama serve + ollama pull nomic-embed-text)
+  ollama        Ollama (needs: ollama serve + ollama pull nomic-embed-text)
+  api           OpenAI-compatible API: --embed-model, key in ZENITH_EMBED_API_KEY;
+                document and query text is sent to the provider
   deterministic Hash-based, zero dependencies`)
 	cmd.Flags().StringVar(&cliFlags.model, "model", "",
 		"Embedding model id from `zenith models list` (default: the one bundled in this binary; others need `zenith models pull <id>`)")
 	cmd.Flags().StringVar(&cliFlags.ollamaURL, "ollama-url", "http://localhost:11434", "Ollama server URL")
 	cmd.Flags().StringVar(&cliFlags.ollamaModel, "ollama-model", "nomic-embed-text", "Ollama embedding model")
+	cmd.Flags().StringVar(&cliFlags.embedURL, "embed-url", "", "API base URL for --embedder api (default https://api.openai.com)")
+	cmd.Flags().StringVar(&cliFlags.embedModel, "embed-model", "", "Model name for --embedder api")
+	cmd.Flags().Var(&cliFlags.embedQueryPrefix, "embed-query-prefix", "Text put before each query with --embedder ollama|api (default: what the model's card asks for)")
+	cmd.Flags().Var(&cliFlags.embedDocPrefix, "embed-doc-prefix", "Text put before each document with --embedder ollama|api; changing it requires re-indexing")
 	cmd.Flags().IntVar(&cliFlags.queryCacheSize, "query-cache-size", 1000, "Query-result cache entry count (L1, in-process); 0 disables the query-result cache")
 	cmd.Flags().DurationVar(&cliFlags.queryCacheTTL, "query-cache-ttl", 5*time.Minute, "L2 (Redis) query-result cache entry TTL; has no effect without --query-cache-redis-addr")
 	cmd.Flags().StringVar(&cliFlags.queryCacheRedisAddr, "query-cache-redis-addr", "", "Optional L2 Redis address for the query-result cache (e.g. localhost:6379); empty keeps the cache in-process only")
