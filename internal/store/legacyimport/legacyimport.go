@@ -116,10 +116,11 @@ func ImportJournal(ctx context.Context, dir string, dst Target) (Result, error) 
 var (
 	legacyText  = regexp.MustCompile(`^(.+)\|\|p(\d+)\|\|c(\d+)\|\|text\|\|(.*)$`)
 	legacyImage = regexp.MustCompile(`^(.+)\|\|p(\d+)\|\|img(\d+)\|\|ocr$`)
+	legacyOCR   = regexp.MustCompile(`^(.+)\|\|ocr\|\|c(\d+)$`) // a standalone image
 )
 
 // storableID maps an id that uses the reserved "||" separator (the old PDF
-// chunk ids) to a legal one, returning the chunk's position as attributes.
+// and image chunk ids) to a legal one, returning the chunk's position as attributes.
 func storableID(id string) (string, map[string]any) {
 	if !strings.Contains(id, "||") {
 		return id, nil
@@ -135,6 +136,11 @@ func storableID(id string) (string, map[string]any) {
 		img, _ := strconv.Atoi(m[3])
 		return fmt.Sprintf("%s#p%d#img%d", m[1], page, img),
 			map[string]any{"_page": page, "_image": img, "_source": "ocr"}
+	}
+	if m := legacyOCR.FindStringSubmatch(id); m != nil {
+		chunk, _ := strconv.Atoi(m[2])
+		return fmt.Sprintf("%s#ocr#c%d", m[1], chunk),
+			map[string]any{"_chunk": chunk, "_source": "ocr"}
 	}
 	return strings.ReplaceAll(id, "||", "#"), nil
 }

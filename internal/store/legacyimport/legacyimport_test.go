@@ -147,3 +147,45 @@ func TestImportJournal_DropsReservedAttributes(t *testing.T) {
 		t.Fatalf("attrs = %v, %v", got, err)
 	}
 }
+
+// v0.1.0 journalled an image's OCR text as "<path>||ocr||c<N>" with no
+// attributes. Imported, it must still count as cut from that file, so that
+// removing the file removes it.
+func TestImportJournal_OCRChunksAreRemovedWithTheirImage(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "pebble")
+	eng, err := storage.Open(storage.EngineConfig{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, text := range map[string]string{
+		"/pics/scan.png":          "scan png pics",
+		"/pics/scan.png||ocr||c0": "invoice total forty",
+		"/pics/scan.png||ocr||c1": "payable within thirty days",
+	} {
+		if err := eng.Put(ctx, []byte(id), []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := eng.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := zenith.Open(":memory:", zenith.WithBM25Only())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if res, err := legacyimport.ImportJournal(ctx, dir, db); err != nil || res.Imported != 3 {
+		t.Fatalf("import = %+v, %v", res, err)
+	}
+	attrs, err := db.GetAttrs("/pics/scan.png#ocr#c1")
+	if err != nil || attrs["_chunk"] != float64(1) || attrs["_source"] != "ocr" {
+		t.Fatalf("attrs = %v, %v", attrs, err)
+	}
+	if _, err := db.RemoveFile(ctx, "/pics/scan.png"); err != nil {
+		t.Fatal(err)
+	}
+	if got := db.IDs(""); len(got) != 0 {
+		t.Fatalf("left %v", got)
+	}
+}
