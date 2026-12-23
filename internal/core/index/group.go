@@ -16,7 +16,8 @@ import (
 
 // GroupFunc names the group a stored passage belongs to; ok=false leaves it on
 // its own. It is called with the engine lock held, so it must not call back
-// into the engine.
+// into the engine. attrs is the engine's own map: it must not be modified or
+// kept.
 type GroupFunc func(id string, attrs Attrs) (key string, ok bool)
 
 // Aggregate is how a group's keyword score is made from its passages'. Its
@@ -39,12 +40,26 @@ type partScorer interface {
 		vectorScores map[uint64]float64, list []uint64, weight float64, idMapping ranking.IDLookup) map[uint64]float64
 }
 
+// memoNames resolves each id once. For a document in a segment a name costs a
+// search and a decode, and grouped fusion asks for it at every step.
+func memoNames(lookup ranking.IDLookup) ranking.IDLookup {
+	names := make(map[uint64]string)
+	return func(id uint64) string {
+		name, ok := names[id]
+		if !ok {
+			name = lookup(id)
+			names[id] = name
+		}
+		return name
+	}
+}
+
 // groupScores folds the candidates' scores into one entry per group, keyed by
 // the group's best passage: the one that would rank highest on its own. The
 // ranker then fuses groups exactly as it fuses passages. members maps a best
 // passage's id to the group's other passages, best first.
 func (e *Engine) groupScores(w Weights, scorer ranking.Scorer, kwRank, bm25ByID, vScores map[uint64]float64,
-	ident identList) (kw, vec, bm25 map[uint64]float64, grouped identList, members map[string][]uint64) {
+	ident identList, name ranking.IDLookup) (kw, vec, bm25 map[uint64]float64, grouped identList, members map[string][]uint64) {
 	kwIDs := make([]uint64, 0, len(kwRank))
 	for id := range kwRank {
 		kwIDs = append(kwIDs, id)
@@ -62,18 +77,15 @@ func (e *Engine) groupScores(w Weights, scorer ranking.Scorer, kwRank, bm25ByID,
 	if ps, ok := scorer.(partScorer); ok {
 		var list []uint64
 		if len(ident.docs) > 0 {
-			list = ident.ordered(bm25ByID, vScores, e.origID)
+			list = ident.ordered(bm25ByID, vScores, name)
 		}
-		alone = ps.ScoreAll(kwIDs, kwRank, vcIDs, vScores, list, ident.weight, e.origID)
+		alone = ps.ScoreAll(kwIDs, kwRank, vcIDs, vScores, list, ident.weight, name)
 	}
 
-	names := make(map[uint64]string, len(all))
 	groups := make(map[string][]uint64)
 	var units [][]uint64
 	for _, id := range all {
-		name := e.origID(id)
-		names[id] = name
-		if key, ok := w.Group(name, e.attrs[id]); ok {
+		if key, ok := w.Group(name(id), e.attrs[id]); ok {
 			groups[key] = append(groups[key], id)
 		} else {
 			units = append(units, []uint64{id})
@@ -85,7 +97,7 @@ func (e *Engine) groupScores(w Weights, scorer ranking.Scorer, kwRank, bm25ByID,
 				cmp.Compare(alone[b], alone[a]),
 				cmp.Compare(vScores[b], vScores[a]),
 				cmp.Compare(kwRank[b], kwRank[a]),
-				cmp.Compare(names[a], names[b]))
+				cmp.Compare(name(a), name(b)))
 		})
 		units = append(units, g)
 	}
@@ -125,20 +137,20 @@ func (e *Engine) groupScores(w Weights, scorer ranking.Scorer, kwRank, bm25ByID,
 			bm25[best] = score
 		}
 		if len(g) > 1 {
-			members[names[best]] = g[1:]
+			members[name(best)] = g[1:]
 		}
 	}
 	return kw, vec, bm25, grouped, members
 }
 
 // restNames are the ids of a group's other passages.
-func (e *Engine) restNames(ids []uint64) []string {
+func restNames(ids []uint64, name ranking.IDLookup) []string {
 	if len(ids) == 0 {
 		return nil
 	}
 	out := make([]string, 0, min(len(ids), maxGroupRest))
 	for _, id := range ids[:cap(out)] {
-		out = append(out, e.origID(id))
+		out = append(out, name(id))
 	}
 	return out
 }

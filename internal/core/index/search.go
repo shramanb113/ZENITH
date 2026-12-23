@@ -752,9 +752,11 @@ func (e *Engine) rankAndFuse(
 	}
 	bm25ByID := bm25Scores(bm25Results)
 	kwRank := buildKwRank(kwScores, bm25ByID)
+	name := ranking.IDLookup(e.origID)
 	var members map[string][]uint64
 	if w.Group != nil {
-		kwRank, vScores, bm25ByID, ident, members = e.groupScores(w, scorer, kwRank, bm25ByID, vScores, ident)
+		name = memoNames(name)
+		kwRank, vScores, bm25ByID, ident, members = e.groupScores(w, scorer, kwRank, bm25ByID, vScores, ident, name)
 	}
 	kwIDs := make([]uint64, 0, len(kwRank))
 	for id := range kwRank {
@@ -763,7 +765,7 @@ func (e *Engine) rankAndFuse(
 
 	score := scorer.Score
 	if ls, ok := scorer.(listScorer); ok && len(ident.docs) > 0 {
-		list := ident.ordered(bm25ByID, vScores, e.origID)
+		list := ident.ordered(bm25ByID, vScores, name)
 		score = func(kwIDs []uint64, kw map[uint64]float64, vcIDs []uint64, vc map[uint64]float64, name ranking.IDLookup) []ranking.ScoredResult {
 			return ls.ScoreWithList(kwIDs, kw, vcIDs, vc, list, ident.weight, name)
 		}
@@ -772,14 +774,14 @@ func (e *Engine) rankAndFuse(
 	respond := func(scored []ranking.ScoredResult) []SearchResponse {
 		results := make([]SearchResponse, len(scored))
 		for i, r := range scored {
-			results[i] = SearchResponse{ID: r.ID, Score: r.Score, Rest: e.restNames(members[r.ID])}
+			results[i] = SearchResponse{ID: r.ID, Score: r.Score, Rest: restNames(members[r.ID], name)}
 		}
 		return results
 	}
 
 	// BM25-only mode: no vector scores are present.
 	if len(vScores) == 0 {
-		return respond(score(kwIDs, kwRank, nil, nil, e.origID)), nil
+		return respond(score(kwIDs, kwRank, nil, nil, name)), nil
 	}
 
 	// Hybrid mode: rank the lexical RRF list by kwRank (BM25-weighted, with
@@ -790,8 +792,9 @@ func (e *Engine) rankAndFuse(
 		vcIDs = append(vcIDs, id)
 	}
 
-	// e.origID is safe here — Engine.mu.RLock() (Search) or Lock() (others) is held.
-	return respond(score(kwIDs, kwRank, vcIDs, vScores, e.origID)), nil
+	// e.origID, behind name, is safe here — Engine.mu.RLock() (Search) or Lock()
+	// (others) is held.
+	return respond(score(kwIDs, kwRank, vcIDs, vScores, name)), nil
 }
 
 // getSemanticNeighbors returns the topN most similar words to token by dot

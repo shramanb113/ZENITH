@@ -3,6 +3,7 @@ package zenith
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
 )
@@ -79,15 +80,19 @@ func (o *searchOptions) rankingWeights(query string) index.Weights {
 }
 
 // documentGroup groups passages as Search's results do (parseChunkID) and, when
-// files is set, a file's passages too.
+// files is set, a file's passages too. A file's key starts with "||", which no
+// document's can, so a file and a document of the same name stay two groups.
 func documentGroup(files bool) index.GroupFunc {
 	return func(id string, attrs index.Attrs) (string, bool) {
-		if doc, c := parseChunkID(id); c != nil {
-			return doc, true
+		// Only a "||" id can be a part, and every candidate passes through here.
+		if strings.Contains(id, "||") {
+			if doc, c := parseChunkID(id); c != nil {
+				return doc, true
+			}
 		}
 		if files {
 			if ref, ok := fileChunk(id, attrs); ok {
-				return ref.Doc, true
+				return "||" + ref.Doc, true
 			}
 		}
 		return "", false
