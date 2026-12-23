@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -34,6 +33,10 @@ type FileOptions struct {
 	MaxQueries int
 	Log        func(format string, args ...any)
 	Chunking   zenith.ChunkOptions // as Options.Chunking
+	Knobs      Knobs               // as Options.Knobs
+	Queries    []string            // as Options.Queries
+	Reuse      bool                // as Options.Reuse
+	Commit     string              // as Options.Commit
 }
 
 // RunFiles indexes every snapshot's files with AddFile and scores each config
@@ -43,20 +46,13 @@ func RunFiles(ctx context.Context, o FileOptions) (*Report, error) {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	var configs []config
-	for _, name := range o.Configs {
-		c, err := parseConfig(strings.TrimSpace(name))
-		if err != nil {
-			return nil, err
-		}
-		configs = append(configs, c)
+	configs, err := parseConfigs(o.Configs, o.Knobs)
+	if err != nil {
+		return nil, err
 	}
-	if len(configs) == 0 {
-		return nil, fmt.Errorf("no configs given")
-	}
-	ids := o.Code.QueryIDs()
-	if o.MaxQueries > 0 && len(ids) > o.MaxQueries {
-		ids = ids[:o.MaxQueries]
+	ids, recorded, err := selectQueries(o.Code.QueryIDs(), o.Queries, o.MaxQueries)
+	if err != nil {
+		return nil, err
 	}
 	var snapshots []string
 	for _, id := range ids {
@@ -68,8 +64,9 @@ func RunFiles(ctx context.Context, o FileOptions) (*Report, error) {
 	if model == "" {
 		model = "bundled default"
 	}
-	rep := &Report{Dataset: o.Code.Name, Split: o.Code.Split, Model: model}
-	opts := Options{Model: o.Model, ModelsDir: o.ModelsDir, Chunking: o.Chunking}
+	rep := &Report{Dataset: o.Code.Name, Split: o.Code.Split, Model: model,
+		Config: o.Knobs.record(o.Chunking), Queries: recorded}
+	opts := Options{Model: o.Model, ModelsDir: o.ModelsDir, Chunking: o.Chunking, Knobs: o.Knobs, Commit: o.Commit}
 
 	type built struct {
 		paths   map[string]string // snapshot -> database
@@ -88,15 +85,33 @@ func RunFiles(ctx context.Context, o FileOptions) (*Report, error) {
 					kind = "bm25"
 				}
 				path := filepath.Join(o.WorkDir, fmt.Sprintf("%s-%s-%s.db", o.Code.Name, snap, kind))
-				logf("indexing snapshot %s into %s", snap, path)
-				files, seconds, size, err := buildFiles(ctx, opts, c, o.Code.Snapshots[snap], path, logf)
+				input, err := hashSnapshot(o.Code.Snapshots[snap])
 				if err != nil {
 					return nil, fmt.Errorf("snapshot %s: %w", snap, err)
 				}
+				key, known := keyFor(opts, c, input)
+				s, same := cached(path, key)
+				if o.Reuse && known && same {
+					logf("reusing %s", path)
+				} else {
+					if o.Reuse && !known {
+						logf("the code or model behind an index cannot be told (uncommitted changes?), so it is rebuilt")
+					}
+					logf("indexing snapshot %s into %s", snap, path)
+					s = stamp{Key: key}
+					if s.Docs, s.Seconds, s.Files, err = buildFiles(ctx, opts, c, o.Code.Snapshots[snap], path, logf); err != nil {
+						return nil, fmt.Errorf("snapshot %s: %w", snap, err)
+					}
+					if known {
+						if err := writeStamp(path, s); err != nil {
+							return nil, err
+						}
+					}
+				}
 				ix.paths[snap] = path
-				ix.files += files
-				ix.seconds += seconds
-				ix.bytes += size
+				ix.files += s.Docs
+				ix.seconds += s.Seconds
+				ix.bytes += total(s.Files)
 			}
 			indexes[c.bm25] = ix
 		}
@@ -119,7 +134,7 @@ func RunFiles(ctx context.Context, o FileOptions) (*Report, error) {
 			dbs[snap] = db
 		}
 		res, err := measure(c, ids, o.Code.Queries, o.Code.Qrels, func(id, query string) ([]string, int, error) {
-			return searchFiles(ctx, dbs[o.Code.SnapshotOf[id]], c, query)
+			return searchFiles(ctx, dbs[o.Code.SnapshotOf[id]], c, o.Knobs, query)
 		})
 		if cerr := closeAll(); err == nil {
 			err = cerr
@@ -134,66 +149,48 @@ func RunFiles(ctx context.Context, o FileOptions) (*Report, error) {
 	return rep, nil
 }
 
+// citationFiles lists the files cited, in the order first cited.
+func citationFiles(citations []zenith.Citation) []string {
+	var files []string
+	for _, cit := range citations {
+		if file, ok := cit.Attrs["file"].(string); ok {
+			files = appendNew(files, file)
+		}
+	}
+	return files
+}
+
 // searchFiles ranks files by their best passage.
-func searchFiles(ctx context.Context, db *zenith.DB, c config, query string) ([]string, int, error) {
+func searchFiles(ctx context.Context, db *zenith.DB, c config, k Knobs, query string) ([]string, int, error) {
 	var opts []zenith.SearchOption
 	if w := c.weightFor(query); w > 0 {
 		opts = append(opts, zenith.WithWeights(w, 0, 0))
 	}
-	var ranked []string
-	add := func(attrs zenith.Attrs) {
-		if file, ok := attrs["file"].(string); ok {
-			ranked = appendNew(ranked, file)
-		}
-	}
 	if c.retrieve {
-		pc, err := db.Retrieve(ctx, query, zenith.RetrieveOptions{MaxTokens: 2000}, opts...)
+		pc, err := db.Retrieve(ctx, query, k.retrieveOptions(), opts...)
 		if err != nil {
 			return nil, 0, err
 		}
-		for _, cit := range pc.Citations {
-			attrs, err := db.GetAttrs(cit.ID)
-			if err != nil {
-				return nil, 0, err
-			}
-			add(attrs)
-		}
-		return ranked, pc.Tokens, nil
+		return citationFiles(pc.Citations), pc.Tokens, nil
 	}
 	rs, err := db.Search(ctx, query, append(opts, zenith.Limit(100), zenith.WithoutRelevance())...)
 	if err != nil {
 		return nil, 0, err
 	}
+	var ranked []string
 	for _, r := range rs {
-		add(r.Attrs)
+		if file, ok := r.Attrs["file"].(string); ok {
+			ranked = appendNew(ranked, file)
+		}
 	}
 	return ranked, 0, nil
 }
 
-// buildFiles adds a snapshot's text files in path order to a fresh database.
-func buildFiles(ctx context.Context, o Options, c config, root, path string, logf func(string, ...any)) (files int, seconds float64, size int64, err error) {
-	old, err := filepath.Glob(path + "*")
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	for _, f := range old {
-		if err := os.Remove(f); err != nil {
-			return 0, 0, 0, err
-		}
-	}
-	c.rerank = false
-	db, err := open(o, c, path)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	defer func() {
-		if db != nil {
-			db.Close()
-		}
-	}()
+type snapshotFile struct{ path, rel string }
 
-	skipped := 0
-	start := time.Now()
+// snapshotFiles lists, in path order, the files of a snapshot that are indexed,
+// and how many are passed over for their size or name.
+func snapshotFiles(root string) (files []snapshotFile, skipped int, err error) {
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -220,39 +217,54 @@ func buildFiles(ctx context.Context, o Options, c config, root, path string, log
 			skipped++
 			return nil
 		}
-		if _, err := db.AddFile(ctx, p, zenith.FileID(rel), zenith.FileAttrs(zenith.Attrs{"file": rel})); err != nil {
+		files = append(files, snapshotFile{path: p, rel: rel})
+		return nil
+	})
+	return files, skipped, err
+}
+
+// addFiles adds a snapshot's files to db.
+func addFiles(ctx context.Context, db *zenith.DB, root string) (added, skipped int, err error) {
+	files, skipped, err := snapshotFiles(root)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, f := range files {
+		if _, err := db.AddFile(ctx, f.path, zenith.FileID(f.rel), zenith.FileAttrs(zenith.Attrs{"file": f.rel})); err != nil {
 			// A file with nothing to index is normal; anything else is not.
 			if strings.Contains(err.Error(), "not indexable") {
 				skipped++
-				return nil
+				continue
 			}
-			return fmt.Errorf("%s: %w", rel, err)
+			return 0, 0, fmt.Errorf("%s: %w", f.rel, err)
 		}
-		files++
-		return nil
-	})
-	if err != nil {
-		return 0, 0, 0, err
+		added++
 	}
+	return added, skipped, nil
+}
+
+// buildFiles adds a snapshot's text files in path order to a fresh database.
+func buildFiles(ctx context.Context, o Options, c config, root, path string, logf func(string, ...any)) (files int, seconds float64, written map[string]int64, err error) {
+	if err := removeIndex(path); err != nil {
+		return 0, 0, nil, err
+	}
+	c.rerank = false
+	db, err := open(o, c, path)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	start := time.Now()
+	files, skipped, err := addFiles(ctx, db, root)
 	seconds = time.Since(start).Seconds()
+	if cerr := db.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return 0, 0, nil, err
+	}
 	if skipped > 0 {
 		logf("skipped %d files (empty, over 1 MB, '#' in the name, or nothing to index)", skipped)
 	}
-	err = db.Close()
-	db = nil
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	written, err := filepath.Glob(path + "*")
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	for _, f := range written {
-		st, err := os.Stat(f)
-		if err != nil {
-			return 0, 0, 0, err
-		}
-		size += st.Size()
-	}
-	return files, seconds, size, nil
+	written, err = indexFiles(path)
+	return files, seconds, written, err
 }

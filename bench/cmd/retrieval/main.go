@@ -1,6 +1,7 @@
 // Command retrieval scores ZENITH on a BEIR-layout collection. See design/EVAL.md.
 //
 //	go run ./cmd/retrieval -data .cache/beir/scifact -config hybrid,retrieve -out scifact.json
+//	go run ./cmd/retrieval -config longfact
 //	go run ./cmd/retrieval -compare before.json after.json
 package main
 
@@ -31,7 +32,7 @@ func run() error {
 	split := flag.String("split", "test", "qrels file: test, dev or train")
 	code := flag.String("code", "", "code collection directory (snapshots/, queries.jsonl, qrels/), instead of -data")
 	work := flag.String("work", os.TempDir(), "where to build indexes")
-	configs := flag.String("config", "bm25,dense,hybrid,hybrid-w2,retrieve", "comma-separated: bm25, dense, hybrid, hybrid-wN, q-wN, rerank, retrieve")
+	configs := flag.String("config", "bm25,dense,hybrid,hybrid-w2,retrieve", "comma-separated: bm25, dense, hybrid, hybrid-wN, q-wN, rerank, retrieve; or longfact alone")
 	models := flag.String("models", "", "models directory, for the reranker")
 	model := flag.String("model", "", "embedding model id (default: the bundled one)")
 	maxQ := flag.Int("max-queries", 0, "score only the first N queries (0 = all)")
@@ -40,6 +41,11 @@ func run() error {
 	flag.IntVar(&chunking.MaxTokens, "chunk-tokens", 0, "tokens per passage (0 = as shipped)")
 	flag.IntVar(&chunking.Window, "window", 0, "tokens the model reads (0 = its default)")
 	flag.BoolVar(&chunking.Disabled, "whole", false, "do not measure passages against the model; with -chunk-tokens 1000000 files stay whole")
+	var knobs evalrun.Knobs
+	evalrun.BindKnobs(flag.CommandLine, &knobs)
+	reuse := flag.Bool("reuse", false, "keep an index whose <db>.stamp matches this program, code, model, chunking and input")
+	queriesFile := flag.String("queries", "", "score only the query ids listed in this file, one per line")
+	longFact := flag.String("longfact", "testdata/longfact", "planted-fact set, for -config longfact")
 	compare := flag.Bool("compare", false, "compare two reports: -compare before.json after.json")
 	flag.Parse()
 
@@ -59,12 +65,35 @@ func run() error {
 		fmt.Print(s)
 		return err
 	}
-	if (*data == "") == (*code == "") {
+	planted := *configs == "longfact"
+	if planted && (*data != "" || *code != "" || *queriesFile != "" || *maxQ != 0 || *reuse) {
+		return fmt.Errorf("-config longfact takes none of -data, -code, -queries, -max-queries and -reuse")
+	}
+	if !planted && (*data == "") == (*code == "") {
 		return fmt.Errorf("exactly one of -data and -code is required")
 	}
+	var queries []string
+	if *queriesFile != "" {
+		var err error
+		if queries, err = evalrun.ReadQueryIDs(*queriesFile); err != nil {
+			return err
+		}
+	}
+	revision := commit() // before the run: files may be edited while it works
+	built := indexCommit()
 	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
 	var score func() (*evalrun.Report, error)
-	if *code != "" {
+	if planted {
+		set, err := dataset.LoadLongFact(*longFact)
+		if err != nil {
+			return err
+		}
+		score = func() (*evalrun.Report, error) {
+			return evalrun.RunLongFact(context.Background(), evalrun.LongFactOptions{
+				Set: set, Chunking: chunking, ModelsDir: *models, Model: *model, Knobs: knobs, Log: logf,
+			})
+		}
+	} else if *code != "" {
 		set, err := dataset.LoadCode(*code, *split)
 		if err != nil {
 			return err
@@ -73,6 +102,7 @@ func run() error {
 			return evalrun.RunFiles(context.Background(), evalrun.FileOptions{
 				Code: set, Chunking: chunking, WorkDir: *work, ModelsDir: *models, Model: *model,
 				Configs: strings.Split(*configs, ","), MaxQueries: *maxQ, Log: logf,
+				Knobs: knobs, Queries: queries, Reuse: *reuse, Commit: built,
 			})
 		}
 	} else {
@@ -84,13 +114,13 @@ func run() error {
 			return evalrun.Run(context.Background(), evalrun.Options{
 				Set: set, Chunking: chunking, WorkDir: *work, ModelsDir: *models, Model: *model,
 				Configs: strings.Split(*configs, ","), MaxQueries: *maxQ, Log: logf,
+				Knobs: knobs, Queries: queries, Reuse: *reuse, Commit: built,
 			})
 		}
 	}
 	if err := os.MkdirAll(*work, 0o755); err != nil {
 		return err
 	}
-	revision := commit() // before the run: files may be edited while it works
 	rep, err := score()
 	if err != nil {
 		return err
@@ -99,6 +129,15 @@ func run() error {
 
 	fmt.Printf("%s/%s  %d docs  %d queries  model %s  commit %s\n%s\n\n", rep.Dataset, rep.Split, rep.Docs,
 		len(rep.Results[0].QueryIDs), rep.Model, rep.Commit, rep.Machine)
+	if len(rep.Config) > 0 {
+		fmt.Printf("settings: %v\n\n", rep.Config)
+	}
+	if planted {
+		r := rep.Results[0]
+		fmt.Printf("longfact: found %.0f of %d, %.0f tokens, p50 %.1f ms\n",
+			r.Mean[evalrun.Found]*float64(len(r.QueryIDs)), len(r.QueryIDs), r.Tokens, r.P50)
+		return write(*out, rep)
+	}
 	fmt.Println("| config | nDCG@10 | Recall@10 | P@3 | MRR@10 | Hit@10 | p50 ms | p95 ms | p99 ms | index s | MB | tokens |")
 	fmt.Println("|---|---|---|---|---|---|---|---|---|---|---|---|")
 	for _, r := range rep.Results {
@@ -110,14 +149,19 @@ func run() error {
 			r.Mean[evalrun.NDCG10], r.Mean[evalrun.Recall10], r.Mean[evalrun.Precision3], r.Mean[evalrun.MRR10], r.Mean[evalrun.Hit10],
 			r.P50, r.P95, r.P99, r.IndexSeconds, float64(r.Bytes)/1e6, tokens)
 	}
-	if *out != "" {
-		b, err := json.MarshalIndent(rep, "", " ")
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(*out, b, 0o644)
+	return write(*out, rep)
+}
+
+// write saves the report to path, if one was given.
+func write(path string, rep *evalrun.Report) error {
+	if path == "" {
+		return nil
 	}
-	return nil
+	b, err := json.MarshalIndent(rep, "", " ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o644)
 }
 
 func read(path string) (*evalrun.Report, error) {
@@ -141,6 +185,28 @@ func commit() string {
 	id := strings.TrimSpace(string(out))
 	if exec.Command("git", "diff", "--quiet", "HEAD").Run() != nil {
 		id += "+changes"
+	}
+	return id
+}
+
+// indexPaths is the code that decides what an index holds: the library and the
+// harness that feeds it.
+var indexPaths = []string{":/pkg", ":/internal", ":/go.mod", ":/go.sum", ":/bench/internal", ":/bench/go.mod", ":/bench/go.sum"}
+
+// indexCommit is the last commit that changed indexPaths, or "" when that does
+// not describe the files on disk, so that -reuse rebuilds.
+func indexCommit() string {
+	git := func(args ...string) (string, bool) {
+		out, err := exec.Command("git", append(append(args, "--"), indexPaths...)...).Output()
+		return strings.TrimSpace(string(out)), err == nil
+	}
+	changed, ok := git("status", "--porcelain", "--untracked-files=all")
+	if !ok || changed != "" {
+		return ""
+	}
+	id, ok := git("log", "-1", "--format=%h")
+	if !ok {
+		return ""
 	}
 	return id
 }

@@ -5,7 +5,6 @@ package evalrun
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -26,18 +25,22 @@ const (
 	Hit10      = "hit@10"
 )
 
-var metricNames = []string{NDCG10, Recall10, Precision3, MRR10, Hit10}
+var metricNames = []string{NDCG10, Recall10, Precision3, MRR10, Hit10, Found}
 
 // Options describes one run.
 type Options struct {
 	Set        *dataset.Set
-	WorkDir    string   // indexes are built here, replacing any left by an earlier run
-	ModelsDir  string   // where the reranker (and a non-bundled Model) live
-	Model      string   // embedding model id; "" = the bundled default
-	Configs    []string // bm25, dense, hybrid, hybrid-w<N>, q-w<N>, rerank, retrieve
-	MaxQueries int      // 0 = all; otherwise the first N in id order
+	WorkDir    string              // indexes are built here, replacing any left by an earlier run
+	ModelsDir  string              // where the reranker (and a non-bundled Model) live
+	Model      string              // embedding model id; "" = the bundled default
+	Configs    []string            // bm25, dense, hybrid, hybrid-w<N>, q-w<N>, rerank, retrieve
+	MaxQueries int                 // 0 = all; otherwise the first N in id order
 	Chunking   zenith.ChunkOptions // how long documents and files are cut; zero = as shipped
 	Log        func(format string, args ...any)
+	Knobs      Knobs    // Phase 3 settings; zero = as shipped
+	Queries    []string // score only these query ids; empty = all
+	Reuse      bool     // keep an index whose stamp matches
+	Commit     string   // of the index-affecting code; "" = unknown, so nothing is reused
 }
 
 // ConfigResult is what one configuration scored and cost.
@@ -50,8 +53,8 @@ type ConfigResult struct {
 	P50          float64              `json:"p50_ms"`
 	P95          float64              `json:"p95_ms"`
 	P99          float64              `json:"p99_ms"`
-	IndexSeconds float64              `json:"index_seconds"` // of the index this config reads; configs share it
-	Bytes        int64                `json:"bytes"`         // its size on disk after Close
+	IndexSeconds float64              `json:"index_seconds"`    // of the index this config reads; configs share it
+	Bytes        int64                `json:"bytes"`            // its size on disk after Close
 	Tokens       float64              `json:"tokens,omitempty"` // retrieve only: mean context size
 }
 
@@ -64,6 +67,9 @@ type Report struct {
 	Commit  string         `json:"commit,omitempty"`
 	Machine string         `json:"machine,omitempty"`
 	Results []ConfigResult `json:"results"`
+
+	Config  map[string]string `json:"config,omitempty"`  // every setting that differs from what ships
+	Queries []string          `json:"queries,omitempty"` // the ids scored, when a list narrowed them
 }
 
 type config struct {
@@ -71,6 +77,7 @@ type config struct {
 	bm25        bool
 	rerank      bool
 	retrieve    bool
+	longfact    bool
 	vector      float64 // 0 = shipped default
 	questions   bool    // vector applies to questions only, as the library's own weight does
 }
@@ -96,6 +103,8 @@ func parseConfig(name string) (config, error) {
 		c.rerank, c.label = true, "shipped Search + reranker"
 	case name == "retrieve":
 		c.retrieve, c.label = true, "shipped Retrieve (2000 tokens)"
+	case name == "longfact":
+		c.retrieve, c.longfact, c.label = true, true, "planted facts, Retrieve (2000 tokens)"
 	case strings.HasPrefix(name, "hybrid-w"):
 		w, err := strconv.ParseFloat(strings.TrimPrefix(name, "hybrid-w"), 64)
 		if err != nil || w <= 0 {
@@ -119,33 +128,47 @@ type index struct {
 	bytes   int64
 }
 
-// Run builds the indexes the configs need and scores each config.
-func Run(ctx context.Context, o Options) (*Report, error) {
-	logf := o.Log
-	if logf == nil {
-		logf = func(string, ...any) {}
-	}
+// parseConfigs parses the configs of a BEIR or code run and refuses the knobs
+// that run would not read.
+func parseConfigs(names []string, k Knobs) ([]config, error) {
 	var configs []config
-	for _, name := range o.Configs {
+	for _, name := range names {
 		c, err := parseConfig(strings.TrimSpace(name))
 		if err != nil {
 			return nil, err
+		}
+		if c.longfact {
+			return nil, fmt.Errorf("config longfact runs on its own set, not on a collection")
 		}
 		configs = append(configs, c)
 	}
 	if len(configs) == 0 {
 		return nil, fmt.Errorf("no configs given")
 	}
+	return configs, k.check(configs)
+}
 
-	ids := o.Set.QueryIDs()
-	if o.MaxQueries > 0 && len(ids) > o.MaxQueries {
-		ids = ids[:o.MaxQueries]
+// Run builds the indexes the configs need and scores each config.
+func Run(ctx context.Context, o Options) (*Report, error) {
+	logf := o.Log
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	configs, err := parseConfigs(o.Configs, o.Knobs)
+	if err != nil {
+		return nil, err
+	}
+	ids, recorded, err := selectQueries(o.Set.QueryIDs(), o.Queries, o.MaxQueries)
+	if err != nil {
+		return nil, err
 	}
 	model := o.Model
 	if model == "" {
 		model = "bundled default"
 	}
-	rep := &Report{Dataset: o.Set.Name, Split: o.Set.Split, Docs: len(o.Set.Docs), Model: model}
+	rep := &Report{Dataset: o.Set.Name, Split: o.Set.Split, Docs: len(o.Set.Docs), Model: model,
+		Config: o.Knobs.record(o.Chunking), Queries: recorded}
+	input := hashDocs(o.Set.Docs)
 
 	built := map[string]index{}
 	for _, c := range configs {
@@ -155,10 +178,25 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 		}
 		ix, ok := built[path]
 		if !ok {
-			logf("indexing %d documents into %s", len(o.Set.Docs), path)
-			var err error
-			if ix, err = build(ctx, o, c, path); err != nil {
-				return nil, fmt.Errorf("index for %s: %w", c.name, err)
+			key, known := keyFor(o, c, input)
+			if s, same := cached(path, key); o.Reuse && known && same {
+				logf("reusing %s", path)
+				ix = index{seconds: s.Seconds, bytes: total(s.Files)}
+			} else {
+				if o.Reuse && !known {
+					logf("the code or model behind an index cannot be told (uncommitted changes?), so it is rebuilt")
+				}
+				logf("indexing %d documents into %s", len(o.Set.Docs), path)
+				var files map[string]int64
+				var err error
+				if ix, files, err = build(ctx, o, c, path); err != nil {
+					return nil, fmt.Errorf("index for %s: %w", c.name, err)
+				}
+				if known {
+					if err := writeStamp(path, stamp{Key: key, Seconds: ix.seconds, Docs: len(o.Set.Docs), Files: files}); err != nil {
+						return nil, err
+					}
+				}
 			}
 			built[path] = ix
 		}
@@ -192,47 +230,36 @@ func open(o Options, c config, path string) (*zenith.DB, error) {
 	}
 	if c.rerank {
 		opts = append(opts, zenith.WithReranker(true))
+		if o.Knobs.Reranker != "" {
+			opts = append(opts, zenith.WithRerankerModel(o.Knobs.Reranker))
+		}
 	}
 	return zenith.Open(path, opts...)
 }
 
-func build(ctx context.Context, o Options, c config, path string) (index, error) {
-	old, err := filepath.Glob(path + "*")
-	if err != nil {
-		return index{}, err
-	}
-	for _, f := range old {
-		if err := os.Remove(f); err != nil {
-			return index{}, err
-		}
+func build(ctx context.Context, o Options, c config, path string) (index, map[string]int64, error) {
+	if err := removeIndex(path); err != nil {
+		return index{}, nil, err
 	}
 	c.rerank = false
 	db, err := open(o, c, path)
 	if err != nil {
-		return index{}, err
+		return index{}, nil, err
 	}
 	start := time.Now()
 	if err := db.AddBatch(ctx, o.Set.Docs); err != nil {
 		db.Close()
-		return index{}, err
+		return index{}, nil, err
 	}
 	seconds := time.Since(start).Seconds()
 	if err := db.Close(); err != nil {
-		return index{}, err
+		return index{}, nil, err
 	}
-	files, err := filepath.Glob(path + "*")
+	files, err := indexFiles(path)
 	if err != nil {
-		return index{}, err
+		return index{}, nil, err
 	}
-	var size int64
-	for _, f := range files {
-		st, err := os.Stat(f)
-		if err != nil {
-			return index{}, err
-		}
-		size += st.Size()
-	}
-	return index{seconds: seconds, bytes: size}, nil
+	return index{seconds: seconds, bytes: total(files)}, files, nil
 }
 
 func score(ctx context.Context, o Options, c config, path string, ids []string) (res ConfigResult, err error) {
@@ -252,7 +279,7 @@ func score(ctx context.Context, o Options, c config, path string, ids []string) 
 			opts = append(opts, zenith.WithWeights(w, 0, 0))
 		}
 		if c.retrieve {
-			pc, err := db.Retrieve(ctx, query, zenith.RetrieveOptions{MaxTokens: 2000}, opts...)
+			pc, err := db.Retrieve(ctx, query, o.Knobs.retrieveOptions(), opts...)
 			if err != nil {
 				return nil, 0, err
 			}

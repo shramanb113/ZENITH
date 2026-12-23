@@ -1,0 +1,9 @@
+{"_id":"allot-start","doc":"allotment","position":"start","fact":"The spare key for the projector cabinet hangs on a hook inside the cupboard under the stairs.","query":"where can I find the key that opens the locker with the beamer in it"}
+{"_id":"allot-middle","doc":"allotment","position":"middle","fact":"Our travel insurance stops covering hired cars after the twenty-first day abroad.","query":"how long is a rented vehicle insured on a trip overseas"}
+{"_id":"allot-end","doc":"allotment","position":"end","fact":"The payroll system locks each month's timesheets at noon on the twenty-sixth.","query":"when is the deadline after which I can no longer edit my working hours"}
+{"_id":"theatre-start","doc":"theatre","position":"start","fact":"Grandmother's wedding ring was left with a jeweller on Marlow Street to be resized.","query":"which shop is altering the family heirloom that goes on a finger"}
+{"_id":"theatre-middle","doc":"theatre","position":"middle","fact":"The aquarium heater should be set to twenty-five degrees for the angelfish.","query":"what water temperature do the tropical fish need"}
+{"_id":"theatre-end","doc":"theatre","position":"end","fact":"Credentials for the staging database are rotated every ninety days.","query":"how often do the passwords of the test server's data store change"}
+{"_id":"furniture-start","doc":"furniture","position":"start","fact":"The late bus to the airport leaves from stand F outside the central library.","query":"where do I catch the night coach for my flight"}
+{"_id":"furniture-middle","doc":"furniture","position":"middle","fact":"Our landlord requires two months' written notice before anyone moves out of the flat.","query":"how much warning must tenants give if they want to leave"}
+{"_id":"furniture-end","doc":"furniture","position":"end","fact":"The vet found that the cat is allergic to chicken and should be given fish-based meals.","query":"which meat must our pet not eat"}

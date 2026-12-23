@@ -1,0 +1,119 @@
+package evalrun
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/shramanb113/ZENITH/pkg/zenith"
+)
+
+// Knobs are the Phase 3 settings of one run. The zero value of each means "as
+// shipped". A knob is wired when the library option it sets exists; until then
+// check refuses it, so that no run reports a setting nothing read.
+type Knobs struct {
+	MinRelevance      float64 // RetrieveOptions.MinRelevance; negative keeps every candidate
+	MaxPerSource      int     // not wired
+	SentenceRelevance bool    // not wired
+	GroupFiles        bool    // not wired
+	Fusion            string  // "" (rrf) or "minmax:A"; not wired
+	IdentBoost        float64 // not wired
+	Reranker          string  // cross-encoder id of the rerank config
+	RerankDepth       int     // not wired
+	RerankBlend       float64 // not wired
+	PathParts         int     // not wired
+}
+
+// BindKnobs adds one flag per knob to fs, filling k when fs is parsed.
+func BindKnobs(fs *flag.FlagSet, k *Knobs) {
+	fs.Float64Var(&k.MinRelevance, "min-relevance", 0, "Retrieve's relevance floor (0 = as shipped, negative = none)")
+	fs.IntVar(&k.MaxPerSource, "max-per-source", 0, "passages Retrieve keeps per source (0 = as shipped)")
+	fs.BoolVar(&k.SentenceRelevance, "sentence-relevance", false, "judge relevance by the best sentence")
+	fs.BoolVar(&k.GroupFiles, "group-files", false, "fuse evidence per file")
+	fs.Func("fusion", "rrf (as shipped) or minmax:A", func(s string) error {
+		if s == "rrf" {
+			k.Fusion = ""
+			return nil
+		}
+		a, ok := strings.CutPrefix(s, "minmax:")
+		if _, err := strconv.ParseFloat(a, 64); !ok || err != nil {
+			return fmt.Errorf("want rrf or minmax:<number>")
+		}
+		k.Fusion = s
+		return nil
+	})
+	fs.Float64Var(&k.IdentBoost, "ident-boost", 0, "weight of exact identifier matches (0 = as shipped)")
+	fs.StringVar(&k.Reranker, "reranker", "", "cross-encoder of the rerank config (default: as shipped)")
+	fs.IntVar(&k.RerankDepth, "rerank-depth", 0, "candidates the reranker reads (0 = as shipped)")
+	fs.Float64Var(&k.RerankBlend, "rerank-blend", 0, "weight of the reranker's rank (0 = as shipped)")
+	fs.IntVar(&k.PathParts, "path-parts", 0, "path components embedded with a file passage (0 = as shipped)")
+}
+
+// ParseOptions reads the knob flags from args.
+func ParseOptions(args []string) (Knobs, error) {
+	var k Knobs
+	fs := flag.NewFlagSet("knobs", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	BindKnobs(fs, &k)
+	err := fs.Parse(args)
+	return k, err
+}
+
+// check refuses a knob that would have no effect on this run.
+func (k Knobs) check(configs []config) error {
+	for _, u := range []struct {
+		flag string
+		set  bool
+	}{
+		{"-max-per-source", k.MaxPerSource != 0},
+		{"-sentence-relevance", k.SentenceRelevance},
+		{"-group-files", k.GroupFiles},
+		{"-fusion", k.Fusion != ""},
+		{"-ident-boost", k.IdentBoost != 0},
+		{"-rerank-depth", k.RerankDepth != 0},
+		{"-rerank-blend", k.RerankBlend != 0},
+		{"-path-parts", k.PathParts != 0},
+	} {
+		if u.set {
+			return fmt.Errorf("%s is not wired yet: the library has no such option", u.flag)
+		}
+	}
+	if k.MinRelevance != 0 && !slices.ContainsFunc(configs, func(c config) bool { return c.retrieve }) {
+		return fmt.Errorf("-min-relevance needs the retrieve or longfact config")
+	}
+	if k.Reranker != "" && !slices.ContainsFunc(configs, func(c config) bool { return c.rerank }) {
+		return fmt.Errorf("-reranker needs the rerank config")
+	}
+	return nil
+}
+
+// record lists every setting that differs from what ships, by flag name.
+func (k Knobs) record(c zenith.ChunkOptions) map[string]string {
+	m := map[string]string{}
+	add := func(name string, set bool, value any) {
+		if set {
+			m[name] = fmt.Sprint(value)
+		}
+	}
+	add("min-relevance", k.MinRelevance != 0, k.MinRelevance)
+	add("max-per-source", k.MaxPerSource != 0, k.MaxPerSource)
+	add("sentence-relevance", k.SentenceRelevance, true)
+	add("group-files", k.GroupFiles, true)
+	add("fusion", k.Fusion != "", k.Fusion)
+	add("ident-boost", k.IdentBoost != 0, k.IdentBoost)
+	add("reranker", k.Reranker != "", k.Reranker)
+	add("rerank-depth", k.RerankDepth != 0, k.RerankDepth)
+	add("rerank-blend", k.RerankBlend != 0, k.RerankBlend)
+	add("path-parts", k.PathParts != 0, k.PathParts)
+	add("chunk-tokens", c.MaxTokens != 0, c.MaxTokens)
+	add("window", c.Window != 0, c.Window)
+	add("whole", c.Disabled, true)
+	return m
+}
+
+func (k Knobs) retrieveOptions() zenith.RetrieveOptions {
+	return zenith.RetrieveOptions{MaxTokens: 2000, MinRelevance: k.MinRelevance}
+}
