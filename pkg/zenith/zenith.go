@@ -77,6 +77,10 @@ type DB struct {
 	// embedding is held for reading while texts are embedded outside mu, and
 	// for writing by Close, which takes the model away.
 	embedding sync.RWMutex
+	// closing is cancelled as Close begins, to end calls to a remote model
+	// that Close would otherwise wait for (see useRemote).
+	closing     context.Context
+	stopRemotes context.CancelFunc
 
 	// noise is the embedder's background similarity, measured on first use so
 	// Relevance can tell a real match from the model's usual floor. corpus is
@@ -175,6 +179,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 		remote:   remote,
 		calib:    make(chan struct{}, 1),
 	}
+	db.closing, db.stopRemotes = context.WithCancel(context.Background())
 	if tc, ok := any(emb).(embedding.TokenCounter); ok && !o.chunking.Disabled && tc.TokenBudget() > 0 {
 		db.counter = tc
 	}
@@ -860,6 +865,7 @@ func (db *DB) Close() (err error) {
 			db.ckptStop = nil
 		}
 
+		db.stopRemotes()
 		db.embedding.Lock()
 		defer db.embedding.Unlock()
 		db.mu.Lock()

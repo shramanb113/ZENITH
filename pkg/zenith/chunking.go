@@ -181,9 +181,17 @@ func (db *DB) writable() error {
 // prepare cuts and embeds docs. It takes no part of db.mu, so that reads carry
 // on however much there is to embed. The vectors are computed once and used for
 // both the log (so replay never re-embeds) and the index.
-func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[string]string) ([]docWrite, error) {
-	db.embedding.RLock()
-	defer db.embedding.RUnlock()
+func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[string]string) (_ []docWrite, err error) {
+	if db.remote {
+		caller := ctx
+		var done func()
+		ctx, done = db.useRemote(ctx)
+		defer done()
+		defer func() { err = db.closedDuring(caller, err) }()
+	} else {
+		db.embedding.RLock()
+		defer db.embedding.RUnlock()
+	}
 	if err := db.writable(); err != nil {
 		return nil, err
 	}
@@ -203,7 +211,6 @@ func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[str
 	if db.remote {
 		// Every vector or nothing: a document stored without one would be
 		// missing from semantic search with nothing to show it.
-		var err error
 		if vecs, err = db.engine.EmbedTextsStrict(ctx, texts); err != nil {
 			return nil, fmt.Errorf("zenith: %w", err)
 		}

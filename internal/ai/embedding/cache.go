@@ -113,30 +113,22 @@ func (c *CachingEmbedder) Embed(ctx context.Context, text string) ([]float32, er
 		}
 	}
 
-	v, err := c.flight(ctx, &c.embedSF, text, func() (any, error) {
-		vec, err := c.base.Embed(ctx, text)
-		// A nil/empty vector represents a failed embedding even when err is
-		// nil (some embedders signal per-item failure that way). Never cache
-		// that — it would poison the entry forever and the caller would
-		// keep getting a silent "success" with nothing usable.
-		if err == nil && len(vec) > 0 {
-			c.cache.Add(text, cloneVec(vec))
-			if c.persistUsable() {
-				if perr := c.persist.PutEmbedding(c.persistentKey('D', text), vec); perr != nil {
-					slog.Warn("embedding: persistent cache write failed", "error", perr)
-				}
+	vec, err := c.flight(ctx, &c.embedSF, text, func() ([]float32, error) {
+		return c.base.Embed(ctx, text)
+	}, func(vec []float32) {
+		c.cache.Add(text, cloneVec(vec))
+		if c.persistUsable() {
+			if perr := c.persist.PutEmbedding(c.persistentKey('D', text), vec); perr != nil {
+				slog.Warn("embedding: persistent cache write failed", "error", perr)
 			}
 		}
-		return vec, err
 	})
 	if err != nil {
 		return nil, err
 	}
-	// Every caller sharing this in-flight Do (including the one that
-	// triggered it) gets the same underlying slice back from singleflight —
-	// clone before returning so one caller mutating its copy can't corrupt
-	// another's, the same invariant cloneVec already gives every cache hit.
-	return cloneVec(v.([]float32)), nil
+	// Every caller sharing one call gets the same slice back: clone, so that one
+	// changing its copy cannot change another's.
+	return cloneVec(vec), nil
 }
 
 // EmbedBatch has no singleflight dedup, unlike Embed/EmbedQuery above — a
@@ -234,22 +226,22 @@ func (c *CachingEmbedder) EmbedQuery(ctx context.Context, text string) ([]float3
 			return cloneVec(val), nil
 		}
 	}
-	v, err := c.flight(ctx, &c.querySF, text, func() (any, error) {
-		vec, err := q.EmbedQuery(ctx, text)
-		if err == nil && len(vec) > 0 {
-			c.queryCache.Add(text, cloneVec(vec))
-			if c.persistUsable() {
-				if perr := c.persist.PutEmbedding(c.persistentKey('Q', text), vec); perr != nil {
-					slog.Warn("embedding: persistent cache write failed", "error", perr)
-				}
+	vec, err := c.flight(ctx, &c.querySF, text, func() ([]float32, error) {
+		return q.EmbedQuery(ctx, text)
+	}, func(vec []float32) {
+		c.queryCache.Add(text, cloneVec(vec))
+		if c.persistUsable() {
+			if perr := c.persist.PutEmbedding(c.persistentKey('Q', text), vec); perr != nil {
+				slog.Warn("embedding: persistent cache write failed", "error", perr)
 			}
 		}
-		return vec, err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return cloneVec(v.([]float32)), nil
+	// Every caller sharing one call gets the same slice back: clone, so that one
+	// changing its copy cannot change another's.
+	return cloneVec(vec), nil
 }
 
 // cancelledCaller marks a shared call that failed because the caller running it
@@ -258,21 +250,35 @@ type cancelledCaller struct{ error }
 
 func (e cancelledCaller) Unwrap() error { return e.error }
 
-// flight runs fn once for all concurrent callers of key. With a remote model,
-// which can take as long as its server likes, every caller still returns when
-// its own ctx ends, and one caller's cancellation does not fail the others.
-func (c *CachingEmbedder) flight(ctx context.Context, g *singleflight.Group, key string, fn func() (any, error)) (any, error) {
+// flight runs call once for all concurrent callers of key and hands a vector it
+// produced to store. A nil or empty vector is a failed embedding even without an
+// error (some embedders report one item's failure that way) and is not stored.
+//
+// With a remote model, which can take as long as its server likes, every caller
+// returns when its own ctx ends and one caller's cancellation does not fail the
+// others. store then runs only in a caller that is still waiting: one that gave
+// up may already have closed the persistent cache.
+func (c *CachingEmbedder) flight(ctx context.Context, g *singleflight.Group, key string, call func() ([]float32, error), store func([]float32)) ([]float32, error) {
 	if !IsRemote(c.base) {
-		v, err, _ := g.Do(key, fn)
-		return v, err
+		v, err, _ := g.Do(key, func() (any, error) {
+			vec, err := call()
+			if err == nil && len(vec) > 0 {
+				store(vec)
+			}
+			return vec, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		return v.([]float32), nil
 	}
 	for {
 		ch := g.DoChan(key, func() (any, error) {
-			v, err := fn()
+			vec, err := call()
 			if err != nil && ctx.Err() != nil {
 				err = cancelledCaller{err}
 			}
-			return v, err
+			return vec, err
 		})
 		select {
 		case r := <-ch:
@@ -280,7 +286,14 @@ func (c *CachingEmbedder) flight(ctx context.Context, g *singleflight.Group, key
 			if errors.As(r.Err, &gone) && ctx.Err() == nil {
 				continue
 			}
-			return r.Val, r.Err
+			if r.Err != nil {
+				return nil, r.Err
+			}
+			vec := r.Val.([]float32)
+			if len(vec) > 0 {
+				store(vec)
+			}
+			return vec, nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}

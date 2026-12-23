@@ -23,7 +23,11 @@ type hangingServer struct {
 	match   func(input string) bool
 	release chan struct{}
 	held    chan struct{} // one value per request that started to hang
+	once    sync.Once
 }
+
+// free lets every held request answer.
+func (h *hangingServer) free() { h.once.Do(func() { close(h.release) }) }
 
 func startHanging(t *testing.T) *hangingServer {
 	t.Helper()
@@ -54,7 +58,7 @@ func startHanging(t *testing.T) *hangingServer {
 	}))
 	h.url = srv.URL
 	t.Cleanup(srv.Close)
-	t.Cleanup(func() { close(h.release) }) // runs first
+	t.Cleanup(h.free) // runs first
 	return h
 }
 

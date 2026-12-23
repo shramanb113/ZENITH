@@ -111,29 +111,56 @@ func (db *DB) noiseFloor(ctx context.Context) (relevance.Noise, error) {
 // db.mu is taken, so a slow or hung server neither blocks writers and Close nor
 // outlives ctx. The vectors travel to the engine in the returned context. A
 // local model is left to the engine.
-func (db *DB) remoteVectors(ctx context.Context, query string, wantRelevance bool) (context.Context, error) {
+func (db *DB) remoteVectors(ctx context.Context, query string, wantRelevance bool) (_ context.Context, err error) {
 	if !db.remote {
 		return ctx, nil
 	}
+	call, done := db.useRemote(ctx)
+	defer done()
 	if db.closed.Load() {
 		return ctx, ErrClosed
 	}
-	vecs := make(map[string][]float32)
+	defer func() { err = db.closedDuring(ctx, err) }()
+
+	// A blank query gets no vector, so that the engine does not ask for one.
+	vecs := map[string][]float32{query: nil}
 	if strings.TrimSpace(query) != "" {
-		v, err := db.engine.EmbedQueryStrict(ctx, query)
+		v, err := db.engine.EmbedQueryStrict(call, query)
 		if err != nil {
 			return ctx, fmt.Errorf("zenith: %w", err)
 		}
 		vecs[query] = v
 	}
 	if wantRelevance && db.semantic {
-		probes, err := db.calibrateRemote(ctx)
+		probes, err := db.calibrateRemote(call)
 		if err != nil {
 			return ctx, fmt.Errorf("zenith: relevance: %w", err)
 		}
 		maps.Copy(vecs, probes)
 	}
 	return embedding.WithQueryVectors(ctx, vecs), nil
+}
+
+// useRemote brackets calls to a remote model: Close does not take the model
+// (or return) until done is called, and the returned ctx ends as Close begins,
+// so a hung server does not hold Close up.
+func (db *DB) useRemote(ctx context.Context) (_ context.Context, done func()) {
+	db.embedding.RLock()
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(db.closing, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+		db.embedding.RUnlock()
+	}
+}
+
+// closedDuring reports a failure caused by Close cancelling a call as ErrClosed.
+func (db *DB) closedDuring(caller context.Context, err error) error {
+	if err != nil && db.closing.Err() != nil && caller.Err() == nil {
+		return ErrClosed
+	}
+	return err
 }
 
 // calibrateRemote measures the model's noise floor once and, when the index is
