@@ -145,6 +145,13 @@ func RunFiles(ctx context.Context, o FileOptions) (*Report, error) {
 		res, err := measure(c, ids, o.Code.Queries, o.Code.Qrels, func(id, query string) ([]string, int, error) {
 			return searchFiles(ctx, dbs[o.Code.SnapshotOf[id]], c, o.Knobs, query)
 		}, reference)
+		if err == nil && o.Knobs.CandidateDocs && !c.retrieve {
+			res.CandidateDocs, err = meanDocs(ids, func(id string) (int, error) {
+				query := o.Code.Queries[id]
+				rs, err := dbs[o.Code.SnapshotOf[id]].Search(ctx, query, candidateOptions(c, o.Knobs, query)...)
+				return len(rankedFiles(rs)), err
+			})
+		}
 		if cerr := closeAll(); err == nil {
 			err = cerr
 		}
@@ -171,7 +178,7 @@ func citationFiles(citations []zenith.Citation) []string {
 
 // searchFiles ranks files by their best passage.
 func searchFiles(ctx context.Context, db *zenith.DB, c config, k Knobs, query string) ([]string, int, error) {
-	var opts []zenith.SearchOption
+	opts := k.searchOptions()
 	if w := c.weightFor(query); w > 0 {
 		opts = append(opts, zenith.WithWeights(w, 0, 0))
 	}
@@ -186,13 +193,18 @@ func searchFiles(ctx context.Context, db *zenith.DB, c config, k Knobs, query st
 	if err != nil {
 		return nil, 0, err
 	}
-	var ranked []string
+	return rankedFiles(rs), 0, nil
+}
+
+// rankedFiles lists the files of search results, in the order first seen.
+func rankedFiles(rs []zenith.Result) []string {
+	var files []string
 	for _, r := range rs {
 		if file, ok := r.Attrs["file"].(string); ok {
-			ranked = appendNew(ranked, file)
+			files = appendNew(files, file)
 		}
 	}
-	return ranked, 0, nil
+	return files
 }
 
 type snapshotFile struct{ path, rel string }

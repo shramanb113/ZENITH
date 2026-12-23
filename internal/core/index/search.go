@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -102,6 +103,20 @@ type Weights struct {
 	Vector   float64
 	Phonetic float64
 	RRF      float64
+	// Ident is the RRF weight of the list of documents holding one of the
+	// query's identifiers exactly (ident.go). Experimental; zero is off.
+	Ident float64
+	// Group fuses keyword and vector evidence per group before ranking
+	// (group.go); nil ranks each stored passage on its own. GroupTag names what
+	// Group does, for the query cache: a Group without a tag is never cached.
+	// Experimental.
+	Group    GroupFunc
+	GroupTag string
+	GroupAgg Aggregate
+	// Fusion picks how the lists are fused: "" is reciprocal rank fusion,
+	// "minmax:A" adds min-max normalised scores with weight A on the vector
+	// side (Vector and RRF are then unused). Experimental.
+	Fusion string
 }
 
 // ErrInvalidWeights is returned for a Weights override holding a NaN,
@@ -115,12 +130,25 @@ func (w Weights) Validate() error {
 	for _, f := range [...]struct {
 		name string
 		v    float64
-	}{{"vector", w.Vector}, {"phonetic", w.Phonetic}, {"rrf_k", w.RRF}} {
+	}{{"vector", w.Vector}, {"phonetic", w.Phonetic}, {"rrf_k", w.RRF}, {"ident", w.Ident}} {
 		if math.IsNaN(f.v) || math.IsInf(f.v, 0) || f.v < 0 {
 			return fmt.Errorf("%w: %s = %v", ErrInvalidWeights, f.name, f.v)
 		}
 	}
+	if _, ok := minMaxAlpha(w.Fusion); w.Fusion != "" && !ok {
+		return fmt.Errorf("%w: fusion = %q, want \"\" or \"minmax:<0 to 1>\"", ErrInvalidWeights, w.Fusion)
+	}
 	return nil
+}
+
+// minMaxAlpha reads the alpha of a "minmax:A" fusion.
+func minMaxAlpha(fusion string) (float64, bool) {
+	s, ok := strings.CutPrefix(fusion, "minmax:")
+	if !ok {
+		return 0, false
+	}
+	a, err := strconv.ParseFloat(s, 64)
+	return a, err == nil && a >= 0 && a <= 1
 }
 
 // scorer resolves the ranking.Scorer to use for a single query: the engine's
@@ -130,6 +158,10 @@ func (w Weights) Validate() error {
 // concurrent searches with different overrides never interfere with each
 // other or with un-overridden callers.
 func (e *Engine) scorerFor(w Weights) ranking.Scorer {
+	if a, ok := minMaxAlpha(w.Fusion); ok {
+		// 1 is what buildKwRank adds to a BM25 hit.
+		return ranking.MinMaxFuser{Alpha: a, TopN: e.config.MaxResults, KeywordBase: 1}
+	}
 	if w.Vector == 0 && w.RRF == 0 {
 		return e.scorer
 	}
@@ -178,8 +210,12 @@ func (e *Engine) SearchFilteredWeighted(ctx context.Context, query string, f *Fi
 	if err := w.Validate(); err != nil {
 		return nil, err
 	}
+	if w.Group == nil {
+		w.GroupTag, w.GroupAgg = "", AggMax
+	}
 	e.ensureFST()
 	bypass := f != nil && f.pred() != nil && f.spec() == nil
+	bypass = bypass || (w.Group != nil && w.GroupTag == "")
 	if bypass || e.cache == nil {
 		entry, err := e.searchUncached(ctx, query, f, w)
 		if err != nil {
@@ -208,6 +244,11 @@ func (e *Engine) SearchFilteredWeighted(ctx context.Context, query string, f *Fi
 	bucket := bucketKey(e.config.QueryCacheNamespace, gen, specJSON, w, e.processEpoch)
 	if sig := e.phraseSignature(query); sig != "" {
 		bucket = phraseBucket(bucket, sig)
+	}
+	if identWeight(w) > 0 {
+		if sig := e.identSignature(query); sig != "" {
+			bucket = identBucket(bucket, sig)
+		}
 	}
 	key := fullCacheKey(bucket, query)
 
@@ -364,8 +405,9 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 		return cacheResult{}, err
 	}
 
+	ident := e.identMatches(query, keywordScores, bm25Results, identWeight(w))
 	scorer := e.scorerFor(w)
-	ranks, err := e.rankAndFuse(ctx, keywordScores, bm25Results, vectorScores, scorer)
+	ranks, err := e.rankAndFuse(ctx, keywordScores, bm25Results, vectorScores, scorer, ident, w)
 	if err != nil {
 		return cacheResult{}, err
 	}
@@ -399,7 +441,7 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 			expandedKeywords[id] += score
 		}
 
-		ranks, err = e.rankAndFuse(ctx, expandedKeywords, bm25Results, vectorScores, scorer)
+		ranks, err = e.rankAndFuse(ctx, expandedKeywords, bm25Results, vectorScores, scorer, ident, w)
 		if err != nil {
 			return cacheResult{}, err
 		}
@@ -702,28 +744,44 @@ func (e *Engine) rankAndFuse(
 	bm25Results []ranking.BM25Result,
 	vScores map[uint64]float64,
 	scorer ranking.Scorer,
+	ident identList,
+	w Weights,
 ) ([]SearchResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	bm25ByID := make(map[uint64]float64, len(bm25Results))
-	for _, r := range bm25Results {
-		bm25ByID[r.DocID] = r.Score
-	}
+	bm25ByID := bm25Scores(bm25Results)
 	kwRank := buildKwRank(kwScores, bm25ByID)
+	name := ranking.IDLookup(e.origID)
+	var members map[string][]uint64
+	if w.Group != nil {
+		name = memoNames(name)
+		kwRank, vScores, bm25ByID, ident, members = e.groupScores(w, scorer, kwRank, bm25ByID, vScores, ident, name)
+	}
 	kwIDs := make([]uint64, 0, len(kwRank))
 	for id := range kwRank {
 		kwIDs = append(kwIDs, id)
 	}
 
-	// BM25-only mode: no vector scores are present.
-	if len(vScores) == 0 {
-		scored := scorer.Score(kwIDs, kwRank, nil, nil, e.origID)
+	score := scorer.Score
+	if ls, ok := scorer.(listScorer); ok && len(ident.docs) > 0 {
+		list := ident.ordered(bm25ByID, vScores, name)
+		score = func(kwIDs []uint64, kw map[uint64]float64, vcIDs []uint64, vc map[uint64]float64, name ranking.IDLookup) []ranking.ScoredResult {
+			return ls.ScoreWithList(kwIDs, kw, vcIDs, vc, list, ident.weight, name)
+		}
+	}
+
+	respond := func(scored []ranking.ScoredResult) []SearchResponse {
 		results := make([]SearchResponse, len(scored))
 		for i, r := range scored {
-			results[i] = SearchResponse{ID: r.ID, Score: r.Score}
+			results[i] = SearchResponse{ID: r.ID, Score: r.Score, Rest: restNames(members[r.ID], name)}
 		}
-		return results, nil
+		return results
+	}
+
+	// BM25-only mode: no vector scores are present.
+	if len(vScores) == 0 {
+		return respond(score(kwIDs, kwRank, nil, nil, name)), nil
 	}
 
 	// Hybrid mode: rank the lexical RRF list by kwRank (BM25-weighted, with
@@ -734,14 +792,9 @@ func (e *Engine) rankAndFuse(
 		vcIDs = append(vcIDs, id)
 	}
 
-	// e.origID is safe here — Engine.mu.RLock() (Search) or Lock() (others) is held.
-	scored := scorer.Score(kwIDs, kwRank, vcIDs, vScores, e.origID)
-
-	results := make([]SearchResponse, len(scored))
-	for i, r := range scored {
-		results[i] = SearchResponse{ID: r.ID, Score: r.Score}
-	}
-	return results, nil
+	// e.origID, behind name, is safe here — Engine.mu.RLock() (Search) or Lock()
+	// (others) is held.
+	return respond(score(kwIDs, kwRank, vcIDs, vScores, name)), nil
 }
 
 // getSemanticNeighbors returns the topN most similar words to token by dot

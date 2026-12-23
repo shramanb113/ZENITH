@@ -154,6 +154,9 @@ func run() error {
 			fmt.Printf("\n%s: %.2f sources per query; Search cut to the same number per query: nDCG@10 %.4f, Recall@10 %.4f\n",
 				r.Name, n, r.Mean[evalrun.MatchedNDCG10], r.Mean[evalrun.MatchedRecall])
 		}
+		if r.CandidateDocs > 0 {
+			fmt.Printf("%s: %.1f distinct documents in the candidate list\n", r.Name, r.CandidateDocs)
+		}
 	}
 	return write(*out, rep)
 }

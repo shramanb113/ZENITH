@@ -444,7 +444,7 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 		return nil, nil, ErrClosed
 	}
 
-	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), weightsFor(query, so.weights))
+	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), so.rankingWeights(query))
 	if err != nil {
 		return nil, nil, fmt.Errorf("zenith: %w", err)
 	}

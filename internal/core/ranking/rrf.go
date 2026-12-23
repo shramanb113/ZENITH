@@ -87,6 +87,21 @@ func (r *RRFRanker) Score(
 	vectorScores map[uint64]float64,
 	idMapping IDLookup,
 ) []ScoredResult {
+	return r.ScoreWithList(keywordIDs, keywordScores, vectorIDs, vectorScores, nil, 0, idMapping)
+}
+
+// ScoreWithList is Score with a third ranked list, already ordered best first
+// with unique IDs: each document in it gains weight/(k+its place). An empty
+// list is Score.
+func (r *RRFRanker) ScoreWithList(
+	keywordIDs []uint64,
+	keywordScores map[uint64]float64,
+	vectorIDs []uint64,
+	vectorScores map[uint64]float64,
+	list []uint64,
+	weight float64,
+	idMapping IDLookup,
+) []ScoredResult {
 
 	// --- 1. Rank each list ---
 	//
@@ -112,25 +127,17 @@ func (r *RRFRanker) Score(
 		return n
 	}
 
-	if out, ok := r.hybridTop(keywordIDs, keywordScores, vectorIDs, vectorScores, nameOf); ok {
+	if out, ok := r.hybridTopList(keywordIDs, keywordScores, vectorIDs, vectorScores, list, weight, nameOf); ok {
 		return out
 	}
 
-	type kwEntry struct {
-		id  uint64
-		kw  float64
-		vec float64
-	}
-	kw := make([]kwEntry, len(keywordIDs))
-	for i, id := range keywordIDs {
-		kw[i] = kwEntry{id: id, kw: keywordScores[id], vec: vectorScores[id]}
-	}
+	kw := kwEntries(keywordIDs, keywordScores, vectorScores)
 	// Lexical-only fast path. With no vector list the fused score is
 	// wKw/(k+rank), strictly decreasing in keyword rank, so the ranked output is
 	// exactly the first topN entries of the keyword order — no need to fully sort
 	// the (often tens of thousands of) candidates to find them. Identical output
 	// to the general path below; see TestRRF_LexicalFastPathMatchesFullSort.
-	if len(vectorIDs) == 0 && r.topN > 0 && len(kw) > r.topN {
+	if len(vectorIDs) == 0 && len(list) == 0 && r.topN > 0 && len(kw) > r.topN {
 		lessKw := func(a, b kwEntry) int { // negative when a ranks before b
 			if d := cmpFloat(b.kw, a.kw); d != 0 {
 				return d
@@ -185,43 +192,7 @@ func (r *RRFRanker) Score(
 		return out
 	}
 
-	// Keyword list: keyword score desc, tie-break vector score desc, then ID.
-	slices.SortFunc(kw, func(a, b kwEntry) int {
-		if d := cmpFloat(b.kw, a.kw); d != 0 {
-			return d
-		}
-		if d := cmpFloat(b.vec, a.vec); d != 0 {
-			return d
-		}
-		return strings.Compare(nameOf(a.id), nameOf(b.id))
-	})
-
-	type vcEntry struct {
-		id  uint64
-		vec float64
-	}
-	vc := make([]vcEntry, len(vectorIDs))
-	for i, id := range vectorIDs {
-		vc[i] = vcEntry{id: id, vec: vectorScores[id]}
-	}
-	// Vector list: vector score desc, tie-break by ID.
-	slices.SortFunc(vc, func(a, b vcEntry) int {
-		if d := cmpFloat(b.vec, a.vec); d != 0 {
-			return d
-		}
-		return strings.Compare(nameOf(a.id), nameOf(b.id))
-	})
-
-	// --- 2. RRF accumulation ---
-
-	// Pre-size to the union of both lists to avoid rehashing.
-	rrfScores := make(map[uint64]float64, len(kw)+len(vc))
-	for rank, e := range kw {
-		rrfScores[e.id] += r.wKw / (r.k + float64(rank+1))
-	}
-	for rank, e := range vc {
-		rrfScores[e.id] += r.wVec / (r.k + float64(rank+1))
-	}
+	rrfScores := r.accumulate(kw, vectorIDs, vectorScores, list, weight, nameOf)
 
 	// --- 3. Select the top N: score desc, then ID asc for determinism ---
 	//
@@ -260,6 +231,88 @@ func (r *RRFRanker) Score(
 		results[i] = ScoredResult{ID: nameOf(t.id), Score: t.score}
 	}
 	return results
+}
+
+// ScoreAll is the fused score of every candidate of ScoreWithList, keyed by id
+// and with no top-N cut.
+func (r *RRFRanker) ScoreAll(
+	keywordIDs []uint64,
+	keywordScores map[uint64]float64,
+	vectorIDs []uint64,
+	vectorScores map[uint64]float64,
+	list []uint64,
+	weight float64,
+	idMapping IDLookup,
+) map[uint64]float64 {
+	return r.accumulate(kwEntries(keywordIDs, keywordScores, vectorScores), vectorIDs, vectorScores, list, weight, idMapping)
+}
+
+type kwEntry struct {
+	id  uint64
+	kw  float64
+	vec float64
+}
+
+func kwEntries(ids []uint64, scores, vectorScores map[uint64]float64) []kwEntry {
+	kw := make([]kwEntry, len(ids))
+	for i, id := range ids {
+		kw[i] = kwEntry{id: id, kw: scores[id], vec: vectorScores[id]}
+	}
+	return kw
+}
+
+// accumulate ranks the lists and adds up each candidate's share of them. It
+// sorts kw in place.
+func (r *RRFRanker) accumulate(
+	kw []kwEntry,
+	vectorIDs []uint64,
+	vectorScores map[uint64]float64,
+	list []uint64,
+	weight float64,
+	nameOf IDLookup,
+) map[uint64]float64 {
+	// Keyword list: keyword score desc, tie-break vector score desc, then ID.
+	slices.SortFunc(kw, func(a, b kwEntry) int {
+		if d := cmpFloat(b.kw, a.kw); d != 0 {
+			return d
+		}
+		if d := cmpFloat(b.vec, a.vec); d != 0 {
+			return d
+		}
+		return strings.Compare(nameOf(a.id), nameOf(b.id))
+	})
+
+	type vcEntry struct {
+		id  uint64
+		vec float64
+	}
+	vc := make([]vcEntry, len(vectorIDs))
+	for i, id := range vectorIDs {
+		vc[i] = vcEntry{id: id, vec: vectorScores[id]}
+	}
+	// Vector list: vector score desc, tie-break by ID.
+	slices.SortFunc(vc, func(a, b vcEntry) int {
+		if d := cmpFloat(b.vec, a.vec); d != 0 {
+			return d
+		}
+		return strings.Compare(nameOf(a.id), nameOf(b.id))
+	})
+
+	// --- 2. RRF accumulation ---
+
+	// Pre-size to the union of both lists to avoid rehashing.
+	rrfScores := make(map[uint64]float64, len(kw)+len(vc))
+	for rank, e := range kw {
+		rrfScores[e.id] += r.wKw / (r.k + float64(rank+1))
+	}
+	for rank, e := range vc {
+		rrfScores[e.id] += r.wVec / (r.k + float64(rank+1))
+	}
+	for rank, id := range list {
+		rrfScores[id] += weight / (r.k + float64(rank+1))
+	}
+
+	return rrfScores
 }
 
 // idScore is a candidate's fused score keyed by internal ID; its name is

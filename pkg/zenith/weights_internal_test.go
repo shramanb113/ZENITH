@@ -19,7 +19,7 @@ func TestWeightsFor_QuestionsLeanOnMeaningKeywordsKeepTheDefault(t *testing.T) {
 		}
 	}
 	set := weightsFor("how does a b-tree split a node", index.Weights{Vector: 3, Phonetic: 0.2, RRF: 10})
-	if set != (index.Weights{Vector: 3, Phonetic: 0.2, RRF: 10}) {
+	if set.Vector != 3 || set.Phonetic != 0.2 || set.RRF != 10 {
 		t.Fatalf("caller-set weights were changed: %+v", set)
 	}
 	partly := weightsFor("how does a b-tree split a node", index.Weights{Phonetic: 0.2})

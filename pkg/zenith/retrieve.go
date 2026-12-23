@@ -260,12 +260,15 @@ func (db *DB) candidates(ctx context.Context, query string, so *searchOptions, r
 		return out, ErrClosed
 	}
 
-	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), weightsFor(query, so.weights))
+	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), so.rankingWeights(query))
 	if err != nil {
 		return out, fmt.Errorf("zenith: %w", err)
 	}
 	if db.reranker != nil {
 		raw = db.reranker.Rerank(ctx, query, raw, db.engine.GetText)
+	}
+	if so.byDocument {
+		raw = expandGroups(raw, ro.MaxPerSource, ro.Candidates)
 	}
 	if len(raw) > ro.Candidates {
 		raw = raw[:ro.Candidates]

@@ -183,7 +183,7 @@ func TestMSMARCORecallDiag(t *testing.T) {
 				varLex:   make([]bool, len(variants)),
 				varFused: make([]bool, len(variants)),
 			}
-			fused, _ := eng.rankAndFuse(ctx, kwScores, bm25Results, vScores, eng.scorer)
+			fused, _ := eng.rankAndFuse(ctx, kwScores, bm25Results, vScores, eng.scorer, identList{}, Weights{})
 			for _, r := range fused {
 				if r.ID == qrels[q.id] {
 					res.fusedHit = true
