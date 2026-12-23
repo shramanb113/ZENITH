@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -331,12 +332,10 @@ func TestWatcher_RemoveChunkedFile_UsesPrefixNotBareID(t *testing.T) {
 	if len(idx.removed) != 0 {
 		t.Errorf("expected plain Remove NOT to be called for a chunked file, got %v", idx.removed)
 	}
-	if len(idx.prefixRemoved) != 1 {
-		t.Fatalf("expected 1 RemoveByIDPrefix call, got %d", len(idx.prefixRemoved))
-	}
-	want := absPath + "#"
-	if idx.prefixRemoved[0] != want {
-		t.Errorf("RemoveByIDPrefix called with %q, want %q", idx.prefixRemoved[0], want)
+	// The directory prefix is dropped too: a folder can be named like a file.
+	want := []string{absPath + string(filepath.Separator), absPath + "#"}
+	if !slices.Equal(idx.prefixRemoved, want) {
+		t.Errorf("RemoveByIDPrefix called with %q, want %q", idx.prefixRemoved, want)
 	}
 }
 
@@ -395,7 +394,7 @@ func TestWatcher_RemovePlainTextFile_StillUsesBareID(t *testing.T) {
 	w, _ := crawler.NewWatcher(idx)
 	defer w.Close()
 	// No FileIndexer registered for .txt: this is the plain-text path, where
-	// id == absPath, so plain Remove is correct and prefix removal must not
+	// id == absPath, so plain Remove is correct and the chunk prefix must not
 	// be used.
 
 	w.SimulateEvent(context.Background(), fsnotify.Event{
@@ -405,8 +404,8 @@ func TestWatcher_RemovePlainTextFile_StillUsesBareID(t *testing.T) {
 
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	if len(idx.prefixRemoved) != 0 {
-		t.Errorf("expected no RemoveByIDPrefix call for a plain-text file, got %v", idx.prefixRemoved)
+	if slices.Contains(idx.prefixRemoved, absPath+"#") {
+		t.Errorf("expected no chunk-prefix removal for a plain-text file, got %v", idx.prefixRemoved)
 	}
 	if len(idx.removed) != 1 || idx.removed[0] != absPath {
 		t.Errorf("expected plain Remove(%q), got %v", absPath, idx.removed)

@@ -309,18 +309,19 @@ func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 		w.forgetDirs(path)
 		absPath, _ := filepath.Abs(path)
 		defer w.removed(absPath)
-		if !SupportedExt(ext) {
-			// A removed or moved directory arrives as one event for the
-			// directory itself, so drop everything indexed beneath it. For a
-			// path that was never a directory the prefix matches nothing.
-			if pr, ok := w.indexer.(PrefixRemover); ok {
-				n, err := pr.RemoveByIDPrefix(ctx, absPath+string(filepath.Separator))
-				if err != nil {
-					slog.Warn("crawler: removing a deleted directory from the index failed", "path", path, "error", err)
-				} else if n > 0 {
-					w.logger.Log("REMOVED", absPath)
-				}
+		// A removed or moved directory arrives as one event for the directory
+		// itself, which does not say it was one, and a directory can be named
+		// like a file ("chart.js"). So always drop what is indexed beneath the
+		// path; for a file the prefix matches nothing.
+		if pr, ok := w.indexer.(PrefixRemover); ok {
+			n, err := pr.RemoveByIDPrefix(ctx, absPath+string(filepath.Separator))
+			if err != nil {
+				slog.Warn("crawler: removing a deleted directory from the index failed", "path", path, "error", err)
+			} else if n > 0 {
+				w.logger.Log("REMOVED", absPath)
 			}
+		}
+		if !SupportedExt(ext) {
 			return
 		}
 		slog.Info("crawler: removing deleted file from index", "path", path)
