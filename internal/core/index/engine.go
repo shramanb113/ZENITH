@@ -367,6 +367,34 @@ func (e *Engine) EmbedQueryText(ctx context.Context, text string) []float32 {
 	return vec
 }
 
+// EmbedScratch embeds texts in one batch call that bypasses every embedding
+// cache: the texts are query-time scratch (sentences of search results) whose
+// vectors must not evict document vectors or grow a persistent cache. A
+// failure, or a vector missing from the result, is an error.
+func (e *Engine) EmbedScratch(ctx context.Context, texts []string) ([][]float32, error) {
+	var emb embedding.Embedder = e.embedder
+	for {
+		b, ok := emb.(interface{ Base() embedding.Embedder })
+		if !ok {
+			break
+		}
+		emb = b.Base()
+	}
+	vecs, err := emb.EmbedBatch(ctx, texts)
+	if err != nil {
+		return nil, err
+	}
+	if len(vecs) != len(texts) {
+		return nil, fmt.Errorf("index: embedder returned %d vectors for %d texts", len(vecs), len(texts))
+	}
+	for i, v := range vecs {
+		if len(v) == 0 {
+			return nil, fmt.Errorf("index: embedder returned no vector for text %d", i)
+		}
+	}
+	return vecs, nil
+}
+
 // EmbedTexts computes one embedding per text without indexing anything,
 // using the same length-bucketed batching as AddBatch. The result aligns by
 // index with texts; a failed batch leaves the corresponding entries nil.

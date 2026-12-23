@@ -195,6 +195,10 @@ func (c *CachingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([][]f
 	return results, nil
 }
 
+// Base returns the embedder c wraps, for work whose vectors must not enter
+// either cache tier (query-time scratch text).
+func (c *CachingEmbedder) Base() Embedder { return c.base }
+
 func (c *CachingEmbedder) Dimensions() int {
 	return c.base.Dimensions()
 }

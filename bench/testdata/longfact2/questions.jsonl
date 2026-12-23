@@ -1,0 +1,9 @@
+{"_id":"bakery-start","doc":"bakery","position":"start","fact":"The insurance excess for the delivery van went up to four hundred pounds this year.","query":"how much do we pay ourselves if the van is damaged and we claim"}
+{"_id":"bakery-middle","doc":"bakery","position":"middle","fact":"Rahim's daughter starts at the village primary school in the second week of September.","query":"when does his child begin her first term"}
+{"_id":"bakery-end","doc":"bakery","position":"end","fact":"The upstairs radiator in the back bedroom needs bleeding before the guests arrive.","query":"which heater has air trapped in it"}
+{"_id":"cycling-start","doc":"cycling","position":"start","fact":"The garden centre on Mill Lane stops selling Christmas trees on the eighteenth of December.","query":"what is the last date we can buy a festive fir locally"}
+{"_id":"cycling-middle","doc":"cycling","position":"middle","fact":"The VPN certificate for the remote office expires at the end of next quarter.","query":"when will the secure connection to the branch stop working"}
+{"_id":"cycling-end","doc":"cycling","position":"end","fact":"Aunt Mira prefers to be collected from the station rather than taking a taxi.","query":"how does my relative want to get here from the train"}
+{"_id":"museum-start","doc":"museum","position":"start","fact":"The tenancy agreement allows one small pet but no dogs.","query":"are we permitted to keep animals in the rented home"}
+{"_id":"museum-middle","doc":"museum","position":"middle","fact":"Our quarterly tax payment is due on the thirty-first of January.","query":"by what day must the government be paid this season"}
+{"_id":"museum-end","doc":"museum","position":"end","fact":"The spare car key is in the blue tin on the kitchen windowsill.","query":"where is the extra fob for the vehicle kept"}
