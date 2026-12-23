@@ -171,20 +171,35 @@ func (db *DB) annotateRelevance(ctx context.Context, query string, f *index.Filt
 // answers the query, from the keyword and semantic evidence the engine can
 // explain for it. Ids the engine does not return evidence for score 0.
 func (db *DB) passageRelevance(ctx context.Context, query string, f *index.Filter, ids []string) (map[string]float64, error) {
-	terms, hits, err := db.engine.ExplainIDs(ctx, query, ids, f)
+	lex, cos, err := db.passageEvidence(ctx, query, f, ids)
 	if err != nil {
-		return nil, fmt.Errorf("zenith: %w", err)
+		return nil, err
 	}
 	noise := db.noiseFloor(ctx)
-	out := make(map[string]float64, len(hits))
-	for _, h := range hits {
-		lex := relevance.Lexical{BM25: h.Lexical, QueryTerms: len(terms)}
-		for _, tm := range h.Terms {
-			lex.Matches = append(lex.Matches, relevance.Match{Dist: tm.Dist, Synonym: tm.Synonym})
-		}
-		out[h.ID] = relevance.Confidence(noise, h.Semantic, lex)
+	out := make(map[string]float64, len(lex))
+	for id, l := range lex {
+		out[id] = relevance.Confidence(noise, cos[id], l)
 	}
 	return out, nil
+}
+
+// passageEvidence returns each passage's keyword evidence and its cosine to the
+// query, for the ids the engine can explain.
+func (db *DB) passageEvidence(ctx context.Context, query string, f *index.Filter, ids []string) (map[string]relevance.Lexical, map[string]float64, error) {
+	terms, hits, err := db.engine.ExplainIDs(ctx, query, ids, f)
+	if err != nil {
+		return nil, nil, fmt.Errorf("zenith: %w", err)
+	}
+	lex := make(map[string]relevance.Lexical, len(hits))
+	cos := make(map[string]float64, len(hits))
+	for _, h := range hits {
+		l := relevance.Lexical{BM25: h.Lexical, QueryTerms: len(terms)}
+		for _, tm := range h.Terms {
+			l.Matches = append(l.Matches, relevance.Match{Dist: tm.Dist, Synonym: tm.Synonym})
+		}
+		lex[h.ID], cos[h.ID] = l, h.Semantic
+	}
+	return lex, cos, nil
 }
 
 // questionVectorWeight is the weight of the semantic result list for a

@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
+	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/core/relevance"
 	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 )
 
@@ -24,6 +28,20 @@ const (
 	defaultMinRelevance  = 0.3 // the absolute bar, used when the relative floor is off
 	defaultRelativeFloor = 0.3
 	defaultEmptyBelow    = 0.05
+)
+
+// defaultSentenceRelevance and defaultSentenceTrim are what a zero
+// RetrieveOptions.SentenceRelevance and SentenceTrim mean; negative is off.
+const (
+	defaultSentenceRelevance = -1
+	defaultSentenceTrim      = -1
+)
+
+const (
+	// maxSentenceWords is the longest piece judged as one sentence.
+	maxSentenceWords = 40
+	// maxSentences bounds the sentences one Retrieve embeds.
+	maxSentences = 64
 )
 
 // RetrieveOptions tunes Retrieve. The zero value is usable.
@@ -70,6 +88,23 @@ type RetrieveOptions struct {
 	// default, 1; a negative value is unlimited. It applies to the Candidates
 	// hits, so it does not by itself bring in other sources.
 	MaxPerSource int
+	// SentenceRelevance is experimental. One vector for a whole passage dilutes
+	// a single fact in it: N > 0 also judges, sentence by sentence, those of the
+	// first N candidates that are below the floor, and a passage takes its best
+	// sentence's Relevance when that is higher. 0 means the default, off; a
+	// negative value is always off.
+	SentenceRelevance int
+	// SentenceTrim is experimental. N > 0 cuts those of the first N candidates
+	// that are longer than PassageWords around the sentence closest in meaning
+	// to the query, instead of around the query's words. 0 means the default,
+	// off; a negative value is always off.
+	//
+	// The two share one embedding call of at most 64 sentences, spent on
+	// SentenceRelevance first, so in a long list not every candidate is read.
+	// Neither has an effect without an embedding model. The sentences are
+	// embedded without the database lock; a passage that is written to or
+	// deleted meanwhile is left out of the result.
+	SentenceTrim int
 }
 
 // Retrieve searches like Search, then turns the hits into prompt material:
@@ -135,6 +170,13 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		ro.MaxPerSource = defaultMaxPerSource
 	}
 
+	if ro.SentenceRelevance == 0 {
+		ro.SentenceRelevance = defaultSentenceRelevance
+	}
+	if ro.SentenceTrim == 0 {
+		ro.SentenceTrim = defaultSentenceTrim
+	}
+
 	so := &searchOptions{limit: db.opts.limit}
 	for _, fn := range opts {
 		fn(so)
@@ -143,15 +185,84 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		return PromptContext{}, so.err
 	}
 
+	found, err := db.candidates(ctx, query, so, ro)
+	if err != nil {
+		return PromptContext{}, err
+	}
+	// floorFor is the relevance a candidate needs, and the best one any has.
+	floorFor := func() (floor, best float64) {
+		for _, c := range found.list {
+			best = max(best, c.relevance)
+		}
+		if ro.RelativeFloor > 0 {
+			return ro.RelativeFloor * best, best
+		}
+		return ro.MinRelevance, best
+	}
+	if (ro.SentenceRelevance > 0 || ro.SentenceTrim > 0) && db.semantic {
+		floor, _ := floorFor()
+		if err := db.judgeSentences(ctx, query, &found, floor, ro); err != nil {
+			return PromptContext{}, err
+		}
+	}
+	floor, best := floorFor()
+	if ro.RelativeFloor > 0 && best < ro.EmptyBelow {
+		found.list = nil
+	}
+
+	hits := make([]retrieval.Hit, 0, len(found.list))
+	for _, c := range found.list {
+		if found.judged && c.relevance < floor {
+			continue
+		}
+		parent, _ := parseChunkID(c.id)
+		if ref, ok := fileChunk(c.id, c.attrs); ok {
+			parent = ref.Doc
+		}
+		hits = append(hits, retrieval.Hit{
+			ID:     c.id,
+			Text:   cutPassage(c.text, query, c.sentence, ro.PassageWords),
+			Source: parent,
+			Score:  c.score,
+			Attrs:  index.AttrsToAny(c.attrs),
+		})
+	}
+
+	hits = retrieval.CapPerSource(hits, ro.MaxPerSource)
+	hits = retrieval.DropNearDuplicates(hits, ro.DuplicateThreshold, nil)
+	hits = retrieval.Diversify(hits, len(hits), ro.Diversity, nil)
+	return retrieval.Assemble(hits, retrieval.Budget{MaxTokens: ro.MaxTokens, Count: ro.CountTokens}), nil
+}
+
+// candidate is one search hit of Retrieve, copied out of the index.
+type candidate struct {
+	id, text  string
+	attrs     index.Attrs
+	score     float64
+	relevance float64
+	lex       relevance.Lexical
+	explained bool   // lex holds the engine's evidence
+	sentence  string // the sentence to cut the passage around; "" for none
+}
+
+type candidateList struct {
+	list   []candidate
+	judged bool // there is a floor, and relevance is set
+	noise  relevance.Noise
+}
+
+// candidates searches and copies out what Retrieve needs of each hit, so that
+// nothing later has to hold the database lock while it works.
+func (db *DB) candidates(ctx context.Context, query string, so *searchOptions, ro RetrieveOptions) (out candidateList, err error) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	if db.closed.Load() {
-		return PromptContext{}, ErrClosed
+		return out, ErrClosed
 	}
 
 	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), weightsFor(query, so.weights))
 	if err != nil {
-		return PromptContext{}, fmt.Errorf("zenith: %w", err)
+		return out, fmt.Errorf("zenith: %w", err)
 	}
 	if db.reranker != nil {
 		raw = db.reranker.Rerank(ctx, query, raw, db.engine.GetText)
@@ -160,57 +271,130 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		raw = raw[:ro.Candidates]
 	}
 
-	var rel map[string]float64
-	if (ro.MinRelevance > 0 || ro.RelativeFloor > 0) && len(raw) > 0 {
+	var lex map[string]relevance.Lexical
+	var cos map[string]float64
+	out.judged = (ro.MinRelevance > 0 || ro.RelativeFloor > 0) && len(raw) > 0
+	if out.judged {
 		ids := make([]string, len(raw))
 		for i, r := range raw {
 			ids[i] = r.ID
 		}
-		if rel, err = db.passageRelevance(ctx, query, so.indexFilter(), ids); err != nil {
-			return PromptContext{}, err
+		if lex, cos, err = db.passageEvidence(ctx, query, so.indexFilter(), ids); err != nil {
+			return out, err
 		}
+		out.noise = db.noiseFloor(ctx)
 	}
 
-	floor := ro.MinRelevance
-	if ro.RelativeFloor > 0 {
-		best := 0.0
-		for _, r := range raw {
-			best = max(best, rel[r.ID])
-		}
-		if best < ro.EmptyBelow {
-			raw = nil
-		}
-		floor = ro.RelativeFloor * best
-	}
-
-	hits := make([]retrieval.Hit, 0, len(raw))
+	out.list = make([]candidate, 0, len(raw))
 	for _, r := range raw {
-		if rel != nil && rel[r.ID] < floor {
-			continue
-		}
 		text, ok := db.engine.GetText(r.ID)
 		if !ok {
 			continue
 		}
-		parent, _ := parseChunkID(r.ID)
-		text = retrieval.BestPassage(text, query, ro.PassageWords)
-		attrs := db.engine.GetAttrs(r.ID)
-		if ref, ok := fileChunk(r.ID, attrs); ok {
-			parent = ref.Doc
+		c := candidate{id: r.ID, text: text, attrs: db.engine.GetAttrs(r.ID), score: r.Score}
+		if c.lex, c.explained = lex[r.ID]; c.explained {
+			c.relevance = relevance.Confidence(out.noise, cos[r.ID], c.lex)
 		}
-		hits = append(hits, retrieval.Hit{
-			ID:     r.ID,
-			Text:   text,
-			Source: parent,
-			Score:  r.Score,
-			Attrs:  index.AttrsToAny(attrs),
-		})
+		out.list = append(out.list, c)
+	}
+	return out, ctx.Err()
+}
+
+// judgeSentences looks inside the leading candidates, embedding their sentences
+// in one call. First come those that SentenceRelevance can lift over floor,
+// each judged with its passage's own keyword evidence; what is left of
+// maxSentences goes to those that SentenceTrim has to cut. It holds db.mu only
+// after the embedding, to drop candidates that changed during it.
+func (db *DB) judgeSentences(ctx context.Context, query string, found *candidateList, floor float64, ro RetrieveOptions) error {
+	type span struct {
+		at       int // index in found.list
+		from, to int // its sentences in all
+		whole    bool
+		lift     bool
+	}
+	var all []string
+	var spans []span
+	below := func(c candidate) bool { return found.judged && c.relevance < floor }
+	long := func(c candidate) bool { return ro.PassageWords > 0 && len(strings.Fields(c.text)) > ro.PassageWords }
+
+	for i, c := range found.list[:max(0, min(ro.SentenceRelevance, len(found.list)))] {
+		if !below(c) || len(all) == maxSentences {
+			continue
+		}
+		ss := retrieval.Sentences(c.text, maxSentenceWords)
+		n := min(len(ss), maxSentences-len(all))
+		spans = append(spans, span{at: i, from: len(all), to: len(all) + n, whole: n == len(ss), lift: true})
+		all = append(all, ss[:n]...)
+	}
+	for i, c := range found.list[:max(0, min(ro.SentenceTrim, len(found.list)))] {
+		// A passage below the floor is not returned, unless it was lifted and
+		// so has been read already.
+		if below(c) || !long(c) {
+			continue
+		}
+		// A partly read passage cannot be cut by its best sentence.
+		if ss := retrieval.Sentences(c.text, maxSentenceWords); len(ss) <= maxSentences-len(all) {
+			spans = append(spans, span{at: i, from: len(all), to: len(all) + len(ss), whole: true})
+			all = append(all, ss...)
+		}
+	}
+	if len(all) == 0 {
+		return ctx.Err()
 	}
 
-	hits = retrieval.CapPerSource(hits, ro.MaxPerSource)
-	hits = retrieval.DropNearDuplicates(hits, ro.DuplicateThreshold, nil)
-	hits = retrieval.Diversify(hits, len(hits), ro.Diversity, nil)
-	return retrieval.Assemble(hits, retrieval.Budget{MaxTokens: ro.MaxTokens, Count: ro.CountTokens}), nil
+	// Lock order, as in Close: embedding before mu.
+	db.embedding.RLock()
+	defer db.embedding.RUnlock()
+	if db.closed.Load() {
+		return ErrClosed
+	}
+	cos := db.engine.Similarities(ctx, query, all)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	for _, s := range spans {
+		c := &found.list[s.at]
+		best := -1
+		for i := s.from; i < s.to; i++ {
+			// NaN, a sentence that could not be embedded, is never chosen.
+			if !math.IsNaN(cos[i]) && (best < 0 || cos[i] > cos[best]) {
+				best = i
+			}
+		}
+		if best < 0 {
+			continue
+		}
+		if s.whole && s.at < ro.SentenceTrim && long(*c) {
+			c.sentence = all[best]
+		}
+		if s.lift && c.explained {
+			c.relevance = max(c.relevance, relevance.Confidence(found.noise, cos[best], c.lex))
+		}
+	}
+
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	if db.closed.Load() {
+		return ErrClosed
+	}
+	found.list = slices.DeleteFunc(found.list, func(c candidate) bool {
+		text, ok := db.engine.GetText(c.id)
+		// Compared as printed, so that a NaN attribute equals itself.
+		return !ok || text != c.text || fmt.Sprint(db.engine.GetAttrs(c.id)) != fmt.Sprint(c.attrs)
+	})
+	return nil
+}
+
+// cutPassage cuts text to at most words words: around sentence when it is given
+// and text holds it, otherwise around the query's words.
+func cutPassage(text, query, sentence string, words int) string {
+	if sentence != "" {
+		if p := retrieval.PassageAround(text, sentence, words); p != "" {
+			return p
+		}
+	}
+	return retrieval.BestPassage(text, query, words)
 }
 
 // Count returns how many documents are currently indexed.

@@ -77,31 +77,43 @@ type StandardAnalyzer struct {
 	fst       *FSTDictionary // may be nil if not wired
 }
 
+// stopList holds the words that carry no meaning of their own.
+var stopList = []string{
+	"a", "about", "above", "after", "again", "against", "all", "am",
+	"an", "and", "any", "are", "as", "at", "be", "because", "been",
+	"before", "being", "below", "between", "both", "but", "by", "can",
+	"did", "do", "does", "doing", "don", "down", "during", "each",
+	"few", "for", "from", "further", "had", "has", "have", "having",
+	"he", "her", "here", "hers", "herself", "him", "himself", "his",
+	"how", "i", "if", "in", "into", "is", "it", "its", "itself",
+	"just", "me", "more", "most", "my", "myself", "no", "nor", "not",
+	"now", "of", "off", "on", "once", "only", "or", "other", "our",
+	"ours", "ourselves", "out", "over", "own", "s", "same", "she",
+	"should", "so", "some", "such", "t", "than", "that", "the",
+	"their", "theirs", "them", "themselves", "then", "there", "these",
+	"they", "this", "those", "through", "to", "too", "under", "until",
+	"up", "very", "was", "we", "were", "what", "when", "where",
+	"which", "while", "who", "whom", "why", "will", "with", "you",
+	"your", "yours", "yourself", "yourselves",
+	// Hindi / Hinglish function words (Devanagari entries are already FoldIndic-normal).
+	"hai", "hain", "ka", "ki", "ke", "ko", "se", "mein", "aur",
+	"है", "हैं", "का", "की", "के", "को", "से", "में", "और",
+}
+
+var stopSet = func() map[string]bool {
+	m := make(map[string]bool, len(stopList))
+	for _, s := range stopList {
+		m[s] = true
+	}
+	return m
+}()
+
+// IsStopWord reports whether word, in lower case, is one the analyzer ignores.
+func IsStopWord(word string) bool { return stopSet[word] }
+
 // NewStandardAnalyzer constructs a StandardAnalyzer without FST.
 // Call SetFST() after building the index to enable FST-assisted lookup.
 func NewStandardAnalyzer() *StandardAnalyzer {
-	stopList := []string{
-		"a", "about", "above", "after", "again", "against", "all", "am",
-		"an", "and", "any", "are", "as", "at", "be", "because", "been",
-		"before", "being", "below", "between", "both", "but", "by", "can",
-		"did", "do", "does", "doing", "don", "down", "during", "each",
-		"few", "for", "from", "further", "had", "has", "have", "having",
-		"he", "her", "here", "hers", "herself", "him", "himself", "his",
-		"how", "i", "if", "in", "into", "is", "it", "its", "itself",
-		"just", "me", "more", "most", "my", "myself", "no", "nor", "not",
-		"now", "of", "off", "on", "once", "only", "or", "other", "our",
-		"ours", "ourselves", "out", "over", "own", "s", "same", "she",
-		"should", "so", "some", "such", "t", "than", "that", "the",
-		"their", "theirs", "them", "themselves", "then", "there", "these",
-		"they", "this", "those", "through", "to", "too", "under", "until",
-		"up", "very", "was", "we", "were", "what", "when", "where",
-		"which", "while", "who", "whom", "why", "will", "with", "you",
-		"your", "yours", "yourself", "yourselves",
-		// Hindi / Hinglish function words (Devanagari entries are already FoldIndic-normal).
-		"hai", "hain", "ka", "ki", "ke", "ko", "se", "mein", "aur",
-		"है", "हैं", "का", "की", "के", "को", "से", "में", "और",
-	}
-
 	stopMap := make(map[string]struct{}, len(stopList))
 	for _, s := range stopList {
 		stopMap[s] = struct{}{}
