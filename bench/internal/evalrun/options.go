@@ -17,7 +17,7 @@ import (
 type Knobs struct {
 	MinRelevance      float64 // RetrieveOptions.MinRelevance; negative keeps every candidate
 	MaxPerSource      int     // not wired
-	SentenceRelevance bool    // not wired
+	SentenceRelevance int     // leading candidates judged by sentence; 0 = as shipped, -1 = off; not wired
 	GroupFiles        bool    // not wired
 	Fusion            string  // "" (rrf) or "minmax:A"; not wired
 	IdentBoost        float64 // not wired
@@ -31,7 +31,7 @@ type Knobs struct {
 func BindKnobs(fs *flag.FlagSet, k *Knobs) {
 	fs.Float64Var(&k.MinRelevance, "min-relevance", 0, "Retrieve's relevance floor (0 = as shipped, negative = none)")
 	fs.IntVar(&k.MaxPerSource, "max-per-source", 0, "passages Retrieve keeps per source (0 = as shipped)")
-	fs.BoolVar(&k.SentenceRelevance, "sentence-relevance", false, "judge relevance by the best sentence")
+	fs.IntVar(&k.SentenceRelevance, "sentence-relevance", 0, "leading candidates judged by their best sentence (0 = as shipped, -1 = off)")
 	fs.BoolVar(&k.GroupFiles, "group-files", false, "fuse evidence per file")
 	fs.Func("fusion", "rrf (as shipped) or minmax:A", func(s string) error {
 		if s == "rrf" {
@@ -49,7 +49,7 @@ func BindKnobs(fs *flag.FlagSet, k *Knobs) {
 	fs.StringVar(&k.Reranker, "reranker", "", "cross-encoder of the rerank config (default: as shipped)")
 	fs.IntVar(&k.RerankDepth, "rerank-depth", 0, "candidates the reranker reads (0 = as shipped)")
 	fs.Float64Var(&k.RerankBlend, "rerank-blend", 0, "weight of the reranker's rank (0 = as shipped)")
-	fs.IntVar(&k.PathParts, "path-parts", 0, "path components embedded with a file passage (0 = as shipped)")
+	fs.IntVar(&k.PathParts, "path-parts", 0, "path components embedded with a file passage (0 = as shipped, -1 = no path)")
 }
 
 // ParseOptions reads the knob flags from args.
@@ -69,7 +69,7 @@ func (k Knobs) check(configs []config) error {
 		set  bool
 	}{
 		{"-max-per-source", k.MaxPerSource != 0},
-		{"-sentence-relevance", k.SentenceRelevance},
+		{"-sentence-relevance", k.SentenceRelevance != 0},
 		{"-group-files", k.GroupFiles},
 		{"-fusion", k.Fusion != ""},
 		{"-ident-boost", k.IdentBoost != 0},
@@ -100,7 +100,7 @@ func (k Knobs) record(c zenith.ChunkOptions) map[string]string {
 	}
 	add("min-relevance", k.MinRelevance != 0, k.MinRelevance)
 	add("max-per-source", k.MaxPerSource != 0, k.MaxPerSource)
-	add("sentence-relevance", k.SentenceRelevance, true)
+	add("sentence-relevance", k.SentenceRelevance != 0, k.SentenceRelevance)
 	add("group-files", k.GroupFiles, true)
 	add("fusion", k.Fusion != "", k.Fusion)
 	add("ident-boost", k.IdentBoost != 0, k.IdentBoost)

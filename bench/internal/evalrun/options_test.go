@@ -30,18 +30,18 @@ func TestParseOptions_Defaults(t *testing.T) {
 }
 
 func TestParseOptions_Flags(t *testing.T) {
-	k, err := ParseOptions(strings.Fields("-min-relevance 0.2 -max-per-source 2 -sentence-relevance -group-files " +
+	k, err := ParseOptions(strings.Fields("-min-relevance 0.2 -max-per-source 2 -sentence-relevance 8 -group-files " +
 		"-fusion minmax:0.5 -ident-boost 1.5 -reranker some-id -rerank-depth 20 -rerank-blend 2 -path-parts 1"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Knobs{MinRelevance: 0.2, MaxPerSource: 2, SentenceRelevance: true, GroupFiles: true, Fusion: "minmax:0.5",
+	want := Knobs{MinRelevance: 0.2, MaxPerSource: 2, SentenceRelevance: 8, GroupFiles: true, Fusion: "minmax:0.5",
 		IdentBoost: 1.5, Reranker: "some-id", RerankDepth: 20, RerankBlend: 2, PathParts: 1}
 	if k != want {
 		t.Errorf("knobs = %+v, want %+v", k, want)
 	}
 	rec := k.record(Options{}.Chunking)
-	if len(rec) != 10 || rec["min-relevance"] != "0.2" || rec["fusion"] != "minmax:0.5" || rec["group-files"] != "true" {
+	if len(rec) != 10 || rec["min-relevance"] != "0.2" || rec["fusion"] != "minmax:0.5" || rec["group-files"] != "true" || rec["sentence-relevance"] != "8" {
 		t.Errorf("recorded = %v", rec)
 	}
 	for _, bad := range []string{"-fusion nope", "-fusion minmax:x", "-fusion minmax:"} {
@@ -61,7 +61,7 @@ func TestKnobs_UnwiredFailsLoudly(t *testing.T) {
 	all := []config{{name: "retrieve", retrieve: true}, {name: "rerank", rerank: true}}
 	for name, k := range map[string]Knobs{
 		"-max-per-source":     {MaxPerSource: -1},
-		"-sentence-relevance": {SentenceRelevance: true},
+		"-sentence-relevance": {SentenceRelevance: -1},
 		"-group-files":        {GroupFiles: true},
 		"-fusion":             {Fusion: "minmax:0.5"},
 		"-ident-boost":        {IdentBoost: 1},

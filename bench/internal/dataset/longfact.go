@@ -14,7 +14,7 @@ import (
 type LongFact struct {
 	Name  string
 	Docs  map[string]string // long documents, by file name without extension
-	Notes []string          // short unrelated documents, see LoadLongFact
+	Notes []string          // unrelated passage-length documents, see LoadLongFact
 	Cases []LongCase
 }
 
@@ -43,10 +43,11 @@ func (l *LongFact) Planted(c LongCase) string {
 }
 
 // LoadLongFact reads dir/questions.jsonl, the documents it names (<doc>.txt,
-// paragraphs separated by blank lines) and dir/notes.txt, one short document
-// per line. The notes are there so that the index holds enough entries for the
-// library to measure noise against the index itself, as it does for real
-// collections of long documents.
+// paragraphs separated by blank lines) and dir/notes.txt, one document of a
+// passage's length per line. The notes are there so that the index holds enough
+// entries for the library to measure noise against the index itself, as it does
+// for real collections of long documents. They are as long as passages because
+// one-line notes set that noise far higher than prose does.
 func LoadLongFact(dir string) (*LongFact, error) {
 	l := &LongFact{Name: filepath.Base(dir), Docs: map[string]string{}}
 	read := func(name string) (string, error) {

@@ -18,6 +18,12 @@ func TestLongFact_Fixtures(t *testing.T) {
 	if len(set.Notes) < 50 {
 		t.Errorf("%d background notes, want at least 50", len(set.Notes))
 	}
+	// Passage length: one-line notes set the noise floor far above what prose does.
+	for i, n := range set.Notes {
+		if w := len(strings.Fields(n)); w < 120 || w > 260 {
+			t.Errorf("note %d: %d words, want a passage of 120 to 260", i, w)
+		}
+	}
 	for name, text := range set.Docs {
 		if n := len(strings.Fields(text)); n < 1000 {
 			t.Errorf("%s: %d words, not a long document", name, n)
@@ -35,6 +41,11 @@ func TestLongFact_Fixtures(t *testing.T) {
 		for name, text := range set.Docs {
 			if strings.Contains(text, c.Fact) {
 				t.Errorf("%s: %s already states the fact", c.ID, name)
+			}
+		}
+		for i, n := range set.Notes {
+			if strings.Contains(n, c.Fact) {
+				t.Errorf("%s: note %d states the fact", c.ID, i)
 			}
 		}
 	}
