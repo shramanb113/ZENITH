@@ -2,10 +2,14 @@ package legacyimport_test
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
+	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/store/legacyimport"
 	"github.com/shramanb113/ZENITH/internal/store/storage"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
@@ -91,5 +95,55 @@ func TestImportJournal_NoJournalIsNotAnError(t *testing.T) {
 	res, err := legacyimport.ImportJournal(context.Background(), filepath.Join(t.TempDir(), "absent"), db)
 	if err != nil || res.Imported != 0 {
 		t.Fatalf("got %+v, %v", res, err)
+	}
+}
+
+// journalValue is a journal entry with string and number attributes.
+func journalValue(t *testing.T, text string, attrs map[string]any) []byte {
+	t.Helper()
+	wire := map[string]map[string]any{}
+	for name, v := range attrs {
+		if s, ok := v.(string); ok {
+			wire[name] = map[string]any{"k": index.AttrString, "s": s}
+		} else {
+			wire[name] = map[string]any{"k": index.AttrNumber, "n": v}
+		}
+	}
+	enc, err := json.Marshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := binary.AppendUvarint([]byte{0xFF, 'Z', 'A', '1'}, uint64(len(enc)))
+	return append(append(out, enc...), text...)
+}
+
+// Attribute names that are reserved now may sit in an old journal; they must
+// not stop the server from starting.
+func TestImportJournal_DropsReservedAttributes(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "pebble")
+	eng, err := storage.Open(storage.EngineConfig{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Put(context.Background(), []byte("doc"), journalValue(t, "an old note", map[string]any{
+		"_start": 1, "_end": 2, "_line": 3, "_line_end": 4, "_heading": "h", "_part": 5, "team": "core",
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := zenith.Open(":memory:", zenith.WithBM25Only())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	res, err := legacyimport.ImportJournal(context.Background(), dir, db)
+	if err != nil || res.Imported != 1 {
+		t.Fatalf("import = %+v, %v", res, err)
+	}
+	got, err := db.GetAttrs("doc")
+	if err != nil || !reflect.DeepEqual(got, zenith.Attrs{"team": "core"}) {
+		t.Fatalf("attrs = %v, %v", got, err)
 	}
 }

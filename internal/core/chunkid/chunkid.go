@@ -9,6 +9,10 @@ import (
 	"strings"
 )
 
+// PositionAttrs are the attributes that place a passage in its document. Only
+// ZENITH sets them.
+var PositionAttrs = []string{"_start", "_end", "_line", "_line_end", "_heading", "_part"}
+
 // Ref is where a chunk came from.
 type Ref struct {
 	Doc   string // the file or document the chunk came from

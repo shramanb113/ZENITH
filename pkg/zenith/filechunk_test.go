@@ -3,6 +3,7 @@ package zenith
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -260,3 +261,82 @@ func TestAddFile_ImageFallbackUsesSourceName(t *testing.T) {
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }
+
+// textlessPDF is a well-formed one-page PDF with nothing on its page.
+func textlessPDF() string {
+	var b strings.Builder
+	var offsets []int
+	b.WriteString("%PDF-1.4\n")
+	for i, body := range []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents 4 0 R >>",
+		"<< /Length 0 >>\nstream\n\nendstream",
+	} {
+		offsets = append(offsets, b.Len())
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, body)
+	}
+	xref := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(offsets)+1)
+	for _, off := range offsets {
+		fmt.Fprintf(&b, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF", len(offsets)+1, xref)
+	return b.String()
+}
+
+// A PDF that yields nothing may be one the extractor failed to read, so it
+// must not cost the version already indexed.
+func TestAddFile_TextlessPDFKeepsOldPassages(t *testing.T) {
+	ctx := context.Background()
+	db := openTokens(t, ":memory:")
+	defer db.Close()
+	if _, err := db.AddFile(ctx, "../../internal/ingest/pdf/testdata/multipage.pdf", FileID("report")); err != nil {
+		t.Fatal(err)
+	}
+	before := stored(db)
+	path := writeFile(t, filepath.Join(t.TempDir(), "report.pdf"), textlessPDF())
+	if _, err := db.AddFile(ctx, path, FileID("report")); !errors.Is(err, crawler.ErrNotIndexable) {
+		t.Fatalf("AddFile of a textless PDF = %v, want ErrNotIndexable", err)
+	}
+	if got := stored(db); len(before) == 0 || !slices.Equal(got, before) {
+		t.Fatalf("stored %v, want %v", got, before)
+	}
+}
+
+func TestRemoveFile_RemovesOnlyThatFile(t *testing.T) {
+	ctx := context.Background()
+	db := openTokens(t, ":memory:")
+	defer db.Close()
+	path := writeFile(t, filepath.Join(t.TempDir(), "a.md"), longText("a", 100))
+	for _, id := range []string{"a.md", "a.md#x"} {
+		if _, err := db.AddFile(ctx, path, FileID(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Add(ctx, "a.md#draft", "my own note"); err != nil {
+		t.Fatal(err)
+	}
+	// A long document stored under the file's own id goes with it, parts and all.
+	if err := db.Add(ctx, "b.md", longText("b", 100)); err != nil {
+		t.Fatal(err)
+	}
+	sibling := db.IDs("a.md#x#")
+	for _, id := range []string{"a.md", "b.md"} {
+		if n, err := db.RemoveFile(ctx, id); err != nil || n == 0 {
+			t.Fatalf("RemoveFile(%q) = %d, %v", id, n, err)
+		}
+	}
+	want := append([]string{"a.md#draft"}, sibling...)
+	if got := db.IDs(""); !slices.Equal(got, want) || db.Count() != len(want) {
+		t.Fatalf("left %v (count %d), want %v", got, db.Count(), want)
+	}
+	if n, err := db.RemoveFile(ctx, "missing"); err != nil || n != 0 {
+		t.Fatalf("RemoveFile(missing) = %d, %v", n, err)
+	}
+	for _, id := range []string{"", "a.md||c0"} {
+		if _, err := db.RemoveFile(ctx, id); !errors.Is(err, ErrInvalidID) {
+			t.Fatalf("RemoveFile(%q) = %v, want ErrInvalidID", id, err)
+		}
+	}
+}

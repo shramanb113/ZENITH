@@ -54,7 +54,7 @@ func WithChunking(c ChunkOptions) Option {
 }
 
 // Attributes that place a part in its document.
-var positionAttrs = []string{"_start", "_end", "_line", "_line_end", "_heading", "_part"}
+var positionAttrs = chunkid.PositionAttrs
 
 // callerAttrs converts attributes given with a document, which may not claim a
 // position: those names are ZENITH's to set.

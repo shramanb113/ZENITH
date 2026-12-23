@@ -1,6 +1,8 @@
 package sidecar
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -75,5 +77,14 @@ func TestSearchRejectsABadFilterAndBadAttrs(t *testing.T) {
 		{"id": "d", "text": "text", "attrs": map[string]any{"nested": map[string]any{"x": 1}}}}}, nil)
 	if resp.StatusCode != 400 {
 		t.Errorf("nested attr value: status %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestPutDocsRefusesReservedAttr(t *testing.T) {
+	_, ts, _, _ := newTest(t, nil)
+	resp, body := do(t, ts, "PUT", "/v1/ns/r/docs", map[string]any{"docs": []map[string]any{
+		{"id": "d", "text": "text", "attrs": map[string]any{"_line": 3}}}}, nil)
+	if resp.StatusCode != 400 || !strings.Contains(fmt.Sprint(body), "_line") {
+		t.Fatalf("status %d, body %v", resp.StatusCode, body)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shramanb113/ZENITH/internal/core/chunkid"
 	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/store/storage"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
@@ -61,6 +62,11 @@ func ImportJournal(ctx context.Context, dir string, dst Target) (Result, error) 
 			return nil
 		}
 		text, _, attrs := index.DecodeJournalValue(value)
+		// An old entry may use a name that is reserved now; it was never a
+		// position, so it goes rather than stopping the server from starting.
+		for _, name := range chunkid.PositionAttrs {
+			delete(attrs, name)
+		}
 		merged := zenith.Attrs(index.AttrsToAny(attrs))
 		if len(chunkAttrs) > 0 {
 			if merged == nil {

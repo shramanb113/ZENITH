@@ -3,11 +3,14 @@ package main
 import (
 	"strings"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/shramanb113/ZENITH/internal/core/chunkid"
+	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
 )
 
@@ -254,5 +257,86 @@ func TestIndexDirectory_EmptiedFileKeepsSiblingHashFile(t *testing.T) {
 	}
 	if got := searchIDs(t, "zorblax"); !got[sibling] {
 		t.Fatalf("sibling file was removed: %v", got)
+	}
+}
+
+// A deleted file takes its passages with it, and nothing else: not the file
+// "a.md#x" beside it, nor a caller's document whose id starts "a.md#".
+func TestWatcher_DeletedFileKeepsSiblingsAndCallerDocs(t *testing.T) {
+	withTestCLIFlags(t)
+	ctx := context.Background()
+	docs := t.TempDir()
+	md, sibling := filepath.Join(docs, "a.md"), filepath.Join(docs, "a.md#x")
+	sub := filepath.Join(docs, "sub")
+	under := filepath.Join(sub, "b.md")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, _, teardown, err := buildDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer teardown()
+	for _, p := range []string{md, sibling, under} {
+		writeFile(t, p, "zebra stripes are unique\n")
+		if _, err := db.AddFile(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Add(ctx, md+"#draft", "my own note"); err != nil {
+		t.Fatal(err)
+	}
+	// What the watcher calls for a deleted file and for a deleted directory.
+	idx := dbIndexer{db: db}
+	if err := os.Remove(md); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := idx.RemoveByIDPrefix(ctx, md+"#"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{md + "#draft", sibling + "#c0", under + "#c0"}
+	slices.Sort(want)
+	if got := db.IDs(""); !slices.Equal(got, want) {
+		t.Fatalf("after deleting a.md: %v, want %v", got, want)
+	}
+
+	if err := os.RemoveAll(sub); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := idx.RemoveByIDPrefix(ctx, sub+string(filepath.Separator)); err != nil {
+		t.Fatal(err)
+	}
+	if got := db.IDs(sub); len(got) != 0 {
+		t.Fatalf("after deleting the directory: %v", got)
+	}
+}
+
+// A file on disk that no longer yields anything loses its passages on sync,
+// whatever kind it is.
+func TestFileIndexer_TextlessPDFLosesItsPassages(t *testing.T) {
+	withTestCLIFlags(t)
+	ctx := context.Background()
+	raw, err := os.ReadFile("../../internal/ingest/pdf/testdata/multipage.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "report.pdf")
+	writeFile(t, path, string(raw))
+	db, _, teardown, err := buildDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer teardown()
+	fi := dbFileIndexer{db: db}
+	if n, err := fi.Index(ctx, path, path); err != nil || n == 0 {
+		t.Fatalf("Index = %d, %v", n, err)
+	}
+	writeFile(t, path, "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n"+
+		"xref\n0 3\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \ntrailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n110\n%%EOF")
+	if _, err := fi.Index(ctx, path, path); !errors.Is(err, crawler.ErrNotIndexable) {
+		t.Fatalf("Index of a textless PDF = %v, want ErrNotIndexable", err)
+	}
+	if got := db.IDs(""); len(got) != 0 {
+		t.Fatalf("left %v", got)
 	}
 }

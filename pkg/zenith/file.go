@@ -54,9 +54,13 @@ func FileAttrs(a Attrs) FileOption { return func(o *fileOptions) { o.attrs = a }
 // passages it added.
 //
 // Adding a file that is already in the index replaces it in one step: a crash
-// leaves the old version or the new one, never a mix. Empty files, binary
-// files and files over 32 MB are an error (crawler.ErrNotIndexable); such a file
-// has nothing left to search, so the passages of its earlier version are removed.
+// leaves the old version or the new one, never a mix.
+//
+// A file that yields no text is an error (crawler.ErrNotIndexable). For a text
+// file known to hold none (empty, or not indexable as text: binary, over 32 MB,
+// or UTF-16) the earlier version is removed. A PDF, image or HTML file that
+// yields nothing may just not have been read, so the earlier version stays; use
+// RemoveFile to drop it.
 func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n int, err error) {
 	if db == nil {
 		return 0, errors.New("zenith: AddFile called on nil DB")
@@ -102,9 +106,6 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 		ext = ".txt" // any other file that turns out to be text
 	}
 	passages, ocrErr, err := files.ExtractWithOCRStatus(abs, ext, o.id, name, db.fileSplitter())
-	if err == nil && len(passages) == 0 {
-		err = crawler.ErrNotIndexable
-	}
 	if errors.Is(err, crawler.ErrNotIndexable) {
 		if derr := db.dropFile(ctx, o.id, o.source); derr != nil {
 			return 0, derr
@@ -117,6 +118,10 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 	if ocrErr != nil && o.warn != nil {
 		o.warn(ocrErr)
 	}
+	if len(passages) == 0 {
+		return 0, fmt.Errorf("zenith: %s: %w", filepath.Base(abs), crawler.ErrNotIndexable)
+	}
+
 	batch := make([]index.BatchDoc, len(passages))
 	embeds := make(map[string]string, len(passages))
 	keep := make(map[string]bool, len(passages))
@@ -167,7 +172,45 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 	return len(batch), nil
 }
 
-// dropFile removes what is stored for a file that no longer holds anything.
+// RemoveFile removes what is stored for the file id, as one atomic batch: the
+// passages AddFile cut from it and the document under id itself. Other
+// documents whose ids start with id+"#" stay. It returns how many documents it
+// removed.
+func (db *DB) RemoveFile(ctx context.Context, id string) (n int, err error) {
+	if db == nil {
+		return 0, errors.New("zenith: RemoveFile called on nil DB")
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			db.closed.Store(true)
+			n, err = 0, fmt.Errorf("zenith: internal error: %v", r)
+		}
+	}()
+	if _, part := isPart(id); id == "" || part {
+		return 0, ErrInvalidID
+	}
+
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if db.closed.Load() {
+		return 0, ErrClosed
+	}
+	if db.opts.readOnly {
+		return 0, ErrReadOnly
+	}
+	stored := append(db.staleLocked(id, id, nil), db.storedIDs(id)...)
+	if len(stored) == 0 {
+		return 0, nil
+	}
+	slices.Sort(stored)
+	stored = slices.Compact(stored)
+	if err := db.removeLocked(ctx, stored); err != nil {
+		return 0, err
+	}
+	return len(documentIDs(stored, "")), nil
+}
+
+// dropFile removes what AddFile stored for a file that no longer holds anything.
 func (db *DB) dropFile(ctx context.Context, id, source string) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()

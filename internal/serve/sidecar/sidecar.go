@@ -323,6 +323,10 @@ func (s *Server) putDocs(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "attrs must be non-empty keys with string, number or bool values")
 			return
 		}
+		if zenith.IsInvalidInput(err) {
+			writeErr(w, http.StatusBadRequest, err.Error()) // names what was refused
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, "index failed")
 		return
 	}

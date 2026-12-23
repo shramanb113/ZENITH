@@ -29,22 +29,14 @@ func (d dbIndexer) Add(ctx context.Context, id, text string) error {
 
 func (d dbIndexer) Remove(ctx context.Context, id string) error { return d.db.Delete(ctx, id) }
 
-// RemoveByIDPrefix removes a file's chunks ("<file>#...") and, when the prefix
-// is exactly "<file>#", the file's own path-only document too.
+// RemoveByIDPrefix serves the watcher, which asks for "<file>#" to drop one
+// file and for "<dir>/" to drop everything under a directory. A file is removed
+// as a file, not by prefix: "<file>#x" may be another file or a caller's own.
 func (d dbIndexer) RemoveByIDPrefix(ctx context.Context, prefix string) (int, error) {
-	n, err := d.db.RemoveByPrefix(ctx, prefix)
-	if err != nil {
-		return n, err
+	if file, ok := strings.CutSuffix(prefix, "#"); ok {
+		return d.db.RemoveFile(ctx, file)
 	}
-	if self := strings.TrimSuffix(prefix, "#"); self != prefix {
-		if _, found, _ := d.db.Get(self); found {
-			if err := d.db.Delete(ctx, self); err != nil {
-				return n, err
-			}
-			n++
-		}
-	}
-	return n, nil
+	return d.db.RemoveByPrefix(ctx, prefix)
 }
 
 // dbFileIndexer is a crawler.FileIndexer for every supported file: AddFile cuts
@@ -66,12 +58,10 @@ func (f dbFileIndexer) Index(ctx context.Context, docID, filePath string) (int, 
 			}
 		}))
 	if errors.Is(err, crawler.ErrNotIndexable) {
-		// The file was emptied. AddFile dropped its passages; an earlier
-		// release's whole document under its path is left to drop.
-		if _, found, _ := f.db.Get(docID); found {
-			if derr := f.db.Delete(ctx, docID); derr != nil {
-				return 0, fmt.Errorf("index %s: remove its earlier copy: %w", filepath.Base(filePath), derr)
-			}
+		// The file on disk yields nothing any more: nothing else will drop what
+		// it used to say.
+		if _, rerr := f.db.RemoveFile(ctx, docID); rerr != nil {
+			return 0, fmt.Errorf("index %s: remove its earlier version: %w", filepath.Base(filePath), rerr)
 		}
 		return 0, errors.Unwrap(err)
 	}
