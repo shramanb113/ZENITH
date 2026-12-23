@@ -34,7 +34,7 @@ func run() error {
 	work := flag.String("work", os.TempDir(), "where to build indexes")
 	configs := flag.String("config", "bm25,dense,hybrid,hybrid-w2,retrieve", "comma-separated: bm25, dense, hybrid, hybrid-wN, q-wN, rerank, retrieve; or longfact alone")
 	models := flag.String("models", "", "models directory, for the reranker")
-	model := flag.String("model", "", "embedding model id (default: the bundled one)")
+	model := flag.String("model", "", "embedding model id (default: the bundled one), or ollama:<name> for a model served by Ollama")
 	maxQ := flag.Int("max-queries", 0, "score only the first N queries (0 = all)")
 	out := flag.String("out", "", "write the report, with per-query scores, to this JSON file")
 	var chunking zenith.ChunkOptions

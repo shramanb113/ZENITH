@@ -219,6 +219,12 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	return rep, nil
 }
 
+// ollamaModel returns the model named by an id of the form "ollama:<name>",
+// which is served by the local Ollama instead of loaded from a model file.
+func ollamaModel(id string) (string, bool) {
+	return strings.CutPrefix(id, "ollama:")
+}
+
 // open applies the options every config shares. The embedding cache is off so
 // that a query's latency includes embedding it, and the query cache is off so
 // that no result is replayed.
@@ -229,7 +235,9 @@ func open(o Options, c config, path string) (*zenith.DB, error) {
 	} else {
 		// A silent keyword-only fallback would fake the semantic results.
 		opts = append(opts, zenith.WithRequireSemantic())
-		if o.Model != "" {
+		if name, ok := ollamaModel(o.Model); ok {
+			opts = append(opts, zenith.WithOllama("", name))
+		} else if o.Model != "" {
 			opts = append(opts, zenith.WithModel(o.Model))
 		}
 	}
