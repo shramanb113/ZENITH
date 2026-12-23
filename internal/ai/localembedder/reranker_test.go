@@ -106,3 +106,28 @@ func TestNewReranker_UnknownID(t *testing.T) {
 		t.Fatal("NewReranker succeeded with an unregistered id")
 	}
 }
+
+// PassageTokens must agree with what encodePair keeps: a passage at the budget
+// loses nothing, one over it is cut.
+func TestReranker_PassageTokens(t *testing.T) {
+	tok, err := newTokenizerFromBytes([]byte("[PAD]\nalpha\n"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Reranker{tok: tok}
+	for _, q := range []int{2, maxQueryTokens + 30} {
+		query := strings.Repeat("alpha ", q)
+		_, budget := r.PassageTokens(query, "")
+		if want := rerankMaxLen - 3 - min(q, maxQueryTokens); budget != want {
+			t.Fatalf("query of %d tokens: budget %d, want %d", q, budget, want)
+		}
+		passage := strings.Repeat("alpha ", budget)
+		if used, _ := r.PassageTokens(query, passage); used != budget {
+			t.Fatalf("used %d, want %d", used, budget)
+		}
+		ids, _, _ := tok.encodePair(query, passage+"alpha", rerankMaxLen)
+		if len(ids) != rerankMaxLen {
+			t.Fatalf("pair is %d tokens, want the full window %d", len(ids), rerankMaxLen)
+		}
+	}
+}

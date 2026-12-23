@@ -483,11 +483,15 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 			return nil, nil, fmt.Errorf("zenith: %w", err)
 		}
 		out = buildExplained(terms, hits, raw, 0)
-	} else {
-		if db.reranker != nil {
-			raw = db.reranker.Rerank(ctx, query, raw, db.engine.GetText)
+		for i := range out {
+			out[i].Signals.RerankSkipped = db.reranker != nil
 		}
+	} else {
+		raw = db.rerank(ctx, query, so.weights, raw)
 		out = buildResults(raw, 0)
+		if db.reranker != nil {
+			keepTieOrder(out, raw)
+		}
 	}
 	db.sortResultsByAttribute(out, so.sortField, so.sortDesc)
 	// Relevance is judged for the page that will be returned; with a floor it
@@ -1044,6 +1048,22 @@ func buildResults(raw []index.SearchResponse, limit int) []Result {
 	return results
 }
 
+// keepTieOrder puts results with equal scores in the order of raw, where
+// buildResults puts them by id. A rank blend ties often (at blend 1, ranks
+// (1, 2) and (2, 1) are equal) and the reranker's order settles it.
+func keepTieOrder(results []Result, raw []index.SearchResponse) {
+	at := make(map[string]int, len(raw))
+	for i, r := range raw {
+		at[r.ID] = i
+	}
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].Score != results[j].Score {
+			return results[i].Score > results[j].Score
+		}
+		return at[results[i].best] < at[results[j].best]
+	})
+}
+
 func buildExplained(terms []string, hits []index.ExplainHit, raw []index.SearchResponse, limit int) []Result {
 	docs := make(map[string]Result, len(raw))
 	for _, r := range buildResults(raw, 0) {
@@ -1083,6 +1103,20 @@ func buildExplained(terms []string, hits []index.ExplainHit, raw []index.SearchR
 		out = out[:limit]
 	}
 	return out
+}
+
+// rerank reorders raw with the cross-encoder, when the DB has one. It runs after
+// the engine's query cache, so its options are no part of the cache key.
+func (db *DB) rerank(ctx context.Context, query string, w index.Weights, raw []index.SearchResponse) []index.SearchResponse {
+	if db.reranker == nil {
+		return raw
+	}
+	k := w.RRF
+	if k == 0 {
+		k = db.engine.Config().RRFConstant
+	}
+	return db.reranker.RerankWith(ctx, query, raw, db.engine.GetText,
+		reranker.Options{Depth: db.opts.rerankDepth, Blend: db.opts.rerankBlend, K: k})
 }
 
 func normaliseScore(score, maxScore float64) float64 {

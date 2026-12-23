@@ -100,5 +100,14 @@ func (r *Reranker) ScoreBatch(_ context.Context, query string, docs []string) ([
 	return r.model.score(flatIDs, flatMask, flatType, n, seqLen)
 }
 
+// PassageTokens reports how many tokens passage takes, and how many a passage
+// may take in the model's window beside query. Anything over budget is cut off
+// by ScoreBatch.
+func (r *Reranker) PassageTokens(query, passage string) (used, budget int) {
+	q := len(r.tok.wordpieceTokenize(r.tok.normalize(query)))
+	budget = max(0, rerankMaxLen-3-min(q, maxQueryTokens)) // [CLS], [SEP], [SEP]
+	return len(r.tok.wordpieceTokenize(r.tok.normalize(passage))), budget
+}
+
 // Close releases the ONNX session.
 func (r *Reranker) Close() { r.model.close() }

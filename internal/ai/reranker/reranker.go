@@ -7,17 +7,43 @@ package reranker
 
 import (
 	"context"
-	"math"
 	"sort"
+	"strings"
 
-	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
+	"github.com/shramanb113/ZENITH/internal/core/config"
+	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 )
 
-// TopN caps how many of the highest-scoring hybrid candidates get rescored.
-// Cross-encoder inference jointly encodes each (query, doc) pair, which is
-// too expensive to run over an entire candidate list.
-const TopN = 50
+// DefaultDepth and DefaultBlend are what a zero Options.Depth and Options.Blend
+// mean. Both are provisional: the depth x blend arms have not been measured yet,
+// so neither is a tuned value. Cross-encoder inference jointly encodes each
+// (query, passage) pair, which is too expensive to run over a whole candidate
+// list.
+const (
+	DefaultDepth = 20
+	DefaultBlend = 1.0
+)
+
+// plainWindow is how many words of a candidate are fed to a Scorer that cannot
+// count its own tokens.
+const plainWindow = 150
+
+// Options tunes RerankWith. The zero value is usable.
+type Options struct {
+	Depth  int     // candidates rescored; 0 = DefaultDepth
+	Blend  float64 // weight of the reranker's rank against the fused rank; 0 = DefaultBlend
+	Window int     // words of best passage fed per candidate; 0 = fit the model window
+	K      float64 // the RRF k of the rank blend; 0 = the engine's default
+}
+
+// tokenFitter is a Scorer that can say how many of its model's tokens a passage
+// takes, and how many a passage may take beside query.
+// *localembedder.Reranker implements it.
+type tokenFitter interface {
+	PassageTokens(query, passage string) (used, budget int)
+}
 
 // Scorer scores a batch of (query, doc) pairs, returning one raw relevance
 // logit per doc in the same order. *localembedder.Reranker implements this;
@@ -53,46 +79,61 @@ func (rr *Reranker) Close() {
 	}
 }
 
-// Rerank reorders raw's top TopN candidates against query using rr's
-// cross-encoder. See the package-level Rerank for the merge semantics.
+// NewWithScorer wraps a Scorer that is already loaded.
+func NewWithScorer(s Scorer) *Reranker { return &Reranker{scorer: s} }
+
+// Rerank reorders raw's leading candidates against query using rr's
+// cross-encoder. See RerankWith for the merge semantics.
 func (rr *Reranker) Rerank(ctx context.Context, query string, raw []index.SearchResponse, textOf TextLookup) []index.SearchResponse {
 	return Rerank(ctx, rr.scorer, query, raw, textOf)
 }
 
-// Rerank rescoures the highest-scoring min(TopN, len(raw)) candidates in raw
-// against query using s, replacing each one's Score with a sigmoid-squashed
-// version of the cross-encoder logit — raw logits range roughly ±15 and the
-// rest of the pipeline assumes non-negative scores (see
-// pkg/zenith.normaliseScore) — then returns every candidate in raw, rescored
-// ones first (ordered by their new score), followed by the untouched tail in
-// its original relative order. A document absent from raw is never added:
-// this reorders quality, it never changes recall.
-//
-// On any failure — a nil scorer, an empty raw, a text lookup miss, or a
-// scoring error — Rerank returns raw unchanged. Reranking degrades to a
-// no-op, never a search failure.
+// RerankWith is Rerank with options.
+func (rr *Reranker) RerankWith(ctx context.Context, query string, raw []index.SearchResponse, textOf TextLookup, o Options) []index.SearchResponse {
+	return RerankWith(ctx, rr.scorer, query, raw, textOf, o)
+}
+
+// Rerank is RerankWith with the default options.
 func Rerank(ctx context.Context, s Scorer, query string, raw []index.SearchResponse, textOf TextLookup) []index.SearchResponse {
+	return RerankWith(ctx, s, query, raw, textOf, Options{})
+}
+
+// RerankWith rescores the first o.Depth candidates of raw, which must be in
+// fused order, and reorders them by a blend of the two ranks:
+//
+//	1/(k+r_fused) + Blend/(k+r_rerank)
+//
+// The cross-encoder reads the stretch of each candidate's text that best matches
+// query, not its opening. The candidates after o.Depth keep their order, below
+// all of the rescored ones; their Score is (1+Blend)/(k+r_fused), so that
+// sorting by Score reproduces the returned order. A document absent from raw is
+// never added: this reorders, it never changes recall. raw is not modified.
+//
+// On any failure (a nil scorer, an empty raw, a text lookup miss, or a scoring
+// error) raw is returned unchanged. Reranking degrades to a no-op, never a
+// search failure.
+func RerankWith(ctx context.Context, s Scorer, query string, raw []index.SearchResponse, textOf TextLookup, o Options) []index.SearchResponse {
 	if s == nil || len(raw) == 0 {
 		return raw
 	}
-
-	ranked := make([]index.SearchResponse, len(raw))
-	copy(ranked, raw)
-	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].Score > ranked[j].Score })
-
-	n := TopN
-	if n > len(ranked) {
-		n = len(ranked)
+	if o.Depth <= 0 {
+		o.Depth = DefaultDepth
 	}
-	head, tail := ranked[:n], ranked[n:]
+	if o.Blend <= 0 {
+		o.Blend = DefaultBlend
+	}
+	if o.K <= 0 {
+		o.K = config.DefaultConfig().RRFConstant
+	}
+	n := min(o.Depth, len(raw))
 
 	docs := make([]string, n)
-	for i, r := range head {
+	for i, r := range raw[:n] {
 		text, ok := textOf(r.ID)
 		if !ok {
 			return raw
 		}
-		docs[i] = text
+		docs[i] = passageFor(s, query, text, o.Window)
 	}
 
 	logits, err := s.ScoreBatch(ctx, query, docs)
@@ -100,17 +141,47 @@ func Rerank(ctx context.Context, s Scorer, query string, raw []index.SearchRespo
 		return raw
 	}
 
-	for i := range head {
-		head[i].Score = sigmoid(float64(logits[i]))
+	// order[r] is the fused position of the candidate the reranker ranks r-th.
+	order := make([]int, n)
+	for i := range order {
+		order[i] = i
 	}
-	sort.SliceStable(head, func(i, j int) bool { return head[i].Score > head[j].Score })
+	sort.SliceStable(order, func(i, j int) bool { return logits[order[i]] > logits[order[j]] })
 
-	out := make([]index.SearchResponse, 0, len(ranked))
-	out = append(out, head...)
-	out = append(out, tail...)
+	out := make([]index.SearchResponse, len(raw))
+	copy(out, raw)
+	for rank, i := range order {
+		out[i].Score = 1/(o.K+float64(i+1)) + o.Blend/(o.K+float64(rank+1))
+	}
+	// Stable, so equal blends stay in fused order.
+	head := out[:n]
+	sort.SliceStable(head, func(i, j int) bool { return head[i].Score > head[j].Score })
+	for i := n; i < len(out); i++ {
+		out[i].Score = (1 + o.Blend) / (o.K + float64(i+1))
+	}
 	return out
 }
 
-func sigmoid(x float64) float64 {
-	return 1 / (1 + math.Exp(-x))
+// passageFor is the part of text the cross-encoder is given: window words, or
+// with window 0 as many as fit the model beside the query.
+func passageFor(s Scorer, query, text string, window int) string {
+	if window > 0 {
+		return retrieval.BestPassage(text, query, window)
+	}
+	f, ok := s.(tokenFitter)
+	if !ok {
+		return retrieval.BestPassage(text, query, plainWindow)
+	}
+	// A word is at least one token, so no more words than the budget can fit.
+	_, words := f.PassageTokens(query, "")
+	words = max(words, 1)
+	for {
+		p := retrieval.BestPassage(text, query, words)
+		used, budget := f.PassageTokens(query, p)
+		if used <= budget || words == 1 {
+			return p
+		}
+		n := min(words, len(strings.Fields(p)))
+		words = max(1, min(n-1, n*budget/used))
+	}
 }

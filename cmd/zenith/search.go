@@ -209,6 +209,9 @@ func parseFacetFields(flags []string) ([]string, error) {
 
 // printExplain prints the raw evidence behind one result (from --explain).
 func printExplain(h *zenith.Signals) {
+	if h.RerankSkipped {
+		fmt.Println("      rerank skipped: --explain shows the order before reranking")
+	}
 	var terms []string
 	for _, t := range h.Terms {
 		switch {

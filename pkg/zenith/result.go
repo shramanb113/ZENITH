@@ -41,6 +41,9 @@ type Signals struct {
 	Lexical    float64     // raw BM25 of this document for the query
 	Semantic   float64     // cosine similarity in [0, 1]; 0 without an embedding model
 	Terms      []TermMatch // best match per query term found in this document
+	// RerankSkipped is true when the DB has a reranker (WithReranker), which
+	// Explain does not run: the order here may differ from plain Search.
+	RerankSkipped bool
 }
 
 // TermMatch records how one analysed query term was found in the document.

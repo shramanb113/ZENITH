@@ -264,9 +264,7 @@ func (db *DB) candidates(ctx context.Context, query string, so *searchOptions, r
 	if err != nil {
 		return out, fmt.Errorf("zenith: %w", err)
 	}
-	if db.reranker != nil {
-		raw = db.reranker.Rerank(ctx, query, raw, db.engine.GetText)
-	}
+	raw = db.rerank(ctx, query, so.weights, raw)
 	if so.byDocument {
 		raw = expandGroups(raw, ro.MaxPerSource, ro.Candidates)
 	}

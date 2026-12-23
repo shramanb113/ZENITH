@@ -20,6 +20,8 @@ const (
 	defaultWindow = 256
 	// rerankMaxLen is the cross-encoder's window.
 	rerankMaxLen = 256
+	// maxQueryTokens caps the query's share of that window.
+	maxQueryTokens = 64
 	// maxWordRunes is BERT's max_input_chars_per_word: a longer word is one
 	// unknown token. It also keeps WordPiece from going quadratic on blobs.
 	maxWordRunes = 100
@@ -116,7 +118,6 @@ func (t *tokenizer) encodeIDs(text string, maxTokens int) []int64 {
 // so a long document can't crowd it out entirely; no padding is applied here —
 // callers batch-pad to their chosen sequence length, same as encodeIDs.
 func (t *tokenizer) encodePair(query, doc string, maxLength int) ([]int64, []int64, []int64) {
-	const maxQueryTokens = 64
 	qPieces := t.wordpieceTokenize(t.normalize(query))
 	if len(qPieces) > maxQueryTokens {
 		qPieces = qPieces[:maxQueryTokens]
