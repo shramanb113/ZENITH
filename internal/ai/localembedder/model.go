@@ -33,7 +33,8 @@ type onnxModel struct {
 // disk. typeIDs must match the graph's real input signature — DistilBERT-
 // family models have no token_type_ids input at all (see Spec.NoTokenTypeIDs)
 // and onnxruntime refuses the run ("Invalid input name") if one is offered.
-func newOnnxModel(modelBytes []byte, libPath string, typeIDs bool) (*onnxModel, error) {
+// output names the per-token output ("" for last_hidden_state).
+func newOnnxModel(modelBytes []byte, libPath string, typeIDs bool, output string) (*onnxModel, error) {
 	if err := initORT(libPath); err != nil {
 		return nil, fmt.Errorf("ort init: %w", err)
 	}
@@ -41,10 +42,13 @@ func newOnnxModel(modelBytes []byte, libPath string, typeIDs bool) (*onnxModel, 
 	if typeIDs {
 		inputs = append(inputs, "token_type_ids")
 	}
+	if output == "" {
+		output = "last_hidden_state"
+	}
 	session, err := ort.NewDynamicAdvancedSessionWithONNXData(
 		modelBytes,
 		inputs,
-		[]string{"last_hidden_state"},
+		[]string{output},
 		nil,
 	)
 	if err != nil {
@@ -53,7 +57,7 @@ func newOnnxModel(modelBytes []byte, libPath string, typeIDs bool) (*onnxModel, 
 	return &onnxModel{session: session, hasTypeIDs: typeIDs}, nil
 }
 
-// infer runs a forward pass and returns the raw last_hidden_state as a flat
+// infer runs a forward pass and returns the raw per-token output as a flat
 // []float32 of shape [batchSize * seqLen * hiddenSize].
 func (m *onnxModel) infer(inputIDs, attnMask, typeIDs []int64, batchSize, seqLen, hiddenSize int) ([]float32, error) {
 	m.mu.Lock()
