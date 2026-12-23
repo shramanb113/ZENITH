@@ -25,6 +25,14 @@ const (
 	Hit10      = "hit@10"
 )
 
+// Reported for retrieve configs only. Retrieve's ranking is as long as its token
+// budget allows, so it is also set against Search cut to the same length.
+const (
+	Sources       = "sources" // distinct sources (files over code) returned per query
+	MatchedNDCG10 = "search-matched-ndcg@10"
+	MatchedRecall = "search-matched-recall@10"
+)
+
 var metricNames = []string{NDCG10, Recall10, Precision3, MRR10, Hit10, Found}
 
 // Options describes one run.
@@ -273,7 +281,7 @@ func score(ctx context.Context, o Options, c config, path string, ids []string) 
 		}
 	}()
 
-	search := func(query string) (ranked []string, tokens int, err error) {
+	search := func(c config, query string) (ranked []string, tokens int, err error) {
 		var opts []zenith.SearchOption
 		if w := c.weightFor(query); w > 0 {
 			opts = append(opts, zenith.WithWeights(w, 0, 0))
@@ -298,7 +306,16 @@ func score(ctx context.Context, o Options, c config, path string, ids []string) 
 		return ranked, 0, nil
 	}
 
-	return measure(c, ids, o.Set.Queries, o.Set.Qrels, func(_ string, query string) ([]string, int, error) { return search(query) })
+	var reference func(id, query string) ([]string, error)
+	if c.retrieve {
+		plain := c
+		plain.retrieve = false
+		reference = func(_, query string) ([]string, error) {
+			ranked, _, err := search(plain, query)
+			return ranked, err
+		}
+	}
+	return measure(c, ids, o.Set.Queries, o.Set.Qrels, func(_, query string) ([]string, int, error) { return search(c, query) }, reference)
 }
 
 // Compare prints, for every config both reports have, the change from a to b in
@@ -333,7 +350,8 @@ func Compare(a, b *Report) (string, error) {
 // measure runs every query twice, the first time to page the index in, and
 // scores and times the second.
 func measure(c config, ids []string, queries map[string]string, qrels map[string]metrics.Rel,
-	search func(id, query string) (ranked []string, tokens int, err error)) (res ConfigResult, err error) {
+	search func(id, query string) (ranked []string, tokens int, err error),
+	reference func(id, query string) ([]string, error)) (res ConfigResult, err error) {
 	// Warm-up: the first pass pages the index in and is thrown away.
 	for _, id := range ids {
 		if _, _, err := search(id, queries[id]); err != nil {
@@ -354,13 +372,24 @@ func measure(c config, ids []string, queries map[string]string, qrels map[string
 		found += len(ranked)
 		res.Tokens += float64(tokens)
 		rel := qrels[id]
-		for name, v := range map[string]float64{
+		scores := map[string]float64{
 			NDCG10:     metrics.NDCG(ranked, rel, 10),
 			Recall10:   metrics.Recall(ranked, rel, 10),
 			Precision3: metrics.Precision(ranked, rel, 3),
 			MRR10:      metrics.MRR(ranked, rel, 10),
 			Hit10:      metrics.Hit(ranked, rel, 10),
-		} {
+		}
+		if reference != nil {
+			full, err := reference(id, queries[id])
+			if err != nil {
+				return res, err
+			}
+			cut := full[:min(len(full), len(ranked))]
+			scores[Sources] = float64(len(ranked))
+			scores[MatchedNDCG10] = metrics.NDCG(cut, rel, 10)
+			scores[MatchedRecall] = metrics.Recall(cut, rel, 10)
+		}
+		for name, v := range scores {
 			res.PerQuery[name] = append(res.PerQuery[name], v)
 			res.Mean[name] += v / float64(len(ids))
 		}

@@ -133,9 +133,18 @@ func RunFiles(ctx context.Context, o FileOptions) (*Report, error) {
 			}
 			dbs[snap] = db
 		}
+		var reference func(id, query string) ([]string, error)
+		if c.retrieve {
+			plain := c
+			plain.retrieve = false
+			reference = func(id, query string) ([]string, error) {
+				ranked, _, err := searchFiles(ctx, dbs[o.Code.SnapshotOf[id]], plain, o.Knobs, query)
+				return ranked, err
+			}
+		}
 		res, err := measure(c, ids, o.Code.Queries, o.Code.Qrels, func(id, query string) ([]string, int, error) {
 			return searchFiles(ctx, dbs[o.Code.SnapshotOf[id]], c, o.Knobs, query)
-		})
+		}, reference)
 		if cerr := closeAll(); err == nil {
 			err = cerr
 		}

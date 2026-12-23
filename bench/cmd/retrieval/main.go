@@ -149,6 +149,12 @@ func run() error {
 			r.Mean[evalrun.NDCG10], r.Mean[evalrun.Recall10], r.Mean[evalrun.Precision3], r.Mean[evalrun.MRR10], r.Mean[evalrun.Hit10],
 			r.P50, r.P95, r.P99, r.IndexSeconds, float64(r.Bytes)/1e6, tokens)
 	}
+	for _, r := range rep.Results {
+		if n, ok := r.Mean[evalrun.Sources]; ok {
+			fmt.Printf("\n%s: %.2f sources per query; Search cut to the same number per query: nDCG@10 %.4f, Recall@10 %.4f\n",
+				r.Name, n, r.Mean[evalrun.MatchedNDCG10], r.Mean[evalrun.MatchedRecall])
+		}
+	}
 	return write(*out, rep)
 }
 
