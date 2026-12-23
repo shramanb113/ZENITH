@@ -9,6 +9,7 @@ ZENITH is a local search index exposed through MCP tools. If the `zenith` tools 
 
 ## Tools
 - `upsert_document(collection, id, text, attrs?)` store or replace a note.
+- `delete_document(collection, id)` remove a note that is wrong or out of date.
 - `retrieve(collection, query, max_tokens?, filter?)` best passages, numbered `[1]`, `[2]`, with Sources. Use this to answer questions, and cite the numbers.
 - `search_collection(collection, query, limit?, filter?)` ids and scores only.
 - `get_document(collection, id)`, `list_collections()`.

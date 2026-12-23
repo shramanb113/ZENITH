@@ -87,7 +87,7 @@ go install github.com/shramanb113/ZENITH/cmd/zenith-mcp@latest
 zenith-mcp install      # registers it with Claude Code, Cursor and Codex
 ```
 
-That gives an agent five tools: `upsert_document`, `search_collection`, `retrieve`, `get_document` and `list_collections`. See [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt).
+That gives an agent six tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve`, `get_document` and `list_collections`. See [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt).
 
 ## Things worth knowing
 

@@ -860,7 +860,7 @@ go install github.com/shramanb113/ZENITH/cmd/zenith-mcp@latest
 zenith-mcp install            # registers ZENITH with Claude Code, Cursor and Codex
 ```
 
-`zenith-mcp install --client cursor --global` targets one client or the user-wide config. Your agent then has five tools: `upsert_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `get_document`, `list_collections`. See [AGENTS.md](../AGENTS.md), the [Claude Code skill](../integrations/claude-code/skills/zenith/SKILL.md), the [Cursor rule](../integrations/cursor/zenith.mdc) and [llms.txt](../llms.txt).
+`zenith-mcp install --client cursor --global` targets one client or the user-wide config. Your agent then has six tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `get_document`, `list_collections`. See [AGENTS.md](../AGENTS.md), the [Claude Code skill](../integrations/claude-code/skills/zenith/SKILL.md), the [Cursor rule](../integrations/cursor/zenith.mdc) and [llms.txt](../llms.txt).
 
 ## From any language
 

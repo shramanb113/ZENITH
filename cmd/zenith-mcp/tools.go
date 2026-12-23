@@ -90,6 +90,19 @@ func buildTools(mgr *collections.Manager) ([]toolDef, map[string]toolHandler) {
 			},
 		},
 		{
+			Name:        "delete_document",
+			Description: "Delete one document from a collection by its ID. Reports an error if the document does not exist.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"collection": map[string]any{"type": "string", "description": "Collection ID."},
+					"id":         map[string]any{"type": "string", "description": "Document ID."},
+				},
+				"required":             []string{"collection", "id"},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "get_document",
 			Description: "Fetch a document's full text from a collection by its ID.",
 			InputSchema: map[string]any{
@@ -109,6 +122,7 @@ func buildTools(mgr *collections.Manager) ([]toolDef, map[string]toolHandler) {
 		"search_collection": handleSearchCollection(mgr),
 		"retrieve":          handleRetrieve(mgr),
 		"upsert_document":   handleUpsertDocument(mgr),
+		"delete_document":   handleDeleteDocument(mgr),
 		"get_document":      handleGetDocument(mgr),
 	}
 	return tools, handlers
@@ -239,6 +253,25 @@ func handleGetDocument(mgr *collections.Manager) toolHandler {
 			return describeErr(err), true
 		}
 		return text, false
+	}
+}
+
+func handleDeleteDocument(mgr *collections.Manager) toolHandler {
+	return func(ctx context.Context, args json.RawMessage) (string, bool) {
+		var req struct {
+			Collection string `json:"collection"`
+			ID         string `json:"id"`
+		}
+		if err := json.Unmarshal(args, &req); err != nil {
+			return "invalid arguments: " + err.Error(), true
+		}
+		if req.Collection == "" || req.ID == "" {
+			return "both \"collection\" and \"id\" are required", true
+		}
+		if err := mgr.DeleteDoc(ctx, req.Collection, req.ID); err != nil {
+			return describeErr(err), true
+		}
+		return fmt.Sprintf("deleted document %q from %q", req.ID, req.Collection), false
 	}
 }
 

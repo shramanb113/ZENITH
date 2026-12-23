@@ -7,6 +7,7 @@ Guidance for AI coding agents (Codex, Cursor, Claude Code and others). It covers
 Run `zenith-mcp install` once. It registers an MCP server named `zenith` with Claude Code, Cursor and Codex. Then:
 
 - Store a fact or note: `upsert_document` (collection, id, text, optional attrs). The collection is created on first use.
+- Remove one that is wrong or out of date: `delete_document` (collection, id).
 - Find something: `search_collection` returns ids and scores.
 - Answer a question from stored text: `retrieve` returns numbered passages within a token budget, duplicates removed, with a Sources list. Cite the `[n]` numbers.
 - Narrow by metadata with `filter`, e.g. `{"op":"eq","field":"tenant","value":"acme"}`.
