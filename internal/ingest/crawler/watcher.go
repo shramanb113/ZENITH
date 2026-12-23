@@ -147,36 +147,16 @@ func (w *Watcher) IndexDir(ctx context.Context, dir string) error {
 // Watch starts watching dir (and all subdirectories discovered during the
 // initial walk) for file-system changes. It blocks until ctx is cancelled.
 func (w *Watcher) Watch(ctx context.Context, dir string) error {
-	if err := w.watchTree(dir); err != nil {
-		return err
-	}
-
-	slog.Info("crawler: watching directory", "dir", dir)
-
-	for {
-		select {
-		case <-ctx.Done():
-			return w.watcher.Close()
-
-		case event, ok := <-w.watcher.Events:
-			if !ok {
-				return nil
-			}
-			w.handleEvent(ctx, event)
-
-		case err, ok := <-w.watcher.Errors:
-			if !ok {
-				return nil
-			}
-			slog.Warn("crawler: fsnotify error", "error", err)
-		}
-	}
+	return w.WatchMultiple(ctx, []string{dir})
 }
 
 // WatchMultiple registers all dirs with the fsnotify watcher, then runs a
 // single shared event loop until ctx is cancelled. Use this instead of
 // calling Watch concurrently when you want to watch several directories.
 func (w *Watcher) WatchMultiple(ctx context.Context, dirs []string) error {
+	// Before the first watch: adding a later one can wait on the events of an
+	// earlier one being taken.
+	notices := w.pump()
 	for _, dir := range dirs {
 		if err := w.watchTree(dir); err != nil {
 			return err
@@ -188,16 +168,15 @@ func (w *Watcher) WatchMultiple(ctx context.Context, dirs []string) error {
 		select {
 		case <-ctx.Done():
 			return w.watcher.Close()
-		case event, ok := <-w.watcher.Events:
+		case n, ok := <-notices:
 			if !ok {
 				return nil
 			}
-			w.handleEvent(ctx, event)
-		case err, ok := <-w.watcher.Errors:
-			if !ok {
-				return nil
+			if n.err != nil {
+				w.handleError(ctx, n.err)
+			} else {
+				w.handleEvent(ctx, n.event)
 			}
-			slog.Warn("crawler: fsnotify error", "error", err)
 		}
 	}
 }

@@ -128,6 +128,12 @@ func TestWatcher_CreatedDirectory_IndexesItsFiles(t *testing.T) {
 // startWatching runs Watch on root and returns once events are being handled.
 func startWatching(t *testing.T, idx *liveIndexer, root string) {
 	t.Helper()
+	startWatchingWith(t, idx, idx, root)
+}
+
+// startWatchingWith watches root into idx, whose documents state records.
+func startWatchingWith(t *testing.T, idx crawler.Indexer, state *liveIndexer, root string) {
+	t.Helper()
 	w, err := crawler.NewWatcher(idx)
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +152,7 @@ func startWatching(t *testing.T, idx *liveIndexer, root string) {
 
 	sentinel := filepath.Join(root, "ready.txt")
 	deadline := time.Now().Add(10 * time.Second)
-	for !slices.Contains(idx.ids(), sentinel) {
+	for !slices.Contains(state.ids(), sentinel) {
 		if time.Now().After(deadline) {
 			t.Fatal("watcher never started")
 		}
@@ -156,7 +162,7 @@ func startWatching(t *testing.T, idx *liveIndexer, root string) {
 	if err := os.Remove(sentinel); err != nil {
 		t.Fatal(err)
 	}
-	waitIDs(t, idx)
+	waitIDs(t, state)
 }
 
 func TestWatcher_Live_MovedInDirectory(t *testing.T) {
