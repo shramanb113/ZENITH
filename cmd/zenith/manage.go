@@ -200,7 +200,11 @@ var pruneFlags struct{ dryRun bool }
 var pruneCmd = &cobra.Command{
 	Use:   "prune",
 	Short: "Remove documents whose files no longer exist",
-	Args:  cobra.NoArgs,
+	Long: `Remove documents whose files no longer exist.
+
+On Linux and macOS, files on a drive or share that is not mounted look deleted.
+Run "zenith prune --dry-run" first to see what would be removed.`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		setupLogger()
 		db, _, teardown, err := buildDB()
