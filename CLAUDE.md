@@ -123,6 +123,17 @@ All tuneable parameters live in `internal/core/config/config.go` (`DefaultConfig
 
 `internal/ingest/chunk` cuts text the embedding model cannot read whole (gte-small reads 512 tokens here: budget 510, parts of up to 400; a model with a shorter window gets 200. The raw engine keeps 256 and 200), at structure first (headings, declarations, paragraphs, lines, sentences). Passages are exact slices, so they concatenate back to the source. `Add` documents become parts `doc||c<i>`; callers cannot use `||` in an id, and every method that takes or returns an id deals in the caller's id (`Get` rejoins the parts, `Count` and `IDs` report documents, `Search` returns one result per document with the best part's position). Files go through `AddFile`, whose passage ids are `#...` ids and stay separate results. Position attributes: `_part`, `_start`, `_end`, `_line`, `_line_end`, `_heading`; files also `_chunk`, `_page`, `_image`, `_bbox`, `_source`. The embedded text carries the file path and heading; the stored text does not. Writes embed outside `db.mu`. Without CGo there is no model and no vectors are stored: `Add` keeps text whole and `AddFile` sizes passages by an estimate. `DB.StaleLayout` reports documents stored before passages; `zenith index` re-indexes them once.
 
+### Retrieve
+
+`DB.Retrieve` (`pkg/zenith/retrieve.go`): the first `Candidates` (30) search hits, then the relevance floor, then each passage cut to its best 150-word window (`PassageWords`), then `MaxPerSource`, near-duplicate removal (`DuplicateThreshold` 0.8), MMR (`Diversity` 0.5) and packing into `MaxTokens` (2000). `Search` shares only the ranking.
+
+- **Floor:** relative by default. A passage stays when its `Relevance` is at least `RelativeFloor` (0.3) of the best candidate's, and nothing is returned when the best is below `EmptyBelow` (0.05). Setting `MinRelevance` replaces this with that absolute bar. Negative values switch a limit off: `RelativeFloor` (which leaves the absolute 0.3 bar), `EmptyBelow`, `MinRelevance` (keeps every candidate) and `MaxPerSource`.
+- **`MaxPerSource`** defaults to 1. It acts on the candidates, so it does not bring in other sources, and a one-document collection gets one passage.
+- These three defaults were chosen on dev runs (`design/EVAL.md`, "After Phase 3") and are not yet confirmed on test.
+- MCP `retrieve`, HTTP `/retrieve`, the C API and the Python and Node bindings take `min_relevance` and `max_per_source`. `RelativeFloor` and `EmptyBelow` are Go only.
+
+Phase 3 experiments that are **not** in this code and not decided sit on their own branches: sentence relevance and sentence trimming (`phase3-t4-sentence`), per-document fusion and min-max fusion (`phase3-t6-group`), the identifier list (`phase3-t8-ident`), the reranker repair and its options (`phase3-t9-reranker`), and new rerankers and embedders (`phase3-t10-models`). The path prefix in embedded passages is unchanged (four components).
+
 ### Retrieval evaluation
 
 `bench/cmd/retrieval` scores ZENITH through `pkg/zenith` on BEIR sets; commands, baselines and the weight sweep are in `design/EVAL.md`. `addDocs` sorts each batch by id before embedding, because the int8 model's vectors depend on batch mates; keep it, or builds stop being repeatable.

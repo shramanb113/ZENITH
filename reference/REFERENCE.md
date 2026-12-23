@@ -241,9 +241,28 @@ gte-small reads up to 512 tokens. A longer document is cut into passages of up t
 - `FileID(id)` names the file; an id ending in `#p<number>` or `#ocr<number>` is refused. `FileSource(name)` sets the `source` attribute, for a temporary copy of an upload.
 - `WithChunking(ChunkOptions{MaxTokens: n})` changes the passage size; `Disabled: true` stores `Add` documents whole, and the model then reads only their beginning.
 
-Passages carry these attributes: `source`; `_start`, `_end`, `_line`, `_line_end`, `_heading` (position); `_chunk`, `_page`, `_bbox`, `_image`, `_source` (files). Leave names beginning with `_` to ZENITH; they are not refused, but it reads them.
+Passages carry these attributes: `source`; `_start`, `_end`, `_line`, `_line_end`, `_heading` (position); `_chunk`, `_page`, `_bbox`, `_image`, `_source` (files). The add calls that take attributes refuse `_start`, `_end`, `_line`, `_line_end`, `_heading` and `_part` with `ErrInvalidOption`. Leave other names beginning with `_` to ZENITH; they are not refused, but it reads them.
 
-**Re-indexing an older index.** Documents added before passages existed were embedded from their beginning only. `zenith index` re-indexes files once by itself, and `zenith doctor` reports what is left. Library, MCP and HTTP users add those documents again; `DB.StaleLayout(sample)` counts them.
+**Re-indexing an older index.** Documents added before passages existed were embedded from their beginning only. `zenith index` re-indexes files once by itself, and `zenith doctor` reports what is left. Library, MCP and HTTP users add those documents again; `DB.StaleLayout(sample)` counts them. An image without OCR text is indexed by its file name, no longer by its full path; an image indexed before keeps the old text until it is added again.
+
+### Retrieve: passages for a prompt
+
+`db.Retrieve(ctx, query, zenith.RetrieveOptions{})` returns numbered, cited passages within a token budget. The zero value is usable.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `MaxTokens` | 2000 | budget for the returned text |
+| `CountTokens` | characters / 4 | your model's token counter |
+| `Candidates` | 30 | search hits considered |
+| `MaxPerSource` | 1 | passages kept from one document or file; negative: no limit |
+| `RelativeFloor` | 0.3 | keep passages whose relevance is at least this share of the best one; negative: off |
+| `EmptyBelow` | 0.05 | return nothing when the best relevance is below this; negative: never. Read only with the relative floor |
+| `MinRelevance` | unset | an absolute bar that replaces the relative floor; negative keeps every candidate. 0.3 when the relative floor is off |
+| `PassageWords` | 150 | words taken from a long passage, around the query's words; negative: whole |
+| `DuplicateThreshold` | 0.8 | word overlap at which a passage counts as a repeat; negative: off |
+| `Diversity` | 0.5 | 1 keeps relevance order; lower values penalise repeats |
+
+With the default `MaxPerSource`, a collection that holds one document returns at most one passage. If the answer may be spread over one large file, raise `MaxPerSource` or set it negative. It acts on the `Candidates` hits, so raising it does not bring in other documents.
 
 The same applies to sentence vectors: `StaleLayout` also counts documents that should have them and have none (added by an earlier release, with `WithoutSentenceVectors()`, or while the model was failing), `DB.LacksSentenceVectors(id)` answers it for one document or file, and `zenith index` indexes such files again even when they are unchanged. Neither reports anything when the database is opened with `WithoutSentenceVectors()`.
 

@@ -234,8 +234,9 @@ remove most of the second effect. The first remains.
 ## Phase 3 baseline
 
 Commit `c452c21`, measured 2026-12-23 on `dev` (SciFact uses `train`, its only other split).
-`Retrieve` here is as shipped with a 2000-token budget. Some reports are labelled with a later
-commit (`6d5c3aa`), which adds `MaxPerSource` with no cap by default. Latency is not recorded:
+`Retrieve` here is as shipped at that commit, with a 2000-token budget. The long-fact and restic
+reports are labelled with a later commit (`6d5c3aa`), which adds `MaxPerSource` with no cap by
+default, and the NFCorpus report with `c452c21` plus uncommitted changes. Latency is not recorded:
 other work ran on the machine.
 
 | set | queries | `Search` nDCG@10 / Recall@10 | `Retrieve` nDCG@10 / Recall@10 | tokens returned |
@@ -255,5 +256,300 @@ Books (threshold 0.5):
 | Database Internals | 53/54 | 44 | 24 of 30 | 8 of 10 |
 | Linux Basics | 44/46 | 35 | 28 of 30 | 3 of 10 |
 
-These are below the 400/512 row above (54/54, 46, 28, 9 and 46/46, 36, 27, 5). The cause is not
-yet known. The PDF cache was rebuilt for this run.
+These are below the 400/512 row above (54/54, 46, 28, 9 and 46/46, 36, 27, 5). The PDF cache was
+rebuilt for this run, and that is the difference. A later audit found that the 400/512 book row, and
+the "baseline" book figures beside it, were measured on a cached index built on 2026-12-14, before
+passages existed: `demo/pdf_search.py` keyed its cache only on the PDF's path, size and the model.
+The current library on that old index gives the Phase 2 numbers, and on a fresh index gives the
+numbers in this table. Treat this table as the book guard. Phase 2's 400/512 passages were never
+checked against the books. The cache key now includes the library file (`4ddb4b6`, branch
+`phase3-integration`).
+
+## After Phase 3 (draft, 2026-12-23)
+
+This section is a draft. The confirmation run on the `test` splits (Task 13) has not been made, and
+nothing from Phase 3 is merged into `main`. Three `Retrieve` defaults are changed on branch
+`phase3-integration` (commit `0d5414c`). The choices for Tasks 4, 6, 8, 9, 10, 11 and 12 are not
+made. Rows marked **pending** have no result yet.
+
+Everything below is on the choosing splits: SciFact `train` (809 queries; it has no `dev` split),
+NFCorpus `dev` (324) and restic `dev` (329), with the bundled model. `longfact` is nine planted-fact
+questions (`bench/testdata/longfact`). Cells are nDCG@10 / Recall@10 / mean tokens returned.
+Intervals are 95% paired-bootstrap intervals from `retrieval -compare`.
+
+Latency is left out. All these runs were made on a loaded machine, so their timings are not reliable.
+
+### Commands
+
+Build the bench at the commit named above each table, then run one arm at a time:
+
+```bash
+export PATH="/c/msys64/ucrt64/bin:$PATH" CGO_ENABLED=1 TMP='D:\gotmp' TEMP='D:\gotmp' GOTMPDIR='D:\gotmp'
+cd bench && go build -o D:/gotmp/p3/retrieval.exe ./cmd/retrieval
+R=D:/gotmp/p3/retrieval.exe; B=.cache/beir; W=D:/gotmp/p3/work; CODE=D:/gotmp/corpus/restic/code
+
+$R -data $B/scifact  -split train -work $W -reuse -config retrieve $FLAGS -out scifact.json
+$R -data $B/nfcorpus -split dev   -work $W -reuse -config retrieve $FLAGS -out nfcorpus.json
+$R -code $CODE       -split dev   -work $W -reuse -config retrieve $FLAGS -out restic.json
+$R -config longfact -longfact testdata/longfact $FLAGS -out longfact.json
+$R -compare before.json after.json
+```
+
+`$FLAGS` is the "flags" column of each table. Task 6, 8, 9 and 12 runs use `-config hybrid,retrieve`
+or `-config rerank` instead, as noted. The restic collection is built from the repository's git
+history and issues by `bench/cmd/codelabels`; its labels are in `bench/labels/restic/`.
+
+### Ablation: each `Retrieve` step off on its own
+
+Commit `09c45ab`, the defaults before this phase's change (absolute floor 0.3, no per-source cap).
+`-config retrieve`.
+
+| arm | flags | SciFact | NFCorpus | restic | longfact |
+|---|---|---|---|---|---|
+| as shipped | none | 0.7082 / 0.7977 / 1661 | 0.2889 / 0.1160 / 1238 | 0.2116 / 0.2790 / 1415 | 0 of 9 |
+| no floor | `-min-relevance -1` | 0.7145 / 0.8107 / 1941 | 0.3105 / 0.1364 / 1937 | 0.2119 / 0.2793 / 1444 | 2 of 9 |
+| no MMR | `-diversity 1` | 0.7109 / 0.7987 / 1662 | 0.2887 / 0.1160 / 1238 | 0.2084 / 0.2774 / 1414 | 0 of 9 |
+| no duplicate drop | `-dup-threshold -1` | 0.7082 / 0.7977 / 1661 | 0.2899 / 0.1170 / 1245 | 0.2116 / 0.2790 / 1416 | 0 of 9 |
+| whole passages | `-passage-words -1` | 0.7013 / 0.7789 / 1726 | 0.2588 / 0.1028 / 1355 | 0.2060 / 0.2697 / 1422 | 0 of 9 |
+| 100,000-token budget | `-max-tokens 100000` | 0.7127 / 0.8114 / 4311 | 0.3108 / 0.1274 / 2378 | 0.2483 / 0.3566 / 5293 | 0 of 9 |
+| 100 candidates | `-candidates 100` | 0.7054 / 0.7924 / 1664 | 0.2892 / 0.1163 / 1296 | **not finished** | 0 of 9 |
+| all of the first five off | the five flags above | 0.7254 / 0.8330 / 9786 | 0.3448 / 0.1580 / 10567 | 0.2494 / 0.3574 / 6213 | 7 of 9 |
+
+Change against "as shipped", nDCG@10:
+
+| arm | SciFact | NFCorpus | restic |
+|---|---|---|---|
+| no floor | +0.0063 [+0.0014, +0.0120] | +0.0216 [+0.0113, +0.0328] | +0.0003 [+0.0000, +0.0008] |
+| no MMR | +0.0027 [+0.0007, +0.0047] | -0.0002 [-0.0015, +0.0010] | -0.0032 [-0.0109, +0.0041] |
+| no duplicate drop | +0.0000 [+0.0000, +0.0000] | +0.0010 [+0.0001, +0.0023] | +0.0000 [+0.0000, +0.0000] |
+| whole passages | -0.0069 [-0.0105, -0.0036] | -0.0301 [-0.0368, -0.0237] | -0.0056 [-0.0116, -0.0002] |
+| 100,000-token budget | +0.0045 [+0.0024, +0.0069] | +0.0219 [+0.0170, +0.0271] | +0.0367 [+0.0258, +0.0487] |
+| 100 candidates | -0.0028 [-0.0048, -0.0012] | +0.0003 [-0.0017, +0.0023] | not finished |
+| all of the first five off | +0.0172 [+0.0115, +0.0237] | +0.0559 [+0.0441, +0.0682] | +0.0378 [+0.0260, +0.0508] |
+
+The restic run with 100 candidates was stopped after 38 minutes and was not repeated: that binary
+predates the MMR speed fix (`5004942`), and the arm gained nothing on the two finished sets.
+
+What this shows:
+
+- The floor costs quality on both prose sets and does almost nothing on restic.
+- On restic the token budget is the main loss: several passages of the same file fill it.
+- Trimming passages to 150 words helps: without it all three sets lose.
+- With all five steps off, SciFact and NFCorpus score the same as `Search` (0.7254, 0.3448).
+- Long facts need several steps off at once. With every step off, two facts are still missed.
+
+The query-level analysis of these losses (samples of 10 to 25 queries) found that much of the gap
+to `Search` comes from `Retrieve` returning fewer than 10 sources while being scored at 10. The
+bench therefore also scores `Search` cut to the same number of sources per query.
+
+### Per-source cap and relative floor (Tasks 3 and 5)
+
+Commit `5004942` (branch `phase3-fix-retrieve`), `-config retrieve`. The defaults in that build are
+still the old ones, so "as shipped" means absolute floor 0.3 and no cap. Every relative-floor arm
+also used `-empty-below 0.05`; no other value of it was tried.
+
+| arm | flags | SciFact | NFCorpus | restic | longfact |
+|---|---|---|---|---|---|
+| as shipped | none | 0.7082 / 0.7977 / 1661 | 0.2889 / 0.1160 / 1238 | 0.2116 / 0.2790 / 1415 | 0 of 9 |
+| cap 1 | `-max-per-source 1` | 0.7083 / 0.7980 / 1632 | 0.2924 / 0.1186 / 1226 | 0.2479 / 0.3513 / 1224 | 0 of 9 |
+| cap 2 | `-max-per-source 2` | 0.7082 / 0.7977 / 1660 | 0.2889 / 0.1160 / 1238 | 0.2381 / 0.3259 / 1328 | 0 of 9 |
+| relative 0.3 | `-relative-floor 0.3` | 0.7169 / 0.8125 / 1744 | 0.3033 / 0.1303 / 1494 | 0.2116 / 0.2790 / 1423 | 3 of 9 |
+| relative 0.5 | `-relative-floor 0.5` | 0.7167 / 0.8079 / 1528 | 0.2904 / 0.1148 / 1306 | 0.2113 / 0.2786 / 1418 | 3 of 9 |
+| relative 0.7 | `-relative-floor 0.7` | 0.7102 / 0.7922 / 1287 | 0.2761 / 0.1047 / 1110 | 0.2110 / 0.2778 / 1405 | 1 of 9 |
+| cap 1, relative 0.3 | both | 0.7170 / 0.8129 / 1716 | 0.3067 / 0.1328 / 1479 | 0.2479 / 0.3513 / 1231 | 3 of 9 |
+| cap 2, relative 0.3 | both | 0.7169 / 0.8125 / 1742 | 0.3033 / 0.1303 / 1494 | 0.2381 / 0.3259 / 1335 | 3 of 9 |
+| cap 2, relative 0.5 | both | 0.7167 / 0.8079 / 1526 | 0.2904 / 0.1148 / 1304 | 0.2381 / 0.3259 / 1330 | 3 of 9 |
+
+Change in nDCG@10:
+
+| comparison | SciFact | NFCorpus | restic |
+|---|---|---|---|
+| cap 1 against as shipped | +0.0001 [-0.0003, +0.0007] | +0.0035 [+0.0016, +0.0057] | +0.0363 [+0.0248, +0.0488] |
+| cap 2 against as shipped | +0.0000 [+0.0000, +0.0001] | +0.0000 [+0.0000, +0.0000] | +0.0265 [+0.0160, +0.0377] |
+| cap 1 against cap 2 | +0.0001 [-0.0004, +0.0006] | +0.0035 [+0.0016, +0.0057] | +0.0098 [+0.0047, +0.0156] |
+| relative 0.3 against as shipped | +0.0087 [+0.0038, +0.0145] | +0.0143 [+0.0083, +0.0215] | +0.0000 [+0.0000, +0.0000] |
+| cap 1 and relative 0.3 against as shipped | +0.0088 [+0.0039, +0.0146] | +0.0178 [+0.0115, +0.0253] | +0.0363 [+0.0248, +0.0488] |
+
+### The new `Retrieve` defaults
+
+`0d5414c` sets `MaxPerSource` 1, `RelativeFloor` 0.3 and `EmptyBelow` 0.05. The numbers are the
+"cap 1, relative 0.3" runs, made at `5004942` with those values as flags. The benchmark was not run
+again at `0d5414c`.
+
+| set | defaults | nDCG@10 | Recall@10 | MRR@10 | Hit@10 | tokens | sources per query | `Search` cut to as many sources |
+|---|---|---|---|---|---|---|---|---|
+| SciFact | old defaults | 0.7082 | 0.7977 | 0.6869 | 0.8109 | 1661 | 6.45 | 0.7137 / 0.8031 |
+| SciFact | new defaults | 0.7170 | 0.8129 | 0.6938 | 0.8257 | 1716 | 7.02 | 0.7182 / 0.8099 |
+| NFCorpus | old defaults | 0.2889 | 0.1160 | 0.5196 | 0.6358 | 1238 | 4.93 | 0.2856 / 0.1118 |
+| NFCorpus | new defaults | 0.3067 | 0.1328 | 0.5386 | 0.6883 | 1479 | 6.10 | 0.3036 / 0.1281 |
+| restic | old defaults | 0.2116 | 0.2790 | 0.2349 | 0.3891 | 1415 | 3.11 | 0.2158 / 0.2891 |
+| restic | new defaults | 0.2479 | 0.3513 | 0.2562 | 0.4681 | 1231 | 5.30 | 0.2463 / 0.3499 |
+
+| set | nDCG@10 change | Recall@10 change | change in tokens |
+|---|---|---|---|
+| SciFact | +0.0088 [+0.0039, +0.0146] | +0.0151 [+0.0074, +0.0241] | +3.3% |
+| NFCorpus | +0.0178 [+0.0115, +0.0253] | +0.0168 [+0.0094, +0.0263] | +19.4% |
+| restic | +0.0363 [+0.0248, +0.0488] | +0.0724 [+0.0482, +0.0992] | -13.0% |
+
+Read this with these limits:
+
+- **The plan's token veto is exceeded on NFCorpus.** The plan rejects a `Retrieve`-only change that
+  raises mean context tokens by more than 15%; here NFCorpus rises 19.4%. This has not been ruled on.
+- The relative floor alone reaches +0.01 nDCG@10 on NFCorpus only. The cap and floor together reach
+  it on NFCorpus and restic. SciFact gains +0.0088.
+- 0.3 is the lowest relative floor that was tried. The absolute values the plan listed for Task 5
+  (0.1, 0.15, 0.2) were not run.
+- Against hybrid `Search` at 10 (0.7254, 0.3448, 0.2594), `Retrieve` is still lower on all three sets.
+- One passage per source may hurt when the answer is spread over one large file or book. No set
+  here measures that. A collection of one document now gets at most one passage.
+- How often `Retrieve` returns nothing for a question the collection cannot answer is **pending**.
+
+### Task 4: judging and trimming by sentence (not decided)
+
+Commit `ec5bf95` (branch `phase3-t4-sentence`), `-config retrieve`. **Measured on the old defaults**
+(absolute floor 0.3, no cap), so it does not show what these options add on top of the new ones.
+
+| arm | flags | SciFact | NFCorpus | restic | longfact |
+|---|---|---|---|---|---|
+| as shipped | none | 0.7084 / 0.7983 / 1661 | 0.2886 / 0.1159 / 1238 | 0.2107 / 0.2782 / 1420 | 0 of 9 |
+| lift 4 | `-sentence-relevance 4` | 0.7142 / 0.8057 / 1691 | 0.2935 / 0.1183 / 1297 | 0.2107 / 0.2782 / 1426 | 1 of 9 |
+| lift 8 | `-sentence-relevance 8` | 0.7161 / 0.8107 / 1776 | 0.3015 / 0.1231 / 1371 | 0.2110 / 0.2785 / 1429 | 1 of 9 |
+| trim 4 | `-sentence-trim 4` | 0.7086 / 0.7964 / 1663 | 0.2891 / 0.1163 / 1244 | 0.2107 / 0.2782 / 1419 | 0 of 9 |
+| lift 4, trim 4, relative 0.5 | `-sentence-relevance 4 -sentence-trim 4 -relative-floor 0.5 -empty-below 0.05` | 0.7172 / 0.8094 / 1568 | 0.2941 / 0.1182 / 1363 | 0.2104 / 0.2778 / 1425 | 3 of 9 |
+
+Change in nDCG@10 against this build as shipped:
+
+| arm | SciFact | NFCorpus | restic |
+|---|---|---|---|
+| lift 4 | +0.0058 [+0.0016, +0.0111] | +0.0049 [+0.0017, +0.0087] | +0.0000 [+0.0000, +0.0000] |
+| lift 8 | +0.0077 [+0.0030, +0.0132] | +0.0128 [+0.0075, +0.0186] | +0.0004 [+0.0000, +0.0011] |
+| trim 4 | +0.0001 [-0.0014, +0.0015] | +0.0005 [-0.0007, +0.0018] | +0.0000 [+0.0000, +0.0000] |
+| lift 4, trim 4, relative 0.5 | +0.0088 [+0.0036, +0.0148] | +0.0055 [-0.0017, +0.0131] | -0.0003 [-0.0009, +0.0000] |
+
+The plan's long-fact bar (7 of 9) is not met by any arm. The held-out long-fact cases
+(`bench/testdata/longfact-heldout`, on that branch) were not part of these runs.
+
+### Task 6: fusing evidence per document (not decided)
+
+Commit `4f41148` (branch `phase3-t6-group`), `-config hybrid,retrieve -candidate-docs`. **Measured on
+the old floor, with `-max-per-source 2` in every arm.** "parts" groups the parts of one `Add`
+document; "files" also groups a file's passages. BEIR sets have no file passages, and restic is
+all files.
+
+`Search` (hybrid), nDCG@10 / Recall@10:
+
+| arm | flags | SciFact | NFCorpus | restic |
+|---|---|---|---|---|
+| no grouping | none | 0.7254 / 0.8330 | 0.3448 / 0.1580 | 0.2594 / 0.3837 |
+| parts, best part | `-group max` | 0.7267 / 0.8343 | 0.3451 / 0.1581 | 0.2594 / 0.3837 |
+| parts, BM25 sum | `-group sum` | 0.7261 / 0.8343 | 0.3429 / 0.1569 | 0.2594 / 0.3837 |
+| files, best part | `-group max -group-files` | 0.7267 / 0.8343 | 0.3451 / 0.1581 | 0.2694 / 0.3938 |
+| files, BM25 sum | `-group sum -group-files` | 0.7261 / 0.8343 | 0.3429 / 0.1569 | 0.2648 / 0.3982 |
+
+`Retrieve`, nDCG@10 / Recall@10 / tokens:
+
+| arm | SciFact | NFCorpus | restic | longfact |
+|---|---|---|---|---|
+| no grouping | 0.7082 / 0.7977 / 1660 | 0.2889 / 0.1160 / 1238 | 0.2381 / 0.3259 / 1328 | 0 of 9 |
+| parts, best part | 0.7087 / 0.7974 / 1658 | 0.2883 / 0.1164 / 1229 | 0.2381 / 0.3259 / 1328 | 0 of 9 |
+| parts, BM25 sum | 0.7086 / 0.7971 / 1659 | 0.2861 / 0.1160 / 1224 | 0.2381 / 0.3259 / 1328 | 0 of 9 |
+| files, best part | 0.7087 / 0.7974 / 1658 | 0.2883 / 0.1164 / 1229 | 0.2409 / 0.3224 / 1420 | not run |
+| files, BM25 sum | 0.7086 / 0.7971 / 1659 | 0.2861 / 0.1160 / 1224 | 0.2387 / 0.3264 / 1417 | not run |
+
+Change in `Search` nDCG@10 and Recall@10 on restic against no grouping:
+
+| arm | nDCG@10 | Recall@10 |
+|---|---|---|
+| files, best part | +0.0100 [+0.0028, +0.0177] | +0.0101 [-0.0024, +0.0240] |
+| files, BM25 sum | +0.0054 [-0.0048, +0.0155] | +0.0145 [+0.0004, +0.0302] |
+
+On SciFact and NFCorpus no nDCG@10 interval is above zero. Grouping files, best part, reaches restic
+nDCG@10 0.2694. The whole-file, 512-window arm of Phase 2 scored 0.2930 on the same split (an earlier
+commit, so it is a reference and not a paired comparison).
+
+### Task 8: identifier boost (not decided)
+
+Commit `6ed170f` (branch `phase3-t8-ident`), `-config hybrid,retrieve -ident-boost W`. **Measured on
+the old defaults.** restic uses the identifier subset,
+`-queries labels/restic/ident-dev.txt` (301 of 329 queries).
+
+`Search` (hybrid), nDCG@10 / Recall@10:
+
+| weight | SciFact | NFCorpus | restic (subset) |
+|---|---|---|---|
+| 0 | 0.7254 / 0.8330 | 0.3448 / 0.1580 | 0.2612 / 0.3890 |
+| 0.5 | 0.7251 / 0.8318 | 0.3448 / 0.1580 | 0.2616 / 0.3908 |
+| 1 | 0.7269 / 0.8359 | 0.3448 / 0.1580 | 0.2611 / 0.3908 |
+| 2 | 0.7289 / 0.8433 | 0.3448 / 0.1580 | 0.2582 / 0.3860 |
+
+`Retrieve`, nDCG@10 / Recall@10 / tokens:
+
+| weight | SciFact | NFCorpus | restic (subset) |
+|---|---|---|---|
+| 0 | 0.7082 / 0.7977 / 1661 | 0.2889 / 0.1160 / 1238 | 0.2141 / 0.2844 / 1414 |
+| 0.5 | 0.7082 / 0.7977 / 1660 | 0.2889 / 0.1160 / 1239 | 0.2131 / 0.2836 / 1414 |
+| 1 | 0.7096 / 0.7977 / 1661 | 0.2889 / 0.1160 / 1239 | 0.2136 / 0.2872 / 1412 |
+| 2 | 0.7099 / 0.8002 / 1662 | 0.2889 / 0.1160 / 1239 | 0.2116 / 0.2861 / 1414 |
+
+Change in `Search` nDCG@10 against weight 0:
+
+| weight | SciFact | NFCorpus | restic (subset) |
+|---|---|---|---|
+| 0.5 | -0.0003 [-0.0033, +0.0027] | +0.0000 [+0.0000, +0.0000] | +0.0004 [-0.0042, +0.0050] |
+| 1 | +0.0015 [-0.0031, +0.0060] | +0.0000 [+0.0000, +0.0000] | -0.0001 [-0.0062, +0.0061] |
+| 2 | +0.0035 [-0.0021, +0.0091] | +0.0000 [+0.0000, +0.0000] | -0.0030 [-0.0115, +0.0054] |
+
+No restic interval is above zero, and the identifier boost is a code-only change that needs a restic
+gain. An identifier is detected in 301 of 329 restic `dev` queries (91.5%), 257 of 809 SciFact
+`train` queries (31.8%) and 4 of 324 NFCorpus `dev` queries (1.2%). The plan expected under 5% on
+the prose sets; on SciFact the matches are mostly gene and protein names.
+
+### Task 9: repaired reranker (in progress)
+
+Commit `60052fa` (branch `phase3-t9-reranker`), `ms-marco-MiniLM-L-6-v2`, the first 150 queries of
+each set (`-queries`, `-config rerank -rerank-depth D -rerank-blend B`). `Retrieve` is not measured.
+The added latency has to be measured alone on an idle machine and is **pending**.
+
+| arm | SciFact | NFCorpus | restic |
+|---|---|---|---|
+| no reranker (`-config hybrid`) | 0.7267 / 0.8500 | **pending** | **pending** |
+| depth 10, blend 0.5 | 0.7421 / 0.8500 | **pending** | **pending** |
+| depth 10, blend 1 | 0.7338 / 0.8500 | **pending** | **pending** |
+| depth 10, blend 2 | 0.7204 / 0.8500 | **pending** | **pending** |
+| depth 20, blend 0.5 | 0.7466 / 0.8600 | **pending** | **pending** |
+| depth 20, blend 1 | 0.7325 / 0.8600 | **pending** | **pending** |
+| depth 20, blend 2 | 0.7272 / 0.8567 | **pending** | **pending** |
+| depth 50, blend 0.5 | 0.7416 / 0.8633 | **pending** | **pending** |
+| depth 50, blend 1 | 0.7294 / 0.8567 | **pending** | **pending** |
+| depth 50, blend 2 | 0.7255 / 0.8533 | **pending** | **pending** |
+| best arm, full set | **pending** | **pending** | **pending** |
+| depth 10, full set | **pending** | **pending** | **pending** |
+
+### Tasks 10, 11 and 12: not yet measured
+
+The models and the min-max scorer are on branches (`phase3-t10-models`, `phase3-t6-group`).
+
+| task | arm | SciFact | NFCorpus | restic |
+|---|---|---|---|---|
+| 10 | `ms-marco-MiniLM-L-12-v2` reranker | **pending** | **pending** | **pending** |
+| 10 | `ms-marco-TinyBERT-L-2-v2` reranker | **pending** | **pending** | **pending** |
+| 11 | `snowflake-arctic-embed-s` embedder | **pending** | **pending** | **pending** |
+| 11 | `mxbai-embed-xsmall-v1` embedder | **pending** | **pending** | **pending** |
+| 12 | RRF (`-config hybrid,retrieve`) | **pending** | **pending** | **pending** |
+| 12 | `-fusion minmax:0.3` | **pending** | **pending** | **pending** |
+| 12 | `-fusion minmax:0.5` | **pending** | **pending** | **pending** |
+| 12 | `-fusion minmax:0.7` | **pending** | **pending** | **pending** |
+
+Tasks 10 and 11 are first screened at shipped settings (rerankers on 150 queries). Task 7 (a shorter
+path prefix) is deferred: embedded passages are unchanged.
+
+### `test` confirmation (Task 13): pending
+
+| run | SciFact | NFCorpus | restic |
+|---|---|---|---|
+| kept configuration against the Phase 3 baseline | **pending** | **pending** | **pending** |
+| leave-one-out for each kept feature | **pending** | **pending** | **pending** |
+| whole files, window 512 (reference only) | | | **pending** |
+
+The long-fact set and the book guards for the final configuration are also **pending**. `Search` is
+not changed by the new `Retrieve` defaults.
