@@ -146,6 +146,17 @@ func NewOpenAI(cfg RemoteConfig) (*Remote, error) {
 	return newRemote(ProviderAPI, cfg)
 }
 
+// NewRemote is NewOllama or NewOpenAI by provider name.
+func NewRemote(provider string, cfg RemoteConfig) (*Remote, error) {
+	switch provider {
+	case ProviderOllama:
+		return NewOllama(cfg)
+	case ProviderAPI:
+		return NewOpenAI(cfg)
+	}
+	return nil, fmt.Errorf("embedding: unknown provider %q", provider)
+}
+
 func newRemote(provider string, cfg RemoteConfig) (*Remote, error) {
 	if strings.TrimSpace(cfg.Model) == "" {
 		return nil, fmt.Errorf("embedding: the %s embedder needs a model name", provider)

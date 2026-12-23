@@ -327,6 +327,10 @@ func (s *Server) putDocs(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err.Error()) // names what was refused
 			return
 		}
+		if errors.Is(err, zenith.ErrEmbedding) {
+			writeErr(w, http.StatusBadGateway, err.Error())
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, "index failed")
 		return
 	}
@@ -462,6 +466,10 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 			}
 			if zenith.IsInvalidInput(err) {
 				writeErr(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), "zenith: "))
+				return
+			}
+			if errors.Is(err, zenith.ErrEmbedding) {
+				writeErr(w, http.StatusBadGateway, err.Error())
 				return
 			}
 			writeErr(w, http.StatusInternalServerError, "search failed")

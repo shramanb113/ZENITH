@@ -57,6 +57,10 @@ func (s *Server) colErr(w http.ResponseWriter, err error) {
 		writeColErr(w, http.StatusNotFound, "doc_not_found", err.Error())
 	case errors.Is(err, collections.ErrExists):
 		writeColErr(w, http.StatusConflict, "exists", err.Error())
+	case errors.Is(err, zenith.ErrEmbedding):
+		// Carries no key, text or response body (see embedding.Remote).
+		s.cfg.Log.Error("collections: embedding model failed", "error", err)
+		writeColErr(w, http.StatusBadGateway, "embedding_failed", err.Error())
 	case errors.Is(err, zenith.ErrEmbedderMismatch):
 		writeColErr(w, http.StatusConflict, "embedder_mismatch", err.Error())
 	case errors.Is(err, zenith.ErrIncompatibleVersion):

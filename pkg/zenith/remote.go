@@ -61,11 +61,7 @@ func buildRemoteEmbedder(o *options) (embedding.Embedder, error) {
 	if o.embedder != nil || o.model != "" || o.bm25Only {
 		return nil, fmt.Errorf("%w: a remote model cannot be combined with WithEmbedder, WithModel or WithBM25Only", ErrInvalidOption)
 	}
-	newModel := embedding.NewOllama
-	if o.remote.provider == embedding.ProviderAPI {
-		newModel = embedding.NewOpenAI
-	}
-	r, err := newModel(o.remote.cfg)
+	r, err := embedding.NewRemote(o.remote.provider, o.remote.cfg)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidOption, err)
 	}

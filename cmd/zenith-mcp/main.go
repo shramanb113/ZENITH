@@ -68,7 +68,12 @@ func main() {
 		defaultMaxDocs int
 	)
 	flag.StringVar(&collectionsDir, "collections-dir", defaultCollectionsDir(), "Root directory for persistent collections")
-	flag.StringVar(&embedderKind, "embedder", "auto", "auto|local (ONNX, falls back to deterministic if unavailable), deterministic (hash-based, non-semantic), or bm25 (lexical only, no vectors)")
+	flag.StringVar(&embedderKind, "embedder", "auto", "auto|local (ONNX, falls back to deterministic if unavailable), ollama, api (OpenAI-compatible; key in ZENITH_EMBED_API_KEY), deterministic (hash-based, non-semantic), or bm25 (lexical only, no vectors)")
+	var remote embedding.RemoteConfig
+	flag.StringVar(&remote.URL, "embed-url", "", "Base URL for --embedder ollama|api (default http://localhost:11434 or https://api.openai.com)")
+	flag.StringVar(&remote.Model, "embed-model", "", "Model for --embedder ollama|api (required for api; ollama default nomic-embed-text)")
+	flag.Func("embed-query-prefix", "Text put before each query (default: what the model asks for)", func(s string) error { remote.QueryPrefix = &s; return nil })
+	flag.Func("embed-doc-prefix", "Text put before each document; changing it requires re-indexing", func(s string) error { remote.DocumentPrefix = &s; return nil })
 	flag.StringVar(&model, "model", "", "Model id for --embedder auto|local (default: the bundled model)")
 	flag.StringVar(&modelsDirFlag, "models-dir", "", "Override the directory `zenith models pull` installs non-bundled models into")
 	flag.IntVar(&maxCollections, "max-collections", 1000, "Maximum number of persistent collections")
@@ -81,7 +86,7 @@ func main() {
 	if modelsDir == "" {
 		modelsDir = defaultModelsDir()
 	}
-	emb, embName := buildEmbedder(embedderKind, model, modelsDir, logger)
+	emb, embName := buildEmbedder(embedderKind, model, modelsDir, logger, remote)
 
 	mgr, err := collections.New(collections.Config{
 		Root:           collectionsDir,
@@ -118,8 +123,27 @@ func main() {
 // Embedding section: a missing/failed ONNX runtime is never fatal, it
 // just degrades --embedder auto|local to lexical-only semantics via the
 // deterministic embedder (with a stderr warning), so search still works.
-func buildEmbedder(kind, model, modelsDir string, logger *slog.Logger) (zenith.Embedder, string) {
+// A remote model that was asked for is never replaced by another.
+func buildEmbedder(kind, model, modelsDir string, logger *slog.Logger, remote embedding.RemoteConfig) (zenith.Embedder, string) {
 	switch kind {
+	case embedding.ProviderOllama, embedding.ProviderAPI:
+		if model != "" {
+			fmt.Fprintln(os.Stderr, "zenith-mcp: --model names a local model; use --embed-model")
+			os.Exit(1)
+		}
+		if kind == embedding.ProviderAPI {
+			remote.APIKey = os.Getenv("ZENITH_EMBED_API_KEY")
+		}
+		r, err := embedding.NewRemote(kind, remote)
+		if err == nil {
+			var cached *embedding.CachingEmbedder
+			if cached, err = embedding.NewCachingEmbedder(r, 10_000); err == nil {
+				return cached, r.Name()
+			}
+		}
+		fmt.Fprintln(os.Stderr, "zenith-mcp: "+err.Error())
+		os.Exit(1)
+		return nil, ""
 	case "deterministic":
 		return embedding.NewDeterministicEmbedder(384), "deterministic"
 	case "bm25":
@@ -141,7 +165,7 @@ func buildEmbedder(kind, model, modelsDir string, logger *slog.Logger) (zenith.E
 		}
 		return le, le.Spec().ID
 	default:
-		fmt.Fprintf(os.Stderr, "zenith-mcp: unknown --embedder %q (want auto|local|deterministic|bm25)\n", kind)
+		fmt.Fprintf(os.Stderr, "zenith-mcp: unknown --embedder %q (want auto|local|ollama|api|deterministic|bm25)\n", kind)
 		os.Exit(1)
 		return nil, ""
 	}

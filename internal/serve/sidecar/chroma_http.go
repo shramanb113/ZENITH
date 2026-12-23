@@ -211,6 +211,8 @@ func (s *Server) chromaErr(w http.ResponseWriter, err error) {
 		writeChromaErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, collections.ErrQuota), errors.Is(err, collections.ErrTooManyCollections):
 		writeChromaErr(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, zenith.ErrEmbedding):
+		writeChromaErr(w, http.StatusBadGateway, err.Error())
 	case errors.Is(err, collections.ErrShuttingDown), errors.Is(err, zenith.ErrLocked), errors.Is(err, zenith.ErrClosed):
 		writeChromaErr(w, http.StatusServiceUnavailable, err.Error())
 	case zenith.IsInvalidInput(err):
