@@ -150,7 +150,11 @@ func startWatchingWith(t *testing.T, idx crawler.Indexer, state *liveIndexer, ro
 		}
 	})
 
-	sentinel := filepath.Join(root, "ready.txt")
+	// Ids are absolute however the root was given.
+	sentinel, err := filepath.Abs(filepath.Join(root, "ready.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	deadline := time.Now().Add(10 * time.Second)
 	for !slices.Contains(state.ids(), sentinel) {
 		if time.Now().After(deadline) {

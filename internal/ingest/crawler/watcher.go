@@ -186,11 +186,17 @@ func (w *Watcher) WatchMultiple(ctx context.Context, dirs []string) error {
 	// earlier one being taken.
 	notices := w.pump()
 	for _, dir := range dirs {
+		// Event paths are built from the watched one, and the bookkeeping
+		// compares them with absolute paths.
+		dir, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
 		if err := w.watchTree(dir); err != nil {
 			return err
 		}
 		w.mu.Lock()
-		w.roots = append(w.roots, filepath.Clean(dir))
+		w.roots = append(w.roots, dir)
 		w.mu.Unlock()
 		slog.Info("crawler: watching directory", "dir", dir)
 	}
