@@ -1,5 +1,7 @@
 # zenith-search
 
+ZENITH is embedded search for agents: one install, runs on your machine, returns cited passages.
+
 Search your own code and documents from Node, and get back cited text that is ready to put in a prompt.
 Keyword, typo-tolerant, phonetic and meaning-based search in one call. It runs inside your process: no server.
 With the built-in model there is no API key and your text stays on your machine; you can also

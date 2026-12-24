@@ -1,8 +1,28 @@
 # zenith-search
 
-Embedded hybrid search for Python. Keyword, typo-tolerant, phonetic and semantic search in one index, no server to run.
+ZENITH is embedded search for agents: one install, runs on your machine, returns cited passages.
 
-**Most people want `index` and `search`** on named collections: see the [TypeScript and Python guide](../../reference/SDK.md). What follows is the lower-level API for one index file you manage yourself.
+Keyword, typo-tolerant, phonetic and meaning-based search in one call, inside your process: no server. With the
+built-in model there is no API key and your text stays on your machine.
+
+```bash
+pip install zenith-search
+```
+
+```python
+import zenith
+
+zenith.index(collection="engineering", path="./docs")
+evidence = zenith.search(collection="engineering", query="what to do when logins fail")
+print(evidence["context"])                      # numbered passages for a prompt
+for s in evidence["sources"]:
+    print(s["n"], s["file"], s["start_line"], s["end_line"])
+zenith.close()
+```
+
+The [full guide](https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md) covers filters, reading more of a result, removing and errors.
+
+## One index file, managed by you
 
 ```python
 import zenith

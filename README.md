@@ -2,53 +2,90 @@
 
 [![CI](https://github.com/shramanb113/ZENITH/actions/workflows/ci.yml/badge.svg)](https://github.com/shramanb113/ZENITH/actions/workflows/ci.yml)
 
-A search engine you embed instead of run. It lives in your process, stores everything in one file, and handles the things people actually get wrong when they type: typos, names that sound alike, and questions that share no words with the answer.
+ZENITH is embedded search for agents: one install, runs on your machine, returns cited passages.
 
-It is written in Go. There is a command line tool, a Go library, Python and Node packages, and an MCP server so coding agents can use it.
+It searches your code and documents and hands back numbered passages with the file and lines they came from. There is no server to run. With the built-in model there is no API key and your text stays on your machine.
 
+It is written in Go, and ships as an MCP server for coding agents, a Node package, a Python package, a Go library and a command line tool.
+
+## For coding agents
+
+```bash
+npm install -g @zenith-search/mcp
 ```
-$ zenith index ./notes
-  ✓  3 indexed · 2 skipped
-     skipped empty.txt: file is empty
-     skipped blob.md: looks like a binary file
 
-$ zenith search "point in time recovery"
-   1  pg.txt     notes/sub/pg.txt     █████  1.000
-      PostgreSQL has point-in-time recovery.
+Then, inside the project you want your agent to search:
+
+```bash
+zenith-mcp install --allow-dir .
 ```
+
+That registers ZENITH with Claude Code, Cursor and Codex (`--client claude-code`, `cursor` or `codex` for just one). Restart the agent and ask it:
+
+> Use the zenith tools to index this folder, then find where request authentication happens. Cite the file and lines.
+
+The agent gets `index_folder` (only with `--allow-dir`), `retrieve` (passages with file and lines), `read_document` (read more around them), `search_collection`, `upsert_document`, `get_document`, `delete_document` and `list_collections`. See [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt).
+
+Add `--embedder ollama` to read text with [Ollama](https://ollama.com), or `--embedder api --embed-model NAME` for an OpenAI-compatible API (the key is read from `ZENITH_EMBED_API_KEY`; your text is sent to the provider). Builds: Linux x64, Windows x64, macOS arm64 and x64.
+
+## For Node and Python apps
+
+```bash
+npm install zenith-search
+```
+
+```ts
+import { index, search } from 'zenith-search';
+
+await index({ collection: 'engineering', path: './services' });
+
+const evidence = await search({
+  collection: 'engineering',
+  query: 'Why does token refresh intermittently return 401?',
+  topK: 10,
+  contextBudget: 4000,
+});
+evidence.context;   // numbered passages for a prompt
+evidence.sources;   // file, startLine and endLine of each
+```
+
+Python is the same in snake_case: `zenith.index(...)`, `zenith.search(..., top_k=10, context_budget=4000)`. The Python package is not on PyPI yet: build it from this repo.
+
+**[The full TypeScript and Python guide](reference/SDK.md)** covers filters, reading more of a result, removing, Ollama and errors. The lower-level `open()` / `add()` / `retrieve()` API, for one index file you manage yourself, is still there.
+
+Any other language can load `libzenith`, which is two C functions: `zenith_call(method, json)` and `zenith_free(reply)`.
+
+## Command line
+
+Download `zenith` for your system from the [releases page](https://github.com/shramanb113/ZENITH/releases): `zenith_...` includes the built-in model, `zenith-lexical_...` is a smaller keyword-only build. Unpack it, then:
+
+```bash
+./zenith install                    # puts it on your PATH, safe to re-run
+zenith index ~/Documents
+zenith search "quarterly invoice"
+zenith status                       # what's indexed, what's stale, what it costs on disk
+```
+
+To build from source with the model you need Go 1.25 or newer, a C compiler (gcc or MinGW) and a clone:
+
+```bash
+git clone https://github.com/shramanb113/ZENITH && cd ZENITH
+go run scripts/download_assets.go   # the model and ONNX Runtime
+CGO_ENABLED=1 go build ./cmd/zenith
+```
+
+Without a compiler, `CGO_ENABLED=0 go install github.com/shramanb113/ZENITH/cmd/zenith@latest` gives the keyword-only build. `zenith doctor` tells you which one you are running.
+
+The index follows your files. Delete one and `zenith index` (or `zenith prune`) drops its documents; `zenith prune --dry-run` shows what would go first. Only files that are certainly gone are dropped, and `zenith search` hides their results meanwhile. Run the dry run first on Linux and macOS: files on a drive or share that is not mounted look deleted there. `zenith watch run ~/Documents` keeps it up to date as you work (`zenith watch add` and `zenith watch start` for a saved list), and `zenith search` in another terminal can read it meanwhile.
 
 ## What it does that's a bit unusual
 
-Most search libraries are good at one of these. ZENITH runs all of them on every query and blends the results.
+It runs several kinds of search on every query and blends the results.
 
 - **Typos.** `kubernetse clustr` finds the page about Kubernetes clusters.
 - **Sounds-alike names.** `Smyth invoice` finds the note about Smith.
 - **Meaning.** `how do I look after my vehicle` finds a note about engine oil that never says "vehicle".
 - **Saying no.** Every result has a `relevance` between 0 and 1: how likely it is that the result really answers the question. Ask about pizza in a folder of database notes and the best match scores about 0.1, so you can show nothing instead of the least-bad guess. This is separate from `score`, which only orders results against each other.
-
-For the meaning part, the recommended setup is `nomic-embed-text` served by [Ollama](https://ollama.com) on your own machine. A small model (gte-small) is also built into the binary as the fallback: it needs no server and no API key, and it is what runs when you choose nothing.
-
-## Try it
-
-You need Go 1.25 or newer. For meaning-based search you also need a C compiler (gcc or MinGW) because the model runs through ONNX Runtime. Without one you get everything else, and `zenith doctor` tells you which mode you're in.
-
-```bash
-go install github.com/shramanb113/ZENITH/cmd/zenith@latest
-zenith install              # puts it on your PATH, safe to re-run
-
-# recommended: meaning search with Ollama
-ollama pull nomic-embed-text
-zenith index --embedder ollama ~/Documents
-zenith search --embedder ollama "quarterly invoice"
-
-# fallback: the built-in model, no flags
-#   zenith index ~/Documents
-#   zenith search "quarterly invoice"
-
-zenith status --embedder ollama   # what's indexed, what's stale, what it costs on disk
-```
-
-The index follows your files. Delete one and `zenith index` (or `zenith prune`) drops its documents; `zenith prune --dry-run` shows what would go first. Only files that are certainly gone are dropped, and `zenith search` hides their results meanwhile. Run the dry run first on Linux and macOS: files on a drive or share that is not mounted look deleted there. `zenith watch run ~/Documents` keeps it up to date as you work (`zenith watch add` and `zenith watch start` for a saved list), and `zenith search` in another terminal can read it meanwhile. Later commands read the Ollama model from the index, so you only name it when you first build it (give `--ollama-url` again if Ollama is not on `localhost`). An API index needs the same `--embedder` flags on every command. While the model is not answering, the watcher keeps the old version of a changed file and retries.
 
 ## From Go
 
@@ -68,40 +105,9 @@ for _, r := range results {
 
 `db.Retrieve` is the one to use when the text is going into an LLM prompt. It returns numbered passages with citations, trimmed to a token budget, with near-duplicates removed and passages far less relevant than the best one left out. A non-empty result does not mean the answer is in it ([measured](design/EVAL.md#questions-the-corpus-cannot-answer-merged-branch-ollama)). It takes one passage per document unless you raise `MaxPerSource` (negative: no limit). With an embedding model, each passage also gets a vector per group of sentences when it is added, so `Retrieve` can find a fact in one sentence of a long passage; `WithoutSentenceVectors()` turns that off for smaller, faster-to-build indexes. Documents added by an earlier release need re-indexing to get them; `zenith index` does it. A `Retrieve` call takes hundreds of milliseconds to seconds, much more than a search.
 
-## From Python or Node
-
-One call to index, one to ask. The Node package is on npm, for Linux x64, Windows x64 and macOS:
-
-```bash
-npm install zenith-search
-```
-
-TypeScript:
-
-```ts
-import { index, search } from 'zenith-search';
-
-await index({ collection: 'engineering', path: './services' });
-
-const evidence = await search({
-  collection: 'engineering',
-  query: 'Why does token refresh intermittently return 401?',
-  topK: 10,
-  contextBudget: 4000,
-});
-evidence.context;   // numbered passages for a prompt
-evidence.sources;   // file, startLine and endLine of each
-```
-
-Python is the same in snake_case: `zenith.index(...)`, `zenith.search(..., top_k=10, context_budget=4000)`.
-
-**[The full TypeScript and Python guide](reference/SDK.md)** covers filters, reading more of a result, removing, Ollama and errors. The Python package is not on PyPI yet: build it from this repo. The lower-level `open()` / `add()` / `retrieve()` API, for one index file you manage yourself, is still there.
-
-Any other language can load `libzenith`, which is two C functions: `zenith_call(method, json)` and `zenith_free(reply)`.
-
 ## Your own embedding model
 
-Ollama with `nomic-embed-text` is the primary setup; the built-in model is the fallback and needs nothing else. Neither wins everywhere: on our code test set `nomic-embed-text` scores lower than the built-in model ([results](design/EVAL.md#long-facts-sentence-group-vectors-shipped-configuration)). To use Ollama, or an OpenAI-compatible API with your own key:
+A small model (gte-small) is built in and needs no server and no key: it runs when you choose nothing. For meaning search the recommended setup is `nomic-embed-text` on your own [Ollama](https://ollama.com). Neither wins everywhere: on our code test set `nomic-embed-text` scores lower than the built-in model ([results](design/EVAL.md#long-facts-sentence-group-vectors-shipped-configuration)). To use Ollama, or an OpenAI-compatible API with your own key:
 
 ```bash
 zenith index --embedder ollama --ollama-model nomic-embed-text ~/Documents
@@ -110,24 +116,9 @@ export ZENITH_EMBED_API_KEY=...
 zenith index --embedder api --embed-model text-embedding-3-small ~/Documents
 ```
 
-With Ollama, later commands take the model from the index; with an API, pass the same flags to every command. In Go: `zenith.WithOllama("", "nomic-embed-text")` or `zenith.WithAPIEmbedder("", "text-embedding-3-small", key)`.
+With Ollama, later commands take the model from the index (give `--ollama-url` again if Ollama is not on `localhost`); with an API, pass the same flags to every command. While the model is not answering, the watcher keeps the old version of a changed file and retries. In Go: `zenith.WithOllama("", "nomic-embed-text")` or `zenith.WithAPIEmbedder("", "text-embedding-3-small", key)`.
 
 With an API model, **your document and query text is sent to the provider**. Changing the model requires re-indexing. A model that fails is an error, never a quiet fall back to another. Details: [Bring your own model](reference/REFERENCE.md#bring-your-own-model-ollama-or-an-api).
-
-## For coding agents
-
-```bash
-go install github.com/shramanb113/ZENITH/cmd/zenith-mcp@latest
-zenith-mcp install      # registers it with Claude Code, Cursor and Codex
-```
-
-To let it index your code and documents, name the folders it may read, and optionally use Ollama:
-
-```bash
-zenith-mcp install --allow-dir ~/projects/myapp --embedder ollama
-```
-
-The agent gets `index_folder` (only with `--allow-dir`), `retrieve` (passages with file and lines), `read_document` (read more around them), `search_collection`, `upsert_document`, `get_document`, `delete_document` and `list_collections`. See [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt).
 
 ## Things worth knowing
 
