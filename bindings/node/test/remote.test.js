@@ -108,3 +108,44 @@ test('plain http to another host needs the opt-in', () => {
   assert.throws(() => zenith.open(':memory:', { apiEmbedder: remote }), zenith.InvalidArgumentError);
   zenith.open(':memory:', { apiEmbedder: { ...remote, allowInsecureHttp: true } }).close();
 });
+
+test('configure() with an API reads and writes collections', async () => {
+  await tick(); // messages from the synchronous tests above arrive late
+  seen.length = 0;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zenith-remote-'));
+  const collection = 'docs';
+  try {
+    zenith.configure({ dir, apiEmbedder: { url, model: 'm', documentPrefix: 'doc! ' } });
+    await zenith.index({ collection, documents: [{ id: 'a', text: 'alpha' }] });
+    const found = await zenith.search({ collection, query: 'alpha' });
+    assert.deepEqual(found.sources.map((s) => s.id), ['a']);
+    assert.equal((await zenith.read({ collection, id: 'a' })).text, 'alpha');
+    await zenith.close();
+    for (const name of fs.readdirSync(dir)) {
+      assert.ok(!fs.readFileSync(path.join(dir, name)).includes(KEY), `the key is in ${name}`);
+    }
+    zenith.configure({ dir, apiEmbedder: { url, model: 'other' } });
+    await assert.rejects(zenith.search({ collection, query: 'alpha' }), zenith.EmbedderMismatchError);
+    await tick();
+    assert.equal(seen[0].input[0], 'doc! alpha');
+    assert.deepEqual([...new Set(seen.map((s) => s.auth))], [`Bearer ${KEY}`]);
+  } finally {
+    await zenith.close();
+    zenith.configure();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('configure() refuses a key, a typo and two models', () => {
+  const bad = [
+    { apiEmbedder: { model: 'm', apiKey: 'sk-inline' } },
+    { apiEmbedder: { model: 'm', api_key: 'sk-inline' } },
+    { apiEmbedder: {} },
+    { apiEmbedder: 'm' },
+    { apiEmbedder: { model: 'm' }, embedder: 'ollama' },
+  ];
+  for (const o of bad) {
+    assert.throws(() => zenith.configure(o),
+      (e) => e instanceof zenith.InvalidArgumentError && !e.message.includes('sk-inline'), JSON.stringify(Object.keys(o)));
+  }
+});
