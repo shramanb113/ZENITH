@@ -20,3 +20,14 @@ bindings/python/*.egg-info/
 bindings/python/zenith/_lib/
 __pycache__/
 demo/.pdf_cache/
+
+# private notes, kept out of the public repository
+competitor-profiles/
+/ROADMAP.md
+design/OPEN_CORE.md
+demo/DEMO_GUIDE.md
+design/STORY.md
+design/CODEBASE_REVIEW.md
+design/AGENT_RETRIEVAL*.md
+design/SENTENCE_VECTORS.md
+design/RELEVANCE_EXPERIMENTS.md

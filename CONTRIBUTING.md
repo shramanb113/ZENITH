@@ -53,7 +53,7 @@ Read `CLAUDE.md` (architecture in one page) and `design/DECISIONS.md` (why). Bri
 
 ## Good first issues
 
-Pulled from `ROADMAP.md`; each is self-contained:
+Each is self-contained:
 
 - **Filter surface area**: expose attribute filters on the gRPC/HTTP/CLI surfaces
   (the library has them). `internal/core/index/attrs.go` has the predicate model.
@@ -68,8 +68,7 @@ Pulled from `ROADMAP.md`; each is self-contained:
 
 ## Ground rules
 
-- No telemetry, no phoning home, no license-gated core features (see the
-  monetization guardrails in `ROADMAP.md`). Diagnostics are opt-in
+- No telemetry, no phoning home, no license-gated core features. Diagnostics are opt-in
   (`zenith doctor --json`) and contain no index contents.
 - The embedded library stays zero-config: operational features (auth, quotas,
   metrics) belong in `cmd/`, not `pkg/zenith`.

@@ -131,7 +131,7 @@ The agent gets `index_folder` (only with `--allow-dir`), `retrieve` (passages wi
 - **Paraphrases with no shared words.** The bundled `gte-small` finds "how do I stop two copies of the same data from disagreeing" but struggles with "how do I find out how much free space I have" (a slide about `df`): on 10 such questions per document it shows the right page for 9 of 10 in the book and 5 of 10 in the Linux deck. The larger `gte-base` (`zenith models pull gte-base`, then `zenith.open(path, model="gte-base")`) lifts the deck to 7 of 10 and the first-result rate from 78% to 85%, but rejects more unanswerable questions wrongly on the book (80% against 93%) and is about three times slower to index. `bge-base-en-v1.5` and `e5-base-v2` were measured too and did not beat it.
 - **Languages.** The bundled model is English. Multilingual models are available (`zenith models list`) but less tested. Thai and other scripts that need a dictionary to split words are not handled.
 - **Plain text, Markdown, code, HTML, PDF and images** (OCR) are supported. Empty, binary and very large files are skipped with a reason rather than indexed.
-- **Hosted version.** Not built. The plan for how a paid hosted tier could sit next to the free engine is in [design/OPEN_CORE.md](design/OPEN_CORE.md).
+- **Hosted version.** Not built.
 
 ## More
 

@@ -1088,8 +1088,7 @@ embedder cost. That means `--collection-max-open`'s default (64) is cheap on its
 of *distinct tenants open at once* matters far less than the fixed embedder footprint, for small
 collections. A tenant with thousands of documents costs proportionally more (segments, WAL, and
 the ANN graph once a collection is large enough to use it) — this number does not extend to that
-case; see [ROADMAP.md](./ROADMAP.md) deferred-backlog item L for the full measurement and its
-caveats, and item D for the still-unmeasured 1M-document scale question.
+case. Also still unmeasured: the 1M-document scale question.
 
 Concurrent query throughput was also measured for the first time (ROADMAP item K/L):
 with the real ONNX embedder, many clients repeatedly searching the same popular query scale to
@@ -1177,7 +1176,7 @@ reaching the top 3. Three different, individually well-justified pooling/project
 converging on identical aggregate accuracy is itself informative: it indicates the ceiling here
 is the frozen, int8-quantized embedding model's cross-lingual alignment quality on a small
 (8-document), deliberately adversarial corpus with several unrelated-language distractors — not
-an implementation bug. See [ROADMAP.md](./ROADMAP.md) item 6 for the full breakdown. Honest
+an implementation bug. Honest
 takeaway: `labse` is solid for same-language/curated retrieval (now backed by the real trained
 projection, not a workaround) and for single-document demo queries, but arbitrary zero-shared-
 vocabulary cross-lingual retrieval at this corpus scale should not be oversold.

@@ -11,5 +11,4 @@ cross-lingual retrieval testing (`labse`). Content is CC BY-SA 4.0:
 `hindi.txt`, `french.txt`, `german.txt`, `spanish.txt`, `japanese.txt` are hand-written one- or
 two-sentence fixtures, not sourced externally.
 
-Accuracy results from querying this corpus are in [README.md](../../README.md) and
-[ROADMAP.md](../../ROADMAP.md) item 6.
+Accuracy results from querying this corpus are in [README.md](../../README.md).
