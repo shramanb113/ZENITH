@@ -246,6 +246,10 @@ func (s *Server) chromaAdd(w http.ResponseWriter, r *http.Request) {
 		writeChromaErr(w, http.StatusBadRequest, "ids is required and must be non-empty")
 		return
 	}
+	if len(req.IDs) > s.cfg.MaxBatch {
+		writeChromaErr(w, http.StatusBadRequest, fmt.Sprintf("at most %d records per request", s.cfg.MaxBatch))
+		return
+	}
 	if len(req.Documents) == 0 {
 		writeChromaErr(w, http.StatusBadRequest,
 			"this shim requires \"documents\" (ZENITH embeds text server-side and has no API to index a caller-supplied raw vector); "+
@@ -433,10 +437,15 @@ func (s *Server) chromaQuery(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(req.QueryTexts) > s.cfg.MaxQueries {
+		writeChromaErr(w, http.StatusBadRequest, fmt.Sprintf("at most %d queries per request", s.cfg.MaxQueries))
+		return
+	}
 	n := req.NResults
 	if n <= 0 {
 		n = 10
 	}
+	n = min(n, s.cfg.MaxLimit)
 	include := req.Include
 	if len(include) == 0 {
 		include = []string{"metadatas", "documents", "distances"}

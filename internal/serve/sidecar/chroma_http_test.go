@@ -350,3 +350,30 @@ func TestChroma_DeleteWhereNeverRemovesMore(t *testing.T) {
 		}
 	}
 }
+
+// The Chroma routes keep the limits the native routes and pre-flight name.
+func TestChroma_RequestLimits(t *testing.T) {
+	ts := newChromaTest(t, func(c *Config) { c.MaxBatch, c.MaxQueries, c.MaxLimit = 2, 2, 1 })
+	doAny(t, ts, "POST", "/api/v1/collections", map[string]any{"name": "docs"}, nil)
+	add := func(ids ...string) int {
+		resp, _ := doAny(t, ts, "POST", "/api/v1/collections/docs/add",
+			map[string]any{"ids": ids, "documents": ids}, nil)
+		return resp.StatusCode
+	}
+	if got := add("apple", "pear", "plum"); got != http.StatusBadRequest {
+		t.Errorf("add over the batch limit: %d, want 400", got)
+	}
+	if got := add("apple one", "apple two"); got != http.StatusOK {
+		t.Fatalf("add: %d", got)
+	}
+	resp, _ := doAny(t, ts, "POST", "/api/v1/collections/docs/query",
+		map[string]any{"query_texts": []string{"a", "b", "c"}}, nil)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("too many queries: %d, want 400", resp.StatusCode)
+	}
+	_, out := doAny(t, ts, "POST", "/api/v1/collections/docs/query",
+		map[string]any{"query_texts": []string{"apple"}, "n_results": 1000000}, nil)
+	if ids := out.(map[string]any)["ids"].([]any)[0].([]any); len(ids) != 1 {
+		t.Errorf("n_results was not capped: %v", ids)
+	}
+}
