@@ -322,29 +322,7 @@ func (a *collectionArgs) search(db *zenith.DB) (any, error) {
 	}
 	sources := make([]map[string]any, len(pc.Citations))
 	for i, c := range pc.Citations {
-		s := map[string]any{"n": c.N, "id": c.ID, "file": nil, "start_line": nil, "end_line": nil, "page": nil}
-		if c.Source != "" {
-			s["id"] = c.Source
-		}
-		if file := zenith.FileOf(c.Attrs); file != "" {
-			s["file"], s["id"] = file, file
-		}
-		md := map[string]any{}
-		for k, v := range c.Attrs {
-			switch {
-			case k == "_line":
-				s["start_line"] = v
-			case k == "_line_end":
-				s["end_line"] = v
-			case k == "_page":
-				s["page"] = v
-			case strings.HasPrefix(k, "_"), s["file"] != nil && (k == "source" || k == "page"):
-			default:
-				md[k] = v
-			}
-		}
-		s["metadata"] = md
-		sources[i] = s
+		sources[i] = sourceOf(c)
 	}
 	return map[string]any{"context": pc.Text, "sources": sources, "tokens": pc.Tokens, "truncated": pc.Truncated}, nil
 }
@@ -390,4 +368,36 @@ func (a *collectionArgs) remove(db *zenith.DB) (any, error) {
 		}
 	}
 	return true, nil
+}
+
+// sourceOf describes one cited passage for the collection API.
+func sourceOf(c zenith.Citation) map[string]any {
+	s := map[string]any{"n": c.N, "id": c.ID, "file": nil, "start_line": nil, "end_line": nil, "page": nil, "relevance": c.Relevance}
+	if c.Source != "" {
+		s["id"] = c.Source
+	}
+	if file := zenith.FileOf(c.Attrs); file != "" {
+		s["file"], s["id"] = file, file
+	}
+	md := map[string]any{}
+	for k, v := range c.Attrs {
+		switch {
+		case k == "_line":
+			s["start_line"] = v
+		case k == "_line_end":
+			s["end_line"] = v
+		case k == "_page":
+			s["page"] = v
+		case strings.HasPrefix(k, "_"), s["file"] != nil && (k == "source" || k == "page"):
+		default:
+			md[k] = v
+		}
+	}
+	// A page's lines are lines of the text extracted from it, which a reader of
+	// the document cannot use.
+	if s["page"] != nil {
+		s["start_line"], s["end_line"] = nil, nil
+	}
+	s["metadata"] = md
+	return s
 }
