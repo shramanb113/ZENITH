@@ -278,6 +278,9 @@ Limits:
 | SciFact -> restic code | no | 80% |
 | NFCorpus -> restic code | no | 61% |
 
+The bundled `gte-small` gives nearly the same figures: answerable 0-2% empty; unanswerable 1% to 79%,
+with the same pairs weakest.
+
 So `Retrieve` often returns passages for a question the corpus cannot answer, above all when the
 topics are close. No single `EmptyBelow` value fixes it for every corpus: at 0.1 a third of the
 answerable long facts come back empty. Callers must not read a non-empty result as "the answer is here".
