@@ -89,6 +89,7 @@ func (w *Watcher) indexWalked(ctx context.Context, path string) error {
 	if err != nil {
 		abs = path
 	}
+	awaitUnlocked(ctx, abs)
 	sum, hashed := hashFile(abs)
 	indexed, err := w.indexFile(ctx, abs)
 	if indexed && hashed {

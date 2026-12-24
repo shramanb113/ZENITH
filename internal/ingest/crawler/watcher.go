@@ -131,8 +131,11 @@ func (w *Watcher) indexDir(ctx context.Context, dir string, remember bool) error
 			slog.Warn("crawler: walk error", "path", path, "error", err)
 			return nil
 		}
-		if d.IsDir() && remember {
-			w.noteWalked(path) // before its entries are read
+		if d.IsDir() {
+			if remember {
+				w.noteWalked(path) // before its entries are read
+			}
+			awaitUnlocked(ctx, path) // WalkDir reads them next
 		}
 		if !d.IsDir() && SupportedExt(filepath.Ext(path)) {
 			files = append(files, path)
@@ -399,6 +402,7 @@ func (w *Watcher) indexFile(ctx context.Context, path string) (indexed bool, err
 	if err != nil {
 		absPath = path
 	}
+	awaitUnlocked(ctx, absPath) // skipFile and the extractors read it
 
 	// Content-hash deduplication gate: skip if file is unchanged since last index.
 	if w.skipFile != nil && w.skipFile(absPath) {
