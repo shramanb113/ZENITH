@@ -38,9 +38,9 @@ func (e *entry) reload() bool {
 		_, statErr := os.Stat(e.dir)
 		return !os.IsNotExist(statErr) // unreadable for a moment: keep what is known
 	}
-	e.writeMu.Lock()
+	e.metaMu.Lock()
 	e.meta = meta
-	e.writeMu.Unlock()
+	e.metaMu.Unlock()
 	return true
 }
 
