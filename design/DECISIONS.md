@@ -95,15 +95,15 @@ The fix was moving everything in-process. Embeddings now run via an ONNX model l
 
 ### 1. No Python sidecar — everything in-process
 
-The embedding model is `all-MiniLM-L6-v2`, the int8 quantized ONNX export (~22 MB). It runs in-process via the `yalue/onnxruntime_go` CGo binding. PDF text extraction uses `ledongthuc/pdf`. Image indexing decomposes file paths into tokens. There is no Python interpreter involved anywhere.
+The bundled embedding model is `gte-small`, the int8 quantized ONNX export (about 34 MB). It replaced `all-MiniLM-L6-v2` on measured hybrid quality. It runs in-process via the `yalue/onnxruntime_go` CGo binding. PDF text extraction uses `ledongthuc/pdf`. Image indexing decomposes file paths into tokens. There is no Python interpreter involved anywhere.
 
 No Python interpreter. No virtualenv. No IPC. Cold start under one second.
 
 ### 2. ONNX Runtime over llama.cpp
 
-`all-MiniLM-L6-v2` is a BERT-style encoder-only model. It takes text in and produces a fixed-size 384-dimensional embedding vector in a single forward pass. ONNX Runtime is purpose-built for exactly this kind of workload — sub-millisecond inference on CPU, the int8 quantized export exists on HuggingFace, and the total model size is about 22 MB.
+The bundled model is a BERT-style encoder-only model. It takes text in and produces a fixed-size 384-dimensional embedding vector in a single forward pass. ONNX Runtime is purpose-built for exactly this kind of workload — sub-millisecond inference on CPU, the int8 quantized export exists on HuggingFace, and the total model size is about 34 MB.
 
-llama.cpp is designed for autoregressive decoder models — the kind that generate text token by token. Using it for an encoder-only embedding model is the wrong tool. The CGo build is heavier. The GGUF format adds about 45 MB vs 22 MB for the ONNX int8 export. Inference is slower for this architecture. And the GGUF conversion pipeline is itself Python-based, which brings back the exact dependency we were trying to eliminate.
+llama.cpp is designed for autoregressive decoder models — the kind that generate text token by token. Using it for an encoder-only embedding model is the wrong tool. The CGo build is heavier. When this was decided, with `all-MiniLM-L6-v2`, the GGUF file was about 45 MB against 22 MB for the ONNX int8 export. Inference is slower for this architecture. And the GGUF conversion pipeline is itself Python-based, which brings back the exact dependency we were trying to eliminate.
 
 If ZENITH ever adds native image captioning, llama.cpp with a small GGUF vision model (LLaVA-style) would be the right call for that. It's an additive change that doesn't require revisiting this decision.
 
@@ -111,11 +111,11 @@ Both approaches use the same distribution strategy: `go generate` downloads the 
 
 ### 3. go:embed over download-on-first-run
 
-The ONNX model (~22 MB) is embedded directly in the binary via `go:embed`. It's not downloaded on first run.
+The ONNX model (about 34 MB) is embedded directly in the binary via `go:embed`. It's not downloaded on first run.
 
 A download-on-first-run approach keeps the binary smaller but breaks the embeddable library pitch entirely. If you import ZENITH as a library in your application, `zenith.Open()` has to just work. There cannot be a "first run setup ceremony" where the library phones home to download a model file. A library that requires network access before it functions is not embeddable in the SQLite sense.
 
-22 MB is the right tradeoff for zero-setup semantics. SQLite's amalgamation source is 237,000 lines of C — nobody complains about it. The concern with embedded resources is always self-containedness, not size.
+34 MB is the right tradeoff for zero-setup semantics. SQLite's amalgamation source is 237,000 lines of C — nobody complains about it. The concern with embedded resources is always self-containedness, not size.
 
 ### 4. CGo is acceptable; Python is not
 
@@ -139,7 +139,7 @@ There's also a `model_nocgo.go` stub with the `!cgo` build tag. When CGo is unav
 
 The alternative was `daulet/tokenizers`, a CGo binding to HuggingFace's Rust tokenizer library. It gives byte-for-byte tokenization parity with Python SentenceTransformers, but it adds a second CGo dependency, a Rust toolchain requirement at build time, and significantly more static linking complexity.
 
-WordPiece for `all-MiniLM-L6-v2` is not complicated: lowercase, split on punctuation, look up in the BERT vocabulary, fall back to `[UNK]`. For English and Latin-script text the pure-Go implementation produces identical output to HuggingFace. Edge cases exist for CJK and some Unicode combining sequences, but those don't materially affect search quality for the expected user base.
+WordPiece for the BERT-family models ZENITH ships is not complicated: lowercase, split on punctuation, look up in the BERT vocabulary, fall back to `[UNK]`. For English and Latin-script text the pure-Go implementation produces identical output to HuggingFace. Edge cases exist for CJK and some Unicode combining sequences, but those don't materially affect search quality for the expected user base.
 
 If exact Python parity ever becomes a requirement, swapping `internal/ai/localembedder/tokenizer.go` for a `daulet/tokenizers`-backed implementation is a one-file change. The interface is internal and stable.
 
