@@ -915,6 +915,7 @@ func (db *DB) Close() (err error) {
 		// files (required on Windows before they can be deleted or replaced, and
 		// releases address space everywhere).
 		if db.engine != nil && db.path != "" && !db.opts.readOnly {
+			db.engine.WaitANN() // a graph still being built is worth saving
 			if saveErr := db.engine.SaveANN(); saveErr != nil {
 				slog.Warn("zenith: could not save the ANN graph", "error", saveErr)
 			}

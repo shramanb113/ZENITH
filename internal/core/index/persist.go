@@ -470,6 +470,8 @@ func (e *Engine) writeMem(m *memLayer, file string) error {
 // ErrIncompatibleVersion (a *LegacyFormatError); convert them with LoadLegacy
 // / `zenith migrate`.
 func (e *Engine) Load(path string) error {
+	e.fstMu.Lock() // a running FST build would install the old vocabulary
+	defer e.fstMu.Unlock()
 	e.compactMu.Lock() // a running merge reads the mapped segments Load would unmap
 	defer e.compactMu.Unlock()
 	e.saveMu.Lock() // and so does a running flush
@@ -641,7 +643,7 @@ func (e *Engine) tryLoadFSTFromDiskLocked() bool {
 		return false
 	}
 	e.fstSize = e.fst.Size()
-	e.fstDirty = false
+	e.fstBuiltGen = e.fstGen
 	if w, ok := e.analyzer.(analysis.FSTWirer); ok {
 		w.SetFST(e.fst)
 	}
@@ -652,6 +654,7 @@ func (e *Engine) tryLoadFSTFromDiskLocked() bool {
 // closeLayersLocked unmaps every segment. Anything aliasing them (the ANN
 // graph's vector slices) must already be dropped or about to be replaced.
 func (e *Engine) closeLayersLocked() {
+	e.cancelANNBuildLocked()
 	e.ann = nil
 	for _, l := range e.segs {
 		if err := l.seg.Close(); err != nil {
@@ -671,6 +674,8 @@ func (e *Engine) Close() error {
 	// down the engine's files out from under it.
 	e.annWG.Wait()
 
+	e.fstMu.Lock()
+	defer e.fstMu.Unlock()
 	e.compactMu.Lock()
 	defer e.compactMu.Unlock()
 	e.saveMu.Lock()

@@ -144,6 +144,7 @@ func TestVectorPass_DoesNotObserveLatencyWhenBandDisabled(t *testing.T) {
 	if err := e.AddBatch(ctx, bagDocs(50, 1)); err != nil {
 		t.Fatal(err)
 	}
+	e.WaitANN()
 	if _, err := e.Search(ctx, bagDocs(1, 1)[0].Text); err != nil {
 		t.Fatal(err)
 	}

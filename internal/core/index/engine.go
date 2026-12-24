@@ -185,7 +185,14 @@ type Engine struct {
 
 	fst      *analysis.FSTDictionary
 	fstSize  int  // informational only — last rebuild's term count
-	fstDirty bool // true when the vocabulary has changed since the last FST build
+	// fstGen counts vocabulary changes; fstBuiltGen is the count the FST
+	// covers. Both are guarded by mu.
+	fstGen, fstBuiltGen uint64
+	// fstMu is held while the FST is built, so there is one build at a time.
+	// It is taken before mu, never while holding it.
+	fstMu sync.Mutex
+	// annBuild is the graph being built in the background, if any.
+	annBuild *annBuild
 	fstPath  string
 	walCovered uint64 // recorded in the manifest; see SetFrozenWALMark
 	readOnly bool // never delete or write files (see SetReadOnly)
@@ -248,6 +255,8 @@ func (e *Engine) SetDocumentJournal(j DocumentJournal) { e.journal = j }
 // RebuildFST rebuilds the FST from the current global vocabulary.
 // Takes Engine.mu.Lock() — safe to call from outside the engine.
 func (e *Engine) RebuildFST() error {
+	e.fstMu.Lock()
+	defer e.fstMu.Unlock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.rebuildFSTLocked()
@@ -258,44 +267,13 @@ func (e *Engine) RebuildFST() error {
 func (e *Engine) rebuildFSTLocked() error {
 	e.inverted.RLock()
 	terms := e.liveTerms()
-	e.fstSize = len(terms)
 	e.inverted.RUnlock()
 
-	var buildErr error
-	if e.fstPath != "" && !e.readOnly {
-		buildErr = e.fst.BuildToFile(terms, e.fstPath)
-	} else {
-		buildErr = e.fst.Build(terms)
+	if err := e.buildFST(terms); err != nil {
+		return err
 	}
-	if buildErr != nil {
-		return fmt.Errorf("index: fst build: %w", buildErr)
-	}
-
-	if w, ok := e.analyzer.(analysis.FSTWirer); ok {
-		w.SetFST(e.fst)
-	}
-
-	e.fstDirty = false
-	slog.Debug("index: FST rebuilt", "terms", len(terms))
+	e.fstInstalledLocked(len(terms), e.fstGen)
 	return nil
-}
-
-// rebuildFSTIfNeeded rebuilds only when the vocabulary has changed since the
-// last build. MUST be called while Engine.mu.Lock() is held.
-//
-// This used to compare len(globalSeen) against a high-water mark (fstSize),
-// which only detects growth. Remove() shrinks globalSeen without ever
-// rebuilding, so a delete-then-add-fewer-terms sequence left fstSize too
-// high and silently skipped rebuilds — new terms became unresolvable by FST
-// prefix lookup until the vocabulary grew back past its historical peak. A
-// dirty flag set on both add and remove doesn't have that blind spot.
-func (e *Engine) rebuildFSTIfNeeded() {
-	if !e.fstDirty {
-		return
-	}
-	if err := e.rebuildFSTLocked(); err != nil {
-		slog.Warn("index: FST rebuild failed", "error", err)
-	}
 }
 
 // ensureFST brings the fuzzy dictionary up to date before a query reads it.
@@ -303,16 +281,76 @@ func (e *Engine) rebuildFSTIfNeeded() {
 // add made loading cost grow with the index (a 4,000-document load spent 60%
 // of its time here). One rebuild before the next search serves every add made
 // since, and a word added a moment ago is still found by typo.
+//
+// The rebuild holds no engine lock, so writes and other searches go on. While
+// it runs, other searches use the previous FST rather than wait for it.
+//
+// Staleness is compared by counters rather than vocabulary size: a size mark
+// misses changes after removals.
 func (e *Engine) ensureFST() {
-	e.mu.RLock()
-	dirty := e.fstDirty
-	e.mu.RUnlock()
-	if !dirty {
+	if !e.fstStale() {
 		return
 	}
+	if !e.fstMu.TryLock() {
+		if e.fst.IsBuilt() {
+			return
+		}
+		e.fstMu.Lock() // nothing to search yet
+	}
+	defer e.fstMu.Unlock()
+
+	e.mu.RLock()
+	gen, done := e.fstGen, e.fstGen == e.fstBuiltGen
+	var terms []string
+	if !done {
+		e.inverted.RLock()
+		terms = e.liveTerms()
+		e.inverted.RUnlock()
+	}
+	e.mu.RUnlock()
+	if done {
+		return
+	}
+
+	if err := e.buildFST(terms); err != nil {
+		slog.Warn("index: FST rebuild failed", "error", err)
+		return
+	}
+
 	e.mu.Lock()
-	e.rebuildFSTIfNeeded() // re-checks the flag under the write lock
-	e.mu.Unlock()
+	defer e.mu.Unlock()
+	e.fstInstalledLocked(len(terms), gen)
+	// Results cached while the old FST was in use must not be served again.
+	e.writeGen++
+}
+
+func (e *Engine) fstStale() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.fstGen != e.fstBuiltGen
+}
+
+// buildFST replaces the FST's contents. The caller holds fstMu.
+func (e *Engine) buildFST(terms []string) error {
+	var err error
+	if e.fstPath != "" && !e.readOnly {
+		err = e.fst.BuildToFile(terms, e.fstPath)
+	} else {
+		err = e.fst.Build(terms)
+	}
+	if err != nil {
+		return fmt.Errorf("index: fst build: %w", err)
+	}
+	return nil
+}
+
+func (e *Engine) fstInstalledLocked(terms int, gen uint64) {
+	e.fstSize = terms
+	e.fstBuiltGen = gen
+	if w, ok := e.analyzer.(analysis.FSTWirer); ok {
+		w.SetFST(e.fst)
+	}
+	slog.Debug("index: FST rebuilt", "terms", terms)
 }
 
 func (e *Engine) FSTContains(term string) bool {
@@ -807,7 +845,7 @@ func (e *Engine) removeInternal(ctx context.Context, originalID string) error {
 		for _, tok := range rawToks {
 			if n := glob[tok]; n <= 1 {
 				delete(glob, tok)
-				e.fstDirty = true
+				e.fstGen++
 			} else {
 				glob[tok] = n - 1
 			}
@@ -1020,7 +1058,7 @@ func (e *Engine) applyInternal(ctx context.Context, d BatchDoc) error {
 			for _, tok := range oldToks {
 				if n := glob[tok]; n <= 1 {
 					delete(glob, tok)
-					e.fstDirty = true
+					e.fstGen++
 				} else {
 					glob[tok] = n - 1
 				}
@@ -1076,7 +1114,7 @@ func (e *Engine) applyInternal(ctx context.Context, d BatchDoc) error {
 			if e.bk != nil {
 				e.bk.Add(token)
 			}
-			e.fstDirty = true
+			e.fstGen++
 		}
 		glob[token]++
 	}

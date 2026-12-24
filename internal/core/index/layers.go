@@ -188,7 +188,7 @@ func (e *Engine) killBase(id uint64) bool {
 		gone := f.kill(id)
 		for _, t := range gone {
 			if e.termRefs(t) == 0 {
-				e.fstDirty = true
+				e.fstGen++
 				break
 			}
 		}
@@ -206,7 +206,7 @@ func (e *Engine) killBase(id uint64) bool {
 	l.kill(row)
 	for _, t := range gone {
 		if e.termRefs(string(l.seg.TermKey(t))) == 0 {
-			e.fstDirty = true
+			e.fstGen++
 			break
 		}
 	}

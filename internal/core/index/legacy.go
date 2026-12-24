@@ -106,6 +106,8 @@ func (e *Engine) LoadLegacy(path string) error {
 	if err != nil {
 		return err
 	}
+	e.fstMu.Lock()
+	defer e.fstMu.Unlock()
 	e.compactMu.Lock()
 	defer e.compactMu.Unlock()
 	e.mu.Lock()

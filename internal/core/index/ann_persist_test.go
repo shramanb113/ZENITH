@@ -31,6 +31,7 @@ func addDocs(t *testing.T, e *Engine, lo, hi int, seed int64) {
 		if err := e.Add(context.Background(), fmt.Sprintf("a%d", i), diffText(r)+fmt.Sprintf("uniq%d", i)); err != nil {
 			t.Fatal(err)
 		}
+		e.WaitANN()
 	}
 }
 
