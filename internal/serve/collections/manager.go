@@ -322,7 +322,8 @@ func (m *Manager) acquire(id string) (*entry, error) {
 			return nil, ErrShuttingDown
 		}
 		if !e.deleted && e.db == nil {
-			if m.cfg.Shared && !e.reload() {
+			// Always: another process may have written since, shared or not.
+			if !e.reload() {
 				e.life.Unlock()
 				m.forget(e)
 				return nil, ErrNotFound
@@ -712,6 +713,7 @@ func (m *Manager) RotateKey(id string) (string, error) {
 
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
+	e.reload() // not to save an old document count over a newer one
 	if err := e.setMeta(func(m *Meta) { m.KeySHA256 = hash }); err != nil {
 		return "", err
 	}
@@ -774,7 +776,7 @@ func (m *Manager) Upsert(ctx context.Context, id string, docs map[string]string,
 		return UpsertResult{}, err
 	}
 
-	if err := e.setMeta(func(m *Meta) { m.Dirty = false }); err != nil {
+	if err := e.recount(); err != nil {
 		return UpsertResult{}, err
 	}
 
@@ -795,13 +797,17 @@ func (m *Manager) DeleteDoc(ctx context.Context, id, docID string) error {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 
-	if _, found, _ := e.db.Get(docID); !found {
-		return ErrDocNotFound
-	}
+	// A file is stored as passages only, so its id has no text of its own:
+	// whether anything was removed shows in the count.
+	_, found, _ := e.db.Get(docID)
+	before := e.db.Count()
 	if err := e.db.Delete(ctx, docID); err != nil {
 		return err
 	}
-	if err := e.setMeta(func(m *Meta) { m.DocCount-- }); err != nil {
+	if !found && e.db.Count() == before {
+		return ErrDocNotFound
+	}
+	if err := e.recount(); err != nil {
 		return err
 	}
 	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.metaSnapshot().DocCount))
