@@ -6,6 +6,13 @@ import (
 	"github.com/fsnotify/fsnotify"
 )
 
+// Watching reports whether Watch has registered all its watches.
+func (w *Watcher) Watching() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.roots) > 0
+}
+
 // SimulateError injects an fsnotify error.
 func (w *Watcher) SimulateError(ctx context.Context, err error) { w.handleError(ctx, err) }
 

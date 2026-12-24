@@ -156,6 +156,15 @@ func startWatchingWith(t *testing.T, idx crawler.Indexer, state *liveIndexer, ro
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
+	// Write nothing until the watches are in place. On macOS a write made while
+	// fsnotify is still listing a folder can report what was already there as
+	// new, which would index files these tests expect Watch to leave alone.
+	for !w.Watching() {
+		if time.Now().After(deadline) {
+			t.Fatal("watcher never registered its watches")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	for !slices.Contains(state.ids(), sentinel) {
 		if time.Now().After(deadline) {
 			t.Fatal("watcher never started")
