@@ -526,6 +526,13 @@ func (e *Engine) loadOnceLocked(path string) error {
 			}
 			return fmt.Errorf("index: open segment %s: %w", ms.File, err)
 		}
+		// Reading a damaged section can index out of range long after Open, so
+		// every section's checksum is checked before any is used.
+		if err := seg.Verify(); err != nil {
+			seg.Close()
+			closeAll()
+			return fmt.Errorf("index: open segment %s: %w", ms.File, err)
+		}
 		if seg.Dims() != dims && seg.NumVecs()+seg.NumWords() > 0 {
 			seg.Close()
 			closeAll()

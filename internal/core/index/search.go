@@ -1,6 +1,9 @@
 package index
 
 import (
+	"github.com/shramanb113/ZENITH/internal/core/segment"
+	"runtime/debug"
+	"log/slog"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,6 +51,14 @@ const (
 // ErrQueryTooLong is returned for a query over MaxQueryBytes.
 var ErrQueryTooLong = fmt.Errorf("index: query is longer than %d bytes", MaxQueryBytes)
 
+// recoverSearch turns a panic while reading the index into an error.
+func recoverSearch(err *error) {
+	if r := recover(); r != nil {
+		slog.Error("index: search failed", "panic", r, "stack", string(debug.Stack()))
+		*err = fmt.Errorf("%w: search failed: %v", segment.ErrCorrupt, r)
+	}
+}
+
 type queryEmbedding struct {
 	vec []float32
 	err error
@@ -94,11 +105,13 @@ func (e *Engine) lexicalPhase(ctx context.Context, query string, f *Filter, phon
 		return nil, nil, nil, nil
 	}
 
-	e.inverted.RLock()
-	e.phonetics.RLock()
-	keywordScores, err = e.lexicalPass(ctx, terms, phoneticWeight)
-	e.phonetics.RUnlock()
-	e.inverted.RUnlock()
+	func() {
+		e.inverted.RLock()
+		defer e.inverted.RUnlock()
+		e.phonetics.RLock()
+		defer e.phonetics.RUnlock()
+		keywordScores, err = e.lexicalPass(ctx, terms, phoneticWeight)
+	}()
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -340,7 +353,10 @@ func (e *Engine) SearchFilteredWeighted(ctx context.Context, query string, f *Fi
 // independent), so a hybrid search costs the longer of them instead of their
 // sum. The embedding starts before the engine lock is taken and is waited for
 // with the lock held only briefly (see embedHoldMax).
-func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w Weights) (cacheResult, error) {
+func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w Weights) (result cacheResult, retErr error) {
+	// This may run in a singleflight goroutine, where an unrecovered panic kills
+	// the host process whatever the caller defers.
+	defer recoverSearch(&retErr)
 	embedded := make(chan queryEmbedding, 1)
 	go func() {
 		v, err := embedding.EmbedQuery(ctx, e.embedder, query)
@@ -425,19 +441,21 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 		bm25Results = kept
 	}
 
-	e.vectors.RLock()
 	var vectorScores map[uint64]float64
-	if allowed != nil {
-		// The phrase's documents are already attribute-filtered: score exactly
-		// those, instead of a full scan or an ANN search that may miss some.
-		vectorScores = e.vectorScoresOf(queryVec, allowed)
-	} else {
-		vectorScores, err = e.vectorPass(ctx, queryVec, f)
-	}
-	if w.SentenceGroups && err == nil {
-		e.rescoreByGroups(queryVec, vectorScores)
-	}
-	e.vectors.RUnlock()
+	func() {
+		e.vectors.RLock()
+		defer e.vectors.RUnlock()
+		if allowed != nil {
+			// The phrase's documents are already attribute-filtered: score exactly
+			// those, instead of a full scan or an ANN search that may miss some.
+			vectorScores = e.vectorScoresOf(queryVec, allowed)
+		} else {
+			vectorScores, err = e.vectorPass(ctx, queryVec, f)
+		}
+		if w.SentenceGroups && err == nil {
+			e.rescoreByGroups(queryVec, vectorScores)
+		}
+	}()
 	if err != nil {
 		return cacheResult{}, err
 	}
@@ -466,9 +484,11 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 	if weakResults && e.config.WordVectors {
 		expandedTokens := e.expandTokens(rawTokens)
 
-		e.inverted.RLock()
-		expandedKeywords := e.neuralExpand(expandedTokens)
-		e.inverted.RUnlock()
+		expandedKeywords := func() map[uint64]float64 {
+			e.inverted.RLock()
+			defer e.inverted.RUnlock()
+			return e.neuralExpand(expandedTokens)
+		}()
 		e.filterCandidates(f.pred(), expandedKeywords)
 		if allowed != nil {
 			keepOnly(expandedKeywords, allowed)

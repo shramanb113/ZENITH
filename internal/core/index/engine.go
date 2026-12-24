@@ -1371,7 +1371,8 @@ func (p *explainPlan) hit(e *Engine, id uint64, has func(string) bool, lexical f
 // (bounded) set of documents without the full-corpus scan; the unfiltered,
 // unbounded Explain wrapper that used to sit here had no callers and was
 // removed as dead code.
-func (e *Engine) ExplainFiltered(ctx context.Context, query string, f *Filter) ([]string, []ExplainHit, error) {
+func (e *Engine) ExplainFiltered(ctx context.Context, query string, f *Filter) (_ []string, _ []ExplainHit, retErr error) {
+	defer recoverSearch(&retErr)
 	if len(query) > MaxQueryBytes {
 		return nil, nil, ErrQueryTooLong
 	}
@@ -1429,7 +1430,8 @@ func (e *Engine) ExplainFiltered(ctx context.Context, query string, f *Filter) (
 // explain a ranked search's already-bounded result list on a large index.
 // Unknown or deleted IDs, duplicates, and documents failing f (nil = no
 // restriction) are skipped.
-func (e *Engine) ExplainIDs(ctx context.Context, query string, ids []string, f *Filter) ([]string, []ExplainHit, error) {
+func (e *Engine) ExplainIDs(ctx context.Context, query string, ids []string, f *Filter) (_ []string, _ []ExplainHit, retErr error) {
+	defer recoverSearch(&retErr)
 	if len(query) > MaxQueryBytes {
 		return nil, nil, ErrQueryTooLong
 	}
