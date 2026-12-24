@@ -545,7 +545,19 @@ the prose sets; on SciFact the matches are mostly gene and protein names.
 
 Commit `60052fa` (branch `phase3-t9-reranker`), `ms-marco-MiniLM-L-6-v2`, the first 150 queries of
 each set (`-queries`, `-config rerank -rerank-depth D -rerank-blend B`). `Retrieve` is not measured.
-The added latency has to be measured alone on an idle machine and is **pending**.
+The added latency, measured on 2026-12-24 (first 150 queries, SciFact `train`, NFCorpus `dev`,
+`gte-small`, blend does not change the cost). The CPU was throttled to about 60% of its nominal
+speed and no other benchmark ran, though a network-bound job ran during NFCorpus depths 20 and 50.
+Treat the figures as an order of magnitude:
+
+| arm | SciFact p50 / p95 ms | NFCorpus p50 / p95 ms |
+|---|---|---|
+| no reranker | 10 / 12 | 6 / 8 |
+| depth 10 | 382 / 591 | 323 / 495 |
+| depth 20 | 623 / 786 | 612 / 725 |
+| depth 50 | 1047 / 1167 | 1104 / 1316 |
+
+The quality cells below that are still pending have not been run on the split of the table.
 
 | arm | SciFact | NFCorpus | restic |
 |---|---|---|---|
