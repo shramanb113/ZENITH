@@ -447,9 +447,10 @@ func (w *Watcher) indexFile(ctx context.Context, path string) (indexed bool, err
 		_, ferr := fi.Index(ctx, absPath, absPath)
 		w.noteResult(absPath, ferr)
 		if ferr != nil {
-			slog.Warn("crawler: rich-format index failed, skipping", "path", path, "error", ferr)
 			if w.onFileError != nil {
-				w.onFileError(absPath, ferr)
+				w.onFileError(absPath, ferr) // the caller reports it; once is enough
+			} else {
+				slog.Warn("crawler: rich-format index failed, skipping", "path", path, "error", ferr)
 			}
 			w.removed(absPath) // its passages may be gone: nothing may vouch for it
 			return false, nil
