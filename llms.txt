@@ -9,7 +9,7 @@
 
 ## Use it from code
 - Go: `go get github.com/shramanb113/ZENITH/pkg/zenith`
-- TypeScript and Python: `index`, `search`, `read`, `remove` on named collections ([guide](reference/SDK.md)). Built from this repo; not on npm or PyPI yet.
+- TypeScript and Python: `index`, `search`, `read`, `remove` on named collections ([guide](reference/SDK.md)). Node: `npm install zenith-search`. Python: built from this repo, not on PyPI yet.
 - Any language: build `libzenith` (C ABI, two functions: `zenith_call`, `zenith_free`) or call the HTTP API.
 
 ## Docs

@@ -1,6 +1,6 @@
 # Publishing the Python and Node packages
 
-Nothing here is published yet. Publishing is done by hand, signed in as the
+The Node packages are on npm; the Python package is not on PyPI yet. Publishing is done by hand, signed in as the
 package owner. A published version can never be re-uploaded, on either registry.
 
 ## Once
@@ -47,8 +47,9 @@ py -m twine upload (Get-ChildItem -Recurse -Filter *.whl).FullName
 ```
 
 6. Check both in an empty folder: `npm install zenith-search` and
-   `pip install zenith-search`. Then remove the "not on npm or PyPI yet" notes
-   in `README.md`, `reference/SDK.md`, `reference/REFERENCE.md` and `llms.txt`.
+   `pip install zenith-search`. After the first PyPI release, remove the "not on
+   PyPI yet" notes in `README.md`, `reference/SDK.md`, `reference/REFERENCE.md`
+   and `llms.txt`.
 
 ## Not covered
 

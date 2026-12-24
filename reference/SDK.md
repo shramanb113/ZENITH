@@ -17,8 +17,17 @@ The names are the same in both. TypeScript writes them in camelCase (`topK`), Py
 
 ## Install
 
-The packages are **not on npm or PyPI yet**. Build them from a clone of the repository. You need Go and a C
-compiler (on Windows, MinGW-w64 from MSYS2).
+**TypeScript and JavaScript:** install from npm.
+
+```bash
+npm install zenith-search
+```
+
+The native library for your machine comes with it: Linux x64 (glibc 2.35 or newer), Windows x64, or macOS on
+Apple silicon or Intel.
+
+**Python** is **not on PyPI yet**. Build the package from a clone of the repository, as below. You need Go and a
+C compiler (on Windows, MinGW-w64 from MSYS2). The same steps build the Node package from your own changes.
 
 ```powershell
 go run scripts/download_assets.go

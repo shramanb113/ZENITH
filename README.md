@@ -70,7 +70,13 @@ for _, r := range results {
 
 ## From Python or Node
 
-One call to index, one to ask. TypeScript:
+One call to index, one to ask. The Node package is on npm, for Linux x64, Windows x64 and macOS:
+
+```bash
+npm install zenith-search
+```
+
+TypeScript:
 
 ```ts
 import { index, search } from 'zenith-search';
@@ -89,7 +95,7 @@ evidence.sources;   // file, startLine and endLine of each
 
 Python is the same in snake_case: `zenith.index(...)`, `zenith.search(..., top_k=10, context_budget=4000)`.
 
-**[The full TypeScript and Python guide](reference/SDK.md)** covers filters, reading more of a result, removing, Ollama and errors. The packages are built from this repo and are not on PyPI or npm yet. The lower-level `open()` / `add()` / `retrieve()` API, for one index file you manage yourself, is still there.
+**[The full TypeScript and Python guide](reference/SDK.md)** covers filters, reading more of a result, removing, Ollama and errors. The Python package is not on PyPI yet: build it from this repo. The lower-level `open()` / `add()` / `retrieve()` API, for one index file you manage yourself, is still there.
 
 Any other language can load `libzenith`, which is two C functions: `zenith_call(method, json)` and `zenith_free(reply)`.
 
