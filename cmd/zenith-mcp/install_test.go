@@ -107,11 +107,13 @@ func TestInstall_WritesTheServerArguments(t *testing.T) {
 	if !strings.Contains(string(b), `args = ['--embedder', 'ollama', '--allow-dir', 'C:\my repos\a']`) {
 		t.Errorf("config.toml = %s", b)
 	}
-	// An existing codex entry is left alone, so new arguments cannot be
-	// silently dropped.
+	// An existing codex entry takes the new arguments.
 	env.Args = []string{"--embedder", "bm25"}
-	if _, err := install("codex", env, true); err == nil {
-		t.Error("new arguments for an existing codex entry: want an error")
+	if _, err := install("codex", env, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ = os.ReadFile(p); !strings.Contains(string(b), `args = ['--allow-dir', 'C:\my repos\a', '--embedder', 'bm25']`) {
+		t.Errorf("config.toml = %s", b)
 	}
 	// An apostrophe cannot be written in a TOML literal string.
 	env = installEnv{Home: t.TempDir(), Exe: "zenith-mcp", Args: []string{"--allow-dir", "/home/o'neil"}}
