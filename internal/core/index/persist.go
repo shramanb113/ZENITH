@@ -142,7 +142,7 @@ func (e *Engine) nextGenLocked() uint64 {
 }
 
 func (e *Engine) manifestLocked() manifestBody {
-	m := manifestBody{Generation: e.manifestGen + 1, NextGen: e.nextGen}
+	m := manifestBody{Generation: e.manifestGen + 1, NextGen: e.nextGen, WALCovered: e.walCovered}
 	for _, l := range e.segs {
 		m.Segments = append(m.Segments, manifestSegment{
 			File: pathutil.Base(l.file), Gen: l.gen, Docs: l.seg.NumDocs(), Bytes: int64(l.seg.Size()),
@@ -242,7 +242,10 @@ func (e *Engine) flushFrozen(path string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.segs = append(e.segs, nl)
+	covered := e.walCovered
+	e.walCovered = max(covered, f.walMark)
 	if err := e.commitManifestLocked(); err != nil {
+		e.walCovered = covered
 		// The segment is not committed: drop it again so memory and disk agree.
 		e.segs = e.segs[:len(e.segs)-1]
 		seg.Close()
@@ -549,6 +552,7 @@ func (e *Engine) loadOnceLocked(path string) error {
 	e.needGC = false
 	e.nextGen = m.NextGen
 	e.manifestGen = m.Generation
+	e.walCovered = m.WALCovered
 	e.pendingDels = nil
 	e.bk = nil
 	e.bm25.SetBacking(segBacking{e})

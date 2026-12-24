@@ -236,14 +236,6 @@ func Open(path string, opt ...Option) (*DB, error) {
 	// Open (or create) the WAL journal alongside the gob file.
 	walPath := absPath + ".wal"
 	db.walPath = walPath
-	// A crash mid-checkpoint leaves archived journals beside the live one; they
-	// hold the oldest records, so they replay first.
-	archives, archivedRecords, archiveSeq, err := walOpenArchives(walPath)
-	if err != nil {
-		fl.release()
-		return nil, err
-	}
-	db.walArchives, db.walSeq = archives, archiveSeq
 	walCfg := wal.WALConfig{SyncMode: wal.SyncAlways, Dir: filepath.Dir(absPath)}
 	docWAL, liveRecords, err := wal.OpenWAL(walPath, walCfg)
 	if err != nil {
@@ -251,7 +243,6 @@ func Open(path string, opt ...Option) (*DB, error) {
 		return nil, fmt.Errorf("zenith: open wal: %w", err)
 	}
 	db.docWAL = docWAL
-	walRecords := append(archivedRecords, liveRecords...)
 
 	// Load the last checkpoint. A file that cannot be read is an error, never an
 	// empty index: the WAL holds only what was added since that checkpoint, and
@@ -276,6 +267,17 @@ func Open(path string, opt ...Option) (*DB, error) {
 		}
 		slog.Warn("zenith: damaged index moved aside; rebuilding from the log only", "error", loadErr, "moved_to", aside)
 	}
+
+	// A crash mid-checkpoint leaves archived journals beside the live one; they
+	// hold the oldest records, so they replay first.
+	archives, archivedRecords, archiveSeq, err := walOpenArchives(walPath, int(eng.WALCovered()))
+	if err != nil {
+		_ = docWAL.Close()
+		fl.release()
+		return nil, err
+	}
+	db.walArchives, db.walSeq = archives, archiveSeq
+	walRecords := append(archivedRecords, liveRecords...)
 
 	// Replay the WAL on top of the checkpoint. Put records written by this binary carry their embedding
 	// alongside the text (see encodeWALValue), so replay re-indexes without

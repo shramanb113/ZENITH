@@ -57,6 +57,9 @@ type manifestBody struct {
 	Generation uint64            `json:"generation"` // bumped on every commit
 	NextGen    uint64            `json:"next_gen"`   // next segment file number to allocate
 	Segments   []manifestSegment `json:"segments"`   // oldest first
+	// WALCovered is the highest journal number (see SetFrozenWALMark) whose
+	// records the segments already hold.
+	WALCovered uint64 `json:"wal_covered,omitempty"`
 }
 
 // FileInfo describes an index file's header without loading it.

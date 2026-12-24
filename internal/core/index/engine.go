@@ -187,6 +187,7 @@ type Engine struct {
 	fstSize  int  // informational only — last rebuild's term count
 	fstDirty bool // true when the vocabulary has changed since the last FST build
 	fstPath  string
+	walCovered uint64 // recorded in the manifest; see SetFrozenWALMark
 	readOnly bool // never delete or write files (see SetReadOnly)
 
 	journal DocumentJournal

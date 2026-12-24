@@ -35,6 +35,7 @@ type memLayer struct {
 	dels      map[uint64]struct{} // documents of older segments this layer deleted
 
 	// Frozen layers only.
+	walMark uint64 // see SetFrozenWALMark
 	dead    map[uint64]struct{} // documents deleted or replaced since the freeze
 	deadLen int
 	deadDF  map[string]int
@@ -76,6 +77,25 @@ func (m *memLayer) kill(id uint64) []string {
 		terms = append(terms, t)
 	}
 	return terms
+}
+
+// SetFrozenWALMark tells the engine that a caller's journal numbered mark holds
+// nothing that the frozen layer does not. It is recorded in the manifest that
+// commits the layer, so the caller can skip that journal (and every older one)
+// if it could not delete it. Call it under the same lock as BeginCheckpoint.
+func (e *Engine) SetFrozenWALMark(mark uint64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.frozen != nil {
+		e.frozen.walMark = mark
+	}
+}
+
+// WALCovered is the highest journal number the committed segments cover.
+func (e *Engine) WALCovered() uint64 {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.walCovered
 }
 
 // freezeLocked retires the delta into e.frozen and installs empty sub-indexes.
