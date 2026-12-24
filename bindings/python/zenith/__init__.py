@@ -189,7 +189,7 @@ class Database:
         return _native.call("add_file", **args)
 
     def delete(self, id: str) -> None:
-        """Remove a document; a missing id is not an error."""
+        """Remove a document, or the file add_file stored under id; a missing id is not an error."""
         _native.call("delete", handle=self._handle(), id=_text("id", id))
 
     def get(self, id: str) -> Dict[str, Any]:
