@@ -78,7 +78,7 @@ func printBanner(ver string) {
 	// Unicode characters (e.g. ·) don't break box alignment.
 	runes := utf8.RuneCountInString
 	wordmarkPlain := "Z E N I T H"
-	verPlain := "v" + ver
+	verPlain := "v" + strings.TrimPrefix(ver, "v")
 	midPad := interior - 4 - runes(wordmarkPlain) - runes(verPlain) - 2
 	if midPad < 1 {
 		midPad = 1
