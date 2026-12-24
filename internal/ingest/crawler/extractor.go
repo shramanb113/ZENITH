@@ -52,7 +52,7 @@ func SupportedExt(ext string) bool {
 func SupportedExts() []string { return slices.Clone(supportedExts) }
 
 var supportedExts = []string{
-	".txt", ".md", ".log", ".csv",
+	".txt", ".md", ".rst", ".log", ".csv",
 	".json", ".yaml", ".yml",
 	".go",
 	".py", ".ts", ".js", ".jsx", ".tsx", ".rs", ".java", ".c", ".cpp", ".h",
@@ -64,7 +64,7 @@ var supportedExts = []string{
 // ─── Implementations ─────────────────────────────────────────────────────────
 
 // extractRaw reads the entire file as UTF-8 text.
-// Used for .txt, .md, .log, .csv, .json, .yaml, .yml, .py, .ts, .js, and any
+// Used for .txt, .md, .rst, .log, .csv, .json, .yaml, .yml, .py, .ts, .js, and any
 // unknown extension. The analysis pipeline tokenises the result.
 // ErrNotIndexable marks a file that is fine as a file but holds nothing worth
 // searching: it is empty, binary, or too large. It is a skip, not a failure,
