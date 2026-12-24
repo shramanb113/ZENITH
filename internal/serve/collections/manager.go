@@ -37,6 +37,11 @@ type Config struct {
 	DefaultMaxBody int64           // default 8 << 20 (8 MiB)
 	MaxOpen        int             // default 64
 	IdleClose      time.Duration   // default 10 * time.Minute
+	// Shared says other processes may use Root too: a collection is then let go
+	// soon after use, a locked one is waited for, and what others created,
+	// changed or deleted is picked up.
+	Shared   bool
+	LockWait time.Duration // how long a Shared manager waits; default 30s
 	Now            func() time.Time
 	Log            *slog.Logger
 	// QueryCacheRedisAddr, when set, enables a shared Redis L2 query-result
@@ -158,6 +163,9 @@ func New(cfg Config) (*Manager, error) {
 	}
 	if cfg.IdleClose <= 0 {
 		cfg.IdleClose = 10 * time.Minute
+	}
+	if cfg.LockWait <= 0 {
+		cfg.LockWait = 30 * time.Second
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -285,18 +293,12 @@ func (m *Manager) openOpts(id string) []zenith.Option {
 const layoutSample = 1000
 
 func (m *Manager) acquire(id string) (*entry, error) {
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return nil, ErrShuttingDown
-	}
-	e, ok := m.entries[id]
-	m.mu.Unlock()
-	if !ok {
-		return nil, ErrNotFound
+	e, err := m.entry(id)
+	if err != nil {
+		return nil, err
 	}
 
-	for {
+	for deadline := time.Now().Add(m.cfg.LockWait); ; {
 		e.life.RLock()
 		if e.deleted {
 			e.life.RUnlock()
@@ -315,9 +317,18 @@ func (m *Manager) acquire(id string) (*entry, error) {
 
 		e.life.Lock()
 		if !e.deleted && e.db == nil {
+			if m.cfg.Shared && !e.reload() {
+				e.life.Unlock()
+				m.forget(e)
+				return nil, ErrNotFound
+			}
 			db, err := zenith.Open(filepath.Join(e.dir, "index.db"), m.openOpts(id)...)
 			if err != nil {
 				e.life.Unlock()
+				if m.cfg.Shared && errors.Is(err, zenith.ErrLocked) && time.Now().Before(deadline) {
+					time.Sleep(50 * time.Millisecond)
+					continue
+				}
 				return nil, err
 			}
 			e.db = db
@@ -341,15 +352,9 @@ func (m *Manager) acquire(id string) (*entry, error) {
 // by the metadata-only operations (RotateKey, CheckKey, MaxBody, Stat) so
 // reading a collection's quota or key never forces it open.
 func (m *Manager) lookup(id string) (*entry, error) {
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return nil, ErrShuttingDown
-	}
-	e, ok := m.entries[id]
-	m.mu.Unlock()
-	if !ok {
-		return nil, ErrNotFound
+	e, err := m.entry(id)
+	if err != nil {
+		return nil, err
 	}
 	e.life.RLock()
 	if e.deleted {
@@ -520,6 +525,9 @@ func (m *Manager) Delete(id string) error {
 // List returns every collection's Info, sorted by id. It never walks disk
 // (no DiskBytes/WALBytes); use Stat for a single collection's sizes.
 func (m *Manager) List() []Info {
+	if m.cfg.Shared {
+		m.rescan()
+	}
 	m.mu.Lock()
 	ids := make([]string, 0, len(m.entries))
 	ents := make([]*entry, 0, len(m.entries))
@@ -868,6 +876,9 @@ func (m *Manager) evict(reason string, selector func() []*entry) {
 // refreshes the per-collection disk/WAL size gauges (a live directory walk,
 // same as Stat, run here instead of on every request).
 func (m *Manager) Sweep() {
+	if m.cfg.Shared {
+		defer m.refreshCollectionsGauge()
+	}
 	m.evict("closed_idle", func() []*entry {
 		cutoff := m.cfg.Now().Add(-m.cfg.IdleClose)
 		var victims []*entry
@@ -879,6 +890,10 @@ func (m *Manager) Sweep() {
 		}
 		return victims
 	})
+
+	if m.cfg.Shared {
+		return // swept often, to let go of collections; no sizes then
+	}
 
 	m.mu.Lock()
 	type idDir struct{ id, dir string }

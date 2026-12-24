@@ -104,6 +104,9 @@ func main() {
 		MaxCollections: maxCollections,
 		DefaultMaxDocs: defaultMaxDocs,
 		Log:            logger,
+		// Every agent that registers zenith uses the same directory.
+		Shared:    true,
+		IdleClose: time.Second,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "zenith-mcp: "+err.Error())
@@ -112,7 +115,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go mgr.Run(ctx, time.Minute)
+	go mgr.Run(ctx, 250*time.Millisecond)
 
 	logger.Info("zenith-mcp ready", "collections_dir", collectionsDir, "embedder", embName)
 
