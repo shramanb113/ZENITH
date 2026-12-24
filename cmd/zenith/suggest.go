@@ -25,7 +25,7 @@ ranked by how often they occur.`,
 		setupLogger()
 		db, _, teardown, err := buildDB(zenith.WithReadOnly())
 		if err != nil {
-			return fmt.Errorf("engine init: %w", err)
+			return err
 		}
 		defer teardown()
 

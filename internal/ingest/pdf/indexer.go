@@ -9,7 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	lpdf "github.com/ledongthuc/pdf"
+	lpdf "github.com/shramanb113/ZENITH/internal/thirdparty/pdf"
 	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
 	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/ingest/chunk"

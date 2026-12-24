@@ -44,7 +44,7 @@ export interface Hit { id: string; score: number; relevance: number; text: strin
 export interface SearchOptions { /** defaults to the limit given to open() (10 if none) */ limit?: number; /** order by this attribute instead of by score; documents without it come last */ sort?: string; /** with sort: largest first */ desc?: boolean; filter?: object; /** hide hits less relevant than this (0-1) */ minRelevance?: number }
 export interface RetrieveOptions { maxTokens?: number; diversity?: number; filter?: object; /** absolute bar: passages less relevant than this are left out; negative keeps every candidate. Omit (or 0) for the default: keep those scoring at least 0.3 of the best, nothing when the best is below 0.05 */ minRelevance?: number; /** most passages taken from one document (default 1; negative: no limit) */ maxPerSource?: number }
 export type BatchDoc = [id: string, text: string] | [id: string, text: string, attrs: Attrs] | { id: string; text: string; attrs?: Attrs };
-export interface Citation { n: number; id: string; source: string; attrs: Attrs | null }
+export interface Citation { n: number; id: string; source: string; attrs: Attrs | null; /** 0-1: how likely the passage answers the query */ relevance: number }
 export interface Context { context: string; citations: Citation[]; tokens: number; truncated: boolean }
 
 export class Database {
@@ -52,8 +52,12 @@ export class Database {
   add(id: string, text: string, attrs?: Attrs): void;
   /** Store many documents at once, all or nothing; far faster than add() in a loop. Returns how many were stored. */
   addMany(docs: Iterable<BatchDoc>): number;
+  /** addMany off the event loop. */
+  addManyAsync(docs: Iterable<BatchDoc>): Promise<number>;
   /** Read a PDF or text file, cut it into passages and store them all at once. Returns the passage count. */
   addFile(path: string, options?: { id?: string; attrs?: Record<string, string | number | boolean> }): number;
+  /** addFile off the event loop. */
+  addFileAsync(path: string, options?: { id?: string; attrs?: Record<string, string | number | boolean> }): Promise<number>;
   delete(id: string): void;
   get(id: string): { id: string; text: string; attrs: Attrs | null };
   search(query: string, options?: SearchOptions): Hit[];
@@ -89,17 +93,21 @@ export interface SearchRequest {
   mode?: 'hybrid';
   /** Most passages returned. */
   topK?: number;
-  /** A value means equals, a list any of, {gte, lte} a range. All must match. */
-  filters?: Record<string, string | number | boolean | Array<string | number | boolean> | { gte?: number; lte?: number }>;
+  /** A value means equals, a list any of, {gte, lte} a range, {not} none of, {exists} has the field. All must match. */
+  filters?: Record<string, string | number | boolean | Array<string | number | boolean> | { gte?: number; lte?: number; not?: string | number | boolean | Array<string | number | boolean>; exists?: boolean }>;
+  /** Leave out passages less relevant than this (0-1). Omit for the default: at least 0.3 of the best one's. Negative keeps every candidate. */
+  minRelevance?: number;
+  /** Most passages taken from one file or document (default 1; negative: no limit). */
+  maxPerSource?: number;
   /** Most tokens in context (default 2000). */
   contextBudget?: number;
 }
-export interface Source { n: number; id: string; file: string | null; startLine: number | null; endLine: number | null; page: number | null; metadata: Metadata }
+export interface Source { n: number; /** the passage itself, as it appears in context */ text: string; id: string; file: string | null; startLine: number | null; endLine: number | null; page: number | null; /** 0-1: how likely the passage answers the query; low on every source means the answer is probably not there */ relevance: number; metadata: Metadata }
 export interface Evidence { context: string; sources: Source[]; tokens: number; truncated: boolean }
 export function index(request: IndexRequest): Promise<IndexReport>;
 export function search(request: SearchRequest): Promise<Evidence>;
 export function read(request: { collection: string; file?: string; id?: string; startLine?: number; endLine?: number; page?: number; maxTokens?: number }): Promise<{ text: string; startLine: number; endLine: number; page: number; truncated: boolean }>;
-export function remove(request: { collection: string; path?: string; id?: string }): Promise<boolean>;
+export function remove(request: { collection: string; path?: string; file?: string; id?: string }): Promise<boolean>;
 export function close(): Promise<boolean>;
 export function libraryInfo(): { abi: number; version: string };
 export const ABI_VERSION: number;

@@ -48,6 +48,8 @@ python bindings/python/build_wheel.py --lib libzenith.dll --plat win_amd64
 node bindings/node/build_package.js --lib libzenith.dll --plat win32-x64
 ```
 
+The wheel script needs the `build` package (`pip install build`).
+
 Each prints what it built. Give the wheel to `pip install`. The Node script builds two files in
 `bindings/node/dist/`; give both to one `npm install`. To work straight from the
 clone instead, set `ZENITH_LIB` to the library's path.
@@ -89,7 +91,7 @@ const evidence = await search({
 
 console.log(evidence.context);                      // "[1] ...\n\n[2] ..." ready to put in a prompt
 for (const s of evidence.sources) {
-  console.log(`[${s.n}] ${s.file}:${s.startLine}-${s.endLine}`);
+  console.log(`[${s.n}] ${s.file}`, s.page ? `page ${s.page}` : `lines ${s.startLine}-${s.endLine}`);
 }
 ```
 
@@ -127,7 +129,8 @@ evidence = zenith.search(
 
 print(evidence["context"])                          # "[1] ...\n\n[2] ..." ready to put in a prompt
 for s in evidence["sources"]:
-    print(f"[{s['n']}] {s['file']}:{s['start_line']}-{s['end_line']}")
+    where = f"page {s['page']}" if s["page"] else f"lines {s['start_line']}-{s['end_line']}"
+    print(f"[{s['n']}] {s['file']} {where}")
 ```
 
 ```python
@@ -189,9 +192,13 @@ zenith.index(collection="engineering", documents=[
 | `topK` / `top_k` | Most passages to return |
 | `contextBudget` / `context_budget` | Most tokens in `context`, at about 4 characters a token. Default 2000 |
 | `filters` | Only results whose metadata matches |
+| `minRelevance` / `min_relevance` | Leave out passages less relevant than this (0 to 1). Left out: at least 0.3 of the best one's. Negative keeps every candidate |
+| `maxPerSource` / `max_per_source` | Most passages from one file or document. Default 1; negative: no limit |
 | `mode` | `'hybrid'`, the default and the only value. For keywords only, see [Models](#models) |
 
-**Filters.** A value means *equals*, a list means *any of*, `{ gte, lte }` means a range. All fields must match.
+**Filters.** A value means *equals*, a list means *any of*, `{ gte, lte }` means a range, `{ not: value or list }` means *none of*, `{ exists: true or false }` has the field or not. All fields must match.
+
+**Nested metadata**, such as the `loc` that LangChain's splitters add, is stored as `loc.lines.from`. Null values are left out.
 
 ```ts
 const recent = await search({
@@ -219,11 +226,13 @@ print([s["id"] for s in recent["sources"]])         # ['INC-204']
   "sources": [
     {
       "n": 1,                 // the number in context
+      "text": "export function refreshToken(...) { ... }",  // the passage itself: use it, do not cut up context
       "id": "/repo/services/auth/token.js",
       "file": "/repo/services/auth/token.js",   // null for documents you passed as text
-      "startLine": 1,         // null without a file
+      "startLine": 1,         // null without a file, and for PDFs
       "endLine": 6,
       "page": null,           // set for PDFs, which have pages instead of lines
+      "relevance": 0.82,      // 0 to 1: how likely this passage answers the query
       "metadata": { "service": "authentication" }
     }
   ],
@@ -232,8 +241,9 @@ print([s["id"] for s in recent["sources"]])         # ['INC-204']
 }
 ```
 
-At most one passage is taken from each file. Passages that score far below the best one are left out, so you
-may get fewer than `topK`. **A non-empty result does not prove the answer is in it.**
+By default one passage is taken from each file (`maxPerSource`). Passages that score far below the best one are left out, so you
+may get fewer than `topK`. **A non-empty result does not prove the answer is in it.** Check `relevance`: when every source is low,
+say you did not find it. Pick the cut-off on your own documents.
 
 ## read
 
@@ -249,7 +259,7 @@ Returns `{ text, startLine, endLine, page, truncated }`. It reads what was index
 
 ## remove
 
-By `path` (a file or folder, even one already deleted) or by `id`.
+By `path` (a file or folder, even one already deleted) or by `id`. Returns false when there was nothing to remove.
 
 ```ts
 await remove({ collection: 'engineering', id: 'INC-198' });
@@ -316,6 +326,7 @@ zenith.close()
 
 ## Good to know
 
+- **Saved as you go.** What `index` has returned from is on disk, even if the program exits without `close()`.
 - **One process per collection.** Two programs cannot have the same collection open at once. `close()` releases it.
 - **The first call is slow** (a second or two) while the model loads. Indexing a large folder takes minutes.
 - A `search` usually takes under a second or two on a laptop.

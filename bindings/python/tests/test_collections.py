@@ -17,6 +17,24 @@ class Collections(unittest.TestCase):
         self.home.cleanup()
         self.src.cleanup()
 
+    def test_nested_metadata_and_search_controls(self):
+        text = ("refund window is thirty days. " * 200) + "\n\n" + ("refund window for digital goods is fourteen days. " * 200)
+        zenith.index(collection="splitter", documents=[
+            {"id": "a", "text": text, "metadata": {"loc": {"lines": {"from": 1, "to": 9}}, "page": None}}])
+        one = zenith.search(collection="splitter", query="refund window", filters={"loc.lines.from": 1})
+        self.assertEqual(one["sources"][0]["metadata"], {"loc.lines.from": 1, "loc.lines.to": 9})
+        self.assertIn("refund window", one["sources"][0]["text"])
+        book = os.path.join(self.src.name, "handbook.md")
+        with open(book, "w", newline="\n") as f:
+            f.write("\n".join(f"# {s}\n\n" + " ".join(f"refund window rule {i}-{n} for {s} case{i}x{n}." for n in range(80)) + "\n"
+                              for i, s in enumerate(["retail goods", "digital downloads", "gift cards"])))
+        zenith.index(collection="splitter", path=book)
+        zenith.remove(collection="splitter", id="a")
+        self.assertEqual(len(zenith.search(collection="splitter", query="refund window")["sources"]), 1)
+        more = zenith.search(collection="splitter", query="refund window", max_per_source=-1, min_relevance=-1)
+        self.assertGreater(len(more["sources"]), 1)
+        self.assertEqual(zenith.search(collection="splitter", query="refund window", min_relevance=1.1)["sources"], [])
+
     def test_index_search_read_remove(self):
         with open(os.path.join(self.src.name, "token.py"), "w", newline="\n") as f:
             f.write("# nothing here\n" * 100 + "def refresh_token(): return 401\n")

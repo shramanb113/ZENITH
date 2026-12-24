@@ -4,6 +4,7 @@ package localembedder
 
 import (
 	"fmt"
+	"runtime"
 	"sync"
 
 	ort "github.com/yalue/onnxruntime_go"
@@ -25,7 +26,39 @@ func initORT(libPath string) error {
 type onnxModel struct {
 	session    *ort.DynamicAdvancedSession
 	hasTypeIDs bool
-	mu         sync.Mutex
+	mu         sync.Mutex // one run at a time on session, which uses every core
+
+	// Batches run on a second session with one thread per run, several runs at
+	// once. It is made on first use, so a process that only searches never
+	// pays for it. slots bounds the runs across every caller.
+	batchOnce sync.Once
+	batch     *ort.DynamicAdvancedSession
+	batchErr  error
+	slots     chan struct{}
+	newBatch  func() (*ort.DynamicAdvancedSession, error)
+}
+
+// batchWorkers is how many texts are embedded at once: one per physical core on
+// a machine with two threads a core. Measured on 6 cores, 6, 8 and 12 workers
+// were within 3% of each other.
+func batchWorkers() int { return max(1, runtime.NumCPU()/2) }
+
+func (m *onnxModel) batchSession() (*ort.DynamicAdvancedSession, error) {
+	m.batchOnce.Do(func() { m.batch, m.batchErr = m.newBatch() })
+	return m.batch, m.batchErr
+}
+
+// oneThread keeps a run on the thread that calls it.
+func oneThread() (*ort.SessionOptions, error) {
+	o, err := ort.NewSessionOptions()
+	if err != nil {
+		return nil, err
+	}
+	if err := o.SetIntraOpNumThreads(1); err != nil {
+		_ = o.Destroy()
+		return nil, err
+	}
+	return o, nil
 }
 
 // newOnnxModel loads the ONNX model from bytes and initialises an inference
@@ -45,16 +78,30 @@ func newOnnxModel(modelBytes []byte, libPath string, typeIDs bool, output string
 	if output == "" {
 		output = "last_hidden_state"
 	}
-	session, err := ort.NewDynamicAdvancedSessionWithONNXData(
-		modelBytes,
-		inputs,
-		[]string{output},
-		nil,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("ort session: %w", err)
+	open := func(o *ort.SessionOptions) (*ort.DynamicAdvancedSession, error) {
+		s, err := ort.NewDynamicAdvancedSessionWithONNXData(modelBytes, inputs, []string{output}, o)
+		if err != nil {
+			return nil, fmt.Errorf("ort session: %w", err)
+		}
+		return s, nil
 	}
-	return &onnxModel{session: session, hasTypeIDs: typeIDs}, nil
+	session, err := open(nil)
+	if err != nil {
+		return nil, err
+	}
+	return &onnxModel{
+		session:    session,
+		hasTypeIDs: typeIDs,
+		slots:      make(chan struct{}, batchWorkers()),
+		newBatch: func() (*ort.DynamicAdvancedSession, error) {
+			o, err := oneThread()
+			if err != nil {
+				return nil, fmt.Errorf("ort session options: %w", err)
+			}
+			defer o.Destroy()
+			return open(o)
+		},
+	}, nil
 }
 
 // infer runs a forward pass and returns the raw per-token output as a flat
@@ -62,7 +109,10 @@ func newOnnxModel(modelBytes []byte, libPath string, typeIDs bool, output string
 func (m *onnxModel) infer(inputIDs, attnMask, typeIDs []int64, batchSize, seqLen, hiddenSize int) ([]float32, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.run(m.session, inputIDs, attnMask, typeIDs, batchSize, seqLen, hiddenSize)
+}
 
+func (m *onnxModel) run(session *ort.DynamicAdvancedSession, inputIDs, attnMask, typeIDs []int64, batchSize, seqLen, hiddenSize int) ([]float32, error) {
 	shape2D := ort.NewShape(int64(batchSize), int64(seqLen))
 
 	idTensor, err := ort.NewTensor(shape2D, inputIDs)
@@ -96,7 +146,7 @@ func (m *onnxModel) infer(inputIDs, attnMask, typeIDs []int64, batchSize, seqLen
 	}
 	defer outTensor.Destroy()
 
-	if err := m.session.Run(
+	if err := session.Run(
 		inputs,
 		[]ort.Value{outTensor},
 	); err != nil {
@@ -110,4 +160,7 @@ func (m *onnxModel) infer(inputIDs, attnMask, typeIDs []int64, batchSize, seqLen
 
 func (m *onnxModel) close() {
 	_ = m.session.Destroy()
+	if m.batch != nil {
+		_ = m.batch.Destroy()
+	}
 }

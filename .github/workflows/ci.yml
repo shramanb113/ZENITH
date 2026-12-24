@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces the older run, so superseded runs do not sit in the
+# queue for the scarce macOS runners.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: ${{ matrix.os }} / cgo=${{ matrix.cgo }}

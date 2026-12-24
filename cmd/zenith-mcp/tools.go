@@ -6,6 +6,7 @@ package main
 // "zero-infra" pitch: there is no separate `zenith serve` to run first).
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -64,7 +65,8 @@ func buildToolsWith(mgr *collections.Manager, o toolOptions) ([]toolDef, map[str
 			Name: "retrieve",
 			Description: "Retrieve ready-to-use context for a question: the best passages from one collection, near-duplicates removed, " +
 				"packed into a token budget, numbered [1], [2]... with a Sources list. Prefer this over search_collection when you " +
-				"need the actual text to answer from; cite the numbers in your answer.",
+				"need the actual text to answer from; cite the numbers in your answer. Passages can come back for a question the " +
+				"documents do not answer: each source has a relevance from 0 to 1, and low values mean the answer is probably not there.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -200,7 +202,7 @@ func handleSearchCollection(mgr *collections.Manager) toolHandler {
 			MinRel     float64         `json:"min_relevance"`
 			Filter     json.RawMessage `json:"filter"`
 		}
-		if err := json.Unmarshal(args, &req); err != nil {
+		if err := decodeArgs(args, &req); err != nil {
 			return "invalid arguments: " + err.Error(), true
 		}
 		if req.Collection == "" || strings.TrimSpace(req.Query) == "" {
@@ -249,7 +251,7 @@ func handleUpsertDocument(mgr *collections.Manager) toolHandler {
 			Text       string         `json:"text"`
 			Attrs      map[string]any `json:"attrs"`
 		}
-		if err := json.Unmarshal(args, &req); err != nil {
+		if err := decodeArgs(args, &req); err != nil {
 			return "invalid arguments: " + err.Error(), true
 		}
 		if req.Collection == "" || req.ID == "" || strings.TrimSpace(req.Text) == "" {
@@ -292,7 +294,7 @@ func handleGetDocument(mgr *collections.Manager) toolHandler {
 			Collection string `json:"collection"`
 			ID         string `json:"id"`
 		}
-		if err := json.Unmarshal(args, &req); err != nil {
+		if err := decodeArgs(args, &req); err != nil {
 			return "invalid arguments: " + err.Error(), true
 		}
 		if req.Collection == "" || req.ID == "" {
@@ -312,7 +314,7 @@ func handleDeleteDocument(mgr *collections.Manager) toolHandler {
 			Collection string `json:"collection"`
 			ID         string `json:"id"`
 		}
-		if err := json.Unmarshal(args, &req); err != nil {
+		if err := decodeArgs(args, &req); err != nil {
 			return "invalid arguments: " + err.Error(), true
 		}
 		if req.Collection == "" || req.ID == "" {
@@ -361,7 +363,7 @@ func handleRetrieve(mgr *collections.Manager) toolHandler {
 			PerSource  int             `json:"max_per_source"`
 			Filter     json.RawMessage `json:"filter"`
 		}
-		if err := json.Unmarshal(args, &req); err != nil {
+		if err := decodeArgs(args, &req); err != nil {
 			return "invalid arguments: " + err.Error(), true
 		}
 		if req.Collection == "" || strings.TrimSpace(req.Query) == "" {
@@ -393,11 +395,19 @@ func handleRetrieve(mgr *collections.Manager) toolHandler {
 			if src == "" {
 				src = c.ID
 			}
-			fmt.Fprintf(&b, "[%d] %s\n", c.N, src)
+			fmt.Fprintf(&b, "[%d] %s (relevance %.2f)\n", c.N, src, c.Relevance)
 		}
 		if pc.Truncated {
 			b.WriteString("(more matches were left out to fit max_tokens)\n")
 		}
 		return b.String(), false
 	}
+}
+
+// decodeArgs reads a tool's arguments, refusing ones it does not take, so that
+// a misspelt option is corrected rather than silently ignored.
+func decodeArgs(args json.RawMessage, into any) error {
+	dec := json.NewDecoder(bytes.NewReader(args))
+	dec.DisallowUnknownFields()
+	return dec.Decode(into)
 }

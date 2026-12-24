@@ -95,6 +95,19 @@ class Database {
 
   /** Store many documents at once, all or nothing. Items: [id, text], [id, text, attrs] or {id, text, attrs}. */
   addMany(docs) {
+    const batch = this._batch(docs);
+    if (batch.length === 0) return 0;
+    return native.call('add_many', { handle: this._handle(), docs: batch });
+  }
+
+  /** addMany on another thread: a large batch takes seconds to embed, which would stall the event loop. */
+  async addManyAsync(docs) {
+    const batch = this._batch(docs);
+    if (batch.length === 0) return 0;
+    return native.callAsync('add_many', { handle: this._handle(), docs: batch });
+  }
+
+  _batch(docs) {
     const batch = [];
     let i = 0;
     for (const d of docs) {
@@ -108,18 +121,22 @@ class Database {
       batch.push({ id: text('id', id), text: text('text', body), attrs: attrs(a) });
       i++;
     }
-    if (batch.length === 0) return 0;
-    return native.call('add_many', { handle: this._handle(), docs: batch });
+    return batch;
   }
 
   /**
    * Read a PDF or text file, cut it into passages and store them all at once. Each passage keeps
    * `source` and (for a PDF) `page` as attributes. Returns how many passages were stored.
    */
-  addFile(filePath, { id, attrs: a } = {}) {
+  addFile(filePath, options) { return native.call('add_file', this._fileArgs(filePath, options)); }
+
+  /** addFile on another thread. */
+  async addFileAsync(filePath, options) { return native.callAsync('add_file', this._fileArgs(filePath, options)); }
+
+  _fileArgs(filePath, { id, attrs: a } = {}) {
     const args = { handle: this._handle(), path: text('path', String(filePath)), attrs: attrs(a) };
     if (id !== undefined) args.id = text('id', id);
-    return native.call('add_file', args);
+    return args;
   }
 
   delete(id) { native.call('delete', { handle: this._handle(), id: text('id', id) }); }
@@ -219,7 +236,7 @@ function configure(o = {}) {
   config = next;
 }
 
-const SNAKE = { topK: 'top_k', contextBudget: 'context_budget', startLine: 'start_line', endLine: 'end_line', maxTokens: 'max_tokens' };
+const SNAKE = { minRelevance: 'min_relevance', maxPerSource: 'max_per_source', topK: 'top_k', contextBudget: 'context_budget', startLine: 'start_line', endLine: 'end_line', maxTokens: 'max_tokens' };
 
 async function collectionCall(method, o) {
   const args = { ...config };
@@ -228,14 +245,33 @@ async function collectionCall(method, o) {
   return native.callAsync(method, { options: args });
 }
 
+const isPlainObject = (v) => v !== null && typeof v === 'object' &&
+  (Object.getPrototypeOf(v) === null || Object.getPrototypeOf(Object.getPrototypeOf(v)) === null);
+
+/**
+ * Metadata as LangChain's splitters and loaders write it: a nested object becomes
+ * dotted names (loc.lines.from), and null and undefined values are left out.
+ */
+function flatten(md, prefix = '', out = {}, depth = 0) {
+  if (!isPlainObject(md)) return md;
+  if (depth > 8) throw new InvalidArgumentError(`metadata '${prefix.slice(0, -1)}' is nested too deeply`);
+  for (const [k, v] of Object.entries(md)) {
+    if (v === null || v === undefined) continue;
+    if (isPlainObject(v)) flatten(v, `${prefix}${k}.`, out, depth + 1);
+    else if (Object.hasOwn(out, prefix + k)) throw new InvalidArgumentError(`metadata '${prefix}${k}' is given twice`);
+    else out[prefix + k] = v;
+  }
+  return out;
+}
+
 async function index(o) {
   const a = options('index', o, ['collection', 'path', 'documents', 'metadata']);
-  if (a.metadata !== undefined) a.metadata = attrs(a.metadata) || undefined;
+  if (a.metadata !== undefined) a.metadata = attrs(flatten(a.metadata)) || undefined;
   if (a.documents !== undefined) {
     a.documents = Array.from(a.documents, (d, i) => {
       const doc = options(`index documents[${i}]`, d, ['id', 'text', 'metadata']);
       const out = { id: text('id', doc.id), text: text('text', doc.text) };
-      const md = attrs(doc.metadata);
+      const md = attrs(flatten(doc.metadata));
       if (md) out.metadata = md;
       return out;
     });
@@ -244,10 +280,12 @@ async function index(o) {
 }
 
 async function search(o) {
-  const a = options('search', o, ['collection', 'query', 'mode', 'topK', 'filters', 'contextBudget']);
+  const a = options('search', o, ['collection', 'query', 'mode', 'topK', 'filters', 'contextBudget', 'minRelevance', 'maxPerSource']);
   text('query', a.query);
   if (a.topK !== undefined) positiveInt('topK', a.topK);
   if (a.contextBudget !== undefined) positiveInt('contextBudget', a.contextBudget);
+  if (a.minRelevance !== undefined && !Number.isFinite(a.minRelevance)) throw new InvalidArgumentError('minRelevance must be a number');
+  if (a.maxPerSource !== undefined && !Number.isSafeInteger(a.maxPerSource)) throw new InvalidArgumentError('maxPerSource must be an integer');
   const r = await collectionCall('collection_search', a);
   r.sources = r.sources.map(({ start_line: startLine, end_line: endLine, ...s }) => ({ ...s, startLine, endLine }));
   return r;
@@ -262,7 +300,10 @@ async function read(o) {
 }
 
 async function remove(o) {
-  return collectionCall('collection_remove', options('remove', o, ['collection', 'path', 'id']));
+  const { file, ...a } = options('remove', o, ['collection', 'path', 'file', 'id']);
+  if (file !== undefined && a.path !== undefined) throw new InvalidArgumentError('remove() takes path or file, not both');
+  if (file !== undefined) a.path = file; // the name read() uses
+  return collectionCall('collection_remove', a);
 }
 
 /** Close every collection opened by the functions above. */

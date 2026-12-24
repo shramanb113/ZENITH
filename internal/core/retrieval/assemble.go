@@ -16,6 +16,8 @@ type Hit struct {
 	Text   string         // the passage to put in the prompt
 	Source string         // human-readable origin (file name, URL); optional
 	Score  float64        // retrieval score; informational
+	// Relevance is how likely the passage answers the query, 0 to 1.
+	Relevance float64
 	Attrs  map[string]any // metadata carried through to the citation
 }
 
@@ -34,6 +36,10 @@ type Citation struct {
 	ID     string
 	Source string
 	Attrs  map[string]any
+	// Relevance is how likely the passage answers the query, 0 to 1. It is
+	// comparable across queries, unlike the rank order. 0 when the caller
+	// turned both relevance bars off.
+	Relevance float64
 }
 
 // Context is the assembled prompt material.
@@ -96,7 +102,7 @@ func Assemble(hits []Hit, b Budget) Context {
 		}
 		sb.WriteString(piece)
 		out.Tokens += cost
-		out.Citations = append(out.Citations, Citation{N: n, ID: h.ID, Source: h.Source, Attrs: h.Attrs})
+		out.Citations = append(out.Citations, Citation{N: n, ID: h.ID, Source: h.Source, Attrs: h.Attrs, Relevance: h.Relevance})
 	}
 	out.Text = sb.String()
 	return out

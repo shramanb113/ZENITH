@@ -74,7 +74,7 @@ func (f dbFileIndexer) Index(ctx context.Context, docID, filePath string) (int, 
 		return 0, errors.Unwrap(err)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("index %s: %w", filepath.Base(filePath), err)
+		return 0, err // the summary names the file
 	}
 	// An earlier release stored a text file as one document under its path.
 	if _, found, _ := f.db.Get(docID); found {

@@ -82,15 +82,17 @@ On Linux/macOS: `sudo apt install gcc` / `xcode-select --install`. If no C compi
 
 ### Install
 
-Download a prebuilt archive (below), or build from a clone, which needs Go and a C compiler:
+Take a prebuilt binary (below), or build from a clone:
 
 ```bash
 git clone https://github.com/shramanb113/ZENITH && cd ZENITH
-go run scripts/download_assets.go   # the model and ONNX Runtime
-CGO_ENABLED=1 go build ./cmd/zenith
+go run scripts/download_assets.go        # the built-in model; needs a C compiler to build
+go install ./cmd/zenith
+# or, without a C compiler and without the model:
+CGO_ENABLED=0 go install ./cmd/zenith    # keyword search, or meaning search through Ollama or an API
 ```
 
-The model is then part of the binary. `go install` cannot build it, because the model files are not part of the Go module. Without a compiler, `CGO_ENABLED=0 go install github.com/shramanb113/ZENITH/cmd/zenith@latest` gives the keyword-only build.
+From the first release after 0.2.0, `go install github.com/shramanb113/ZENITH/cmd/zenith@latest` works too. A build from the Go module does not carry the model: fetch it once with `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest` (it goes into `~/.zenith`).
 
 **Prebuilt binaries.** Each version tag publishes archives with checksums (built by `.github/workflows/release.yml`) so you need no Go toolchain and no C compiler:
 
@@ -108,7 +110,7 @@ zenith install        # copy this binary to a per-user dir and put it on PATH (s
 zenith doctor         # diagnose PATH / data dir / auto-start / embedder problems, with the fix for each
 ```
 
-`zenith install` uses `%LOCALAPPDATA%Programszenith` on Windows and `~/.local/bin` on Linux/macOS (a marked, removable block is added to your shell rc). Add `--autostart` to also register the login watcher, `--dir` to pick another location, `--no-path` to leave PATH alone. Open a new terminal afterwards.
+`zenith install` uses `%LOCALAPPDATA%\Programs\zenith` on Windows and `~/.local/bin` on Linux/macOS (a marked, removable block is added to your shell rc). Add `--autostart` to also register the login watcher, `--dir` to pick another location, `--no-path` to leave PATH alone. Open a new terminal afterwards.
 
 ### Uninstall
 
@@ -182,6 +184,8 @@ CGO_ENABLED=0 go get github.com/shramanb113/ZENITH/pkg/zenith   # keyword only
 # With the built-in model: clone the repository, run `go run scripts/download_assets.go`,
 # and point your go.mod at the clone with a `replace` directive.
 ```
+
+Build your program with `CGO_ENABLED=0`: the model files are not part of the Go module, so a CGo build of it fails. Search is then keyword-only unless you pass `zenith.WithOllama` or `zenith.WithAPIEmbedder`. For the built-in model, use a clone with the model downloaded and point your `go.mod` at it with `replace github.com/shramanb113/ZENITH => ../ZENITH`.
 
 ### Usage
 
@@ -438,6 +442,8 @@ zenith index --embedder ollama ~/Documents
 zenith index --db my-index.db ~/Projects
 ```
 
+`index` and `watch` leave out hidden files and folders (those starting with a dot, which often hold credentials) and `node_modules`, `vendor`, `venv` and `__pycache__`. The folder you name is read even if it is hidden. `.gitignore` is not read, and `dist` or `target` are indexed.
+
 **Flags:**
 ```
 --db           string   Index database file             (default: ~/.zenith/zenith.db)
@@ -577,7 +583,7 @@ Versions before 0.2 kept documents in a Pebble journal. Opening an index with `-
 zenith serve            # start gRPC server (127.0.0.1:8080; --bind 0.0.0.0 + --key to expose)
 zenith serve --port 9090
 zenith version          # print version
-zenith update           # update to latest release
+zenith update           # check for a newer release and where to get it
 zenith install          # put this binary on your PATH
 zenith doctor           # diagnose install problems (--json for a shareable report)
 zenith uninstall        # remove binary/PATH/auto-start (index kept; --purge deletes it)
@@ -646,7 +652,7 @@ Every document mutation (`index`, `watch`, `serve`, `txn add/remove`) is written
 | Persistent watchlist | Active | `~/.zenith/watchlist.json` |
 | Boot auto-start (Windows/Linux/macOS) | Active | |
 | Text, Markdown, Go, HTML extractors | Active | |
-| PDF extraction | Active | Pure Go via `ledongthuc/pdf` |
+| PDF extraction | Active | Pure Go via a fork of `ledongthuc/pdf` (`internal/thirdparty/pdf`) |
 | Image indexing (filename + OCR) | Active | OCR opt-in: build with `-tags ocr` + `CGO_ENABLED=1` against libtesseract; falls back to filename-only otherwise |
 | In-memory mode (`:memory:`) | Active | Library — zero-cleanup testing |
 | Persistent multi-tenant collections (HTTP) | Active | per-collection keys + quotas; see "HTTP server" |
@@ -719,6 +725,8 @@ interface. When a key is set, every RPC must carry it as gRPC metadata under `x-
 it automatically when `ZENITH_KEY` is set in its own environment. **Breaking change:** `--http
 :7700` now also binds `127.0.0.1` by default — pass `--bind 0.0.0.0` to reach it from outside
 the host, same as the gRPC port.
+
+Without `--key` on a loopback address, the HTTP server also answers only requests whose `Host` (and `Origin`, when a browser sends one) is this machine, so that a web page you visit cannot reach it. To put it behind a proxy or call it by another name, set a key.
 
 ---
 
@@ -982,13 +990,13 @@ Every component has a clear boundary and a reason to exist. See [design/DECISION
 ## For AI agents (Claude Code, Cursor, Codex)
 
 ```bash
-npm install -g @zenith-search/mcp
+go install ./cmd/zenith-mcp    # in the clone, see Install above; releases also ship zenith-mcp
 zenith-mcp install            # registers ZENITH with Claude Code, Cursor and Codex
 ```
 
-Without npm, take a `zenith-mcp_...` archive from the [releases page](https://github.com/shramanb113/ZENITH/releases), or build from a clone as above with `./cmd/zenith-mcp`.
+Several agents may run at once on the same `--collections-dir`: each lets a collection go about a second after using it, and a call that finds it held waits up to 30 seconds.
 
-`zenith-mcp install --client cursor --global` targets one client or the user-wide config. Your agent then has `upsert_document`, `delete_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `read_document`, `get_document`, `list_collections` and, with `--allow-dir`, `index_folder`.
+`zenith-mcp install --client cursor --global` targets one client or the user-wide config. Install also adds a short marked note on when to use ZENITH to `CLAUDE.md` (Claude Code) or `AGENTS.md` (Cursor, Codex); `--no-instructions` skips it, and deleting the block removes it. Your agent then has `upsert_document`, `delete_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `read_document`, `get_document`, `list_collections` and, with `--allow-dir`, `index_folder`.
 
 | Flag (`zenith-mcp` and `zenith-mcp install`) | Meaning |
 |---|---|
@@ -1023,6 +1031,35 @@ MIT
 `zenith serve --http :7700` serves ZENITH over HTTP/JSON, so services that are not written in Go
 can use its hybrid matching without gRPC code generation.
 
+It also answers the collection calls of the Chroma REST API, v1 and v2: see "Chroma clients".
+
+### Chroma clients
+
+Collections are also reachable through Chroma's API, checked with the `chromadb` 3.5.0 JavaScript client:
+create, get, list and delete a collection, then `add`, `upsert`, `get`, `query`, `delete` and `count`.
+There is one tenant (`default_tenant`) and one database (`default_database`), a collection's id is its name,
+names are lowercase, and with `--key` the client sends it as the `x-chroma-token` header.
+
+ZENITH embeds text itself. The embeddings a client sends beside documents are ignored, but Chroma's
+JavaScript client embeds a query itself and sends only the vector. Give the collection this embedding
+function, which puts the text into the vector for ZENITH to read back:
+
+```js
+import { ChromaClient } from "chromadb";
+
+const enc = new TextEncoder();
+const zenith = { generate: async (texts) => texts.map((t) => [...enc.encode("zenith:" + t)]) };
+
+const client = new ChromaClient({ host: "127.0.0.1", port: 7700 });
+const docs = await client.getOrCreateCollection({ name: "docs", embeddingFunction: zenith });
+await docs.add({ ids: ["a"], documents: ["The refund window is thirty days."] });
+await docs.query({ queryTexts: ["how long do refunds take"], nResults: 3 });
+```
+
+A real embedding sent to `query` is refused. A client that can send `query_texts` needs no embedding function.
+Not supported: `whereDocument`, `ids` on `query`, stored collection metadata or configuration, and returning
+embeddings. `distances` are `1 - score`, a ranking aid and not a vector distance. `add` of an existing id replaces it.
+
 ### Ephemeral namespaces (/v1/ns/*)
 
 The `/v1/ns/*` routes are a per-request namespace mode for classify-and-discard workloads: each
@@ -1038,6 +1075,7 @@ Hinglish/Devanagari text has not been benchmarked yet (ROADMAP Deferred backlog 
 | `GET /healthz` | version, embedding model id (e.g. `gte-small`, `deterministic` or `none`), synonyms hash |
 | `PUT /v1/ns/{ns}/docs` | build (or replace) a namespace from `{"docs":[{"id","text"}]}` |
 | `POST /v1/ns/{ns}/search` | many queries at once with `explain`: raw BM25, cosine, and per-term exact / synonym / fuzzy hits with character spans; optional `"filter"` restricts to matching attrs — see "Metadata filtering" |
+| `GET /v1/ns/{ns}/suggest`, `GET /v1/ns/{ns}/facets` | completions and attribute counts for a namespace |
 | `DELETE /v1/ns/{ns}` | drop a namespace (idle namespaces also expire after 10 min; max 200, LRU) |
 
 Flags:
@@ -1046,6 +1084,28 @@ Flags:
 
 Request bodies are capped at 1 MB, and the sidecar never logs document or query text. Explain signals are
 absolute. The fused `Score` is relative to the result set, so never threshold on it.
+
+The native routes are described in [openapi.json](openapi.json), for generating a client.
+
+### Browsers (CORS)
+
+No web page may call the server unless you name its origin, and then only a server with a key:
+
+```bash
+zenith serve --http :7700 --key "$ZENITH_KEY" --cors-origin https://app.example.com
+```
+
+The flag repeats; there is no wildcard. A page still has to send the key, so anyone who can open that
+page can read it: give a browser a collection's own key, never the admin key.
+
+### Queries and filters over HTTP
+
+Both search routes take `{"queries":[{"id","text"}]}`, answering `{"results":{id: ...}}`, or one
+`{"query":"..."}`, answering that query's `{"query_terms","hits"}` itself.
+
+A `"filter"` on search and retrieve is either the simple form the SDKs use, where every field must
+match, `{"tenant":"acme","lang":["en","hi"],"year":{"gte":2020},"status":{"not":"draft"},"owner":{"exists":true}}`,
+or the operator form under "Metadata filtering", told apart by its `"op"` key.
 
 ### Persistent collections (/v1/collections/*)
 
@@ -1073,8 +1133,10 @@ for a collection that doesn't exist, so a non-admin caller can never probe which
 | `PUT /v1/collections/{id}/docs` | admin or collection | upsert `{"docs":[{"id","text","attrs"}]}` (1..1000 by default); never replaces the collection, unlike ephemeral `PUT` |
 | `GET /v1/collections/{id}/docs/{doc}` | admin or collection | fetch one document's original text |
 | `DELETE /v1/collections/{id}/docs/{doc}` | admin or collection | delete one document |
-| `POST /v1/collections/{id}/search` | admin or collection | same request/response shape as ephemeral search, with `"filter"` support |
-| `POST /v1/collections/{id}/retrieve` | admin or collection | `{"query","max_tokens","diversity","min_relevance","max_per_source","filter"}` → `{"context","citations","tokens","truncated"}`: passages for a prompt. `min_relevance` omitted keeps passages whose relevance is at least 0.3 of the best one, and returns nothing when the best is below 0.05; a positive value replaces that with an absolute bar, `-1` keeps every candidate. `max_per_source` caps the passages cited from one document; omitted means 1, negative is no limit |
+| `POST /v1/collections/{id}/search` | admin or collection | same request/response shape as ephemeral search, with `"filter"` support; each hit also has `"text"`, the passage that matched |
+| `POST /v1/collections/{id}/retrieve` | admin or collection | `{"query","max_tokens","diversity","min_relevance","max_per_source","filter"}` → `{"context","citations","tokens","truncated"}`: passages for a prompt. Each citation is `{"n","id","source","text","relevance","start_line","end_line","page","attrs"}`; lines and page are null where the passage has none. Use `text` rather than cutting up `context`, which a document containing `[2]` can mislead. `min_relevance` omitted keeps passages whose relevance is at least 0.3 of the best one, and returns nothing when the best is below 0.05; a positive value replaces that with an absolute bar, `-1` keeps every candidate. `max_per_source` caps the passages cited from one document; omitted means 1, negative is no limit |
+| `POST /v1/collections/{id}/ingest` | admin or collection | add an uploaded PDF or image (multipart field `file`) |
+| `GET /v1/collections/{id}/suggest`, `GET /v1/collections/{id}/facets` | admin or collection | completions and attribute counts |
 | `GET /v1/collections/{id}/stats` | admin or collection | `Info` plus a live `disk_bytes`/`wal_bytes` walk |
 
 Defaults: 1000 collections, 1,000,000 documents and 8 MiB request body per collection, 1000 docs

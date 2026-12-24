@@ -450,9 +450,9 @@ func (e *Engine) EmbedQueryStrict(ctx context.Context, query string) ([]float32,
 	return v, nil
 }
 
-// docEmbedBatch is the ONNX inference sweet spot measured on 12-thread
-// consumer hardware: batch 128 hit an int8 GEMM cliff (12× slower per doc)
-// and concurrent sessions oversubscribed the cores (5× slower).
+// docEmbedBatch is how many documents go to the embedder in one call. The
+// bundled model embeds them one by one, several at once (see
+// localembedder.Embedder.EmbedBatch); a remote model batches them itself.
 const docEmbedBatch = 64
 
 // AddBatch indexes all documents. Like Add it leaves the FST to the next reader

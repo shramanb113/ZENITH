@@ -67,7 +67,7 @@ func NewCLIPByID(id, modelsDir string) (*CLIPEmbedder, error) {
 		return nil, fmt.Errorf("localembedder: clip tokenizer: %w", err)
 	}
 
-	libPath, err := extractToTemp(ortLibBytes, ortLibFilename)
+	libPath, err := ortLibPath()
 	if err != nil {
 		return nil, fmt.Errorf("localembedder: extract ort lib: %w", err)
 	}

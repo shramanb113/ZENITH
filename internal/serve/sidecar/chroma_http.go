@@ -5,15 +5,11 @@ package sidecar
 // collection and a ZENITH collection are literally the same object here —
 // creating one through either route family makes it visible through both.
 //
-// This targets Chroma's legacy v1 wire protocol (POST/GET
-// /api/v1/collections, .../add, .../upsert, .../get, .../query,
-// .../delete, .../count, plus /api/v1/heartbeat and /api/v1/version for
-// client-side connectivity checks), the shape named in the original task
-// and still what a lot of deployed LangChain/LlamaIndex Chroma integrations
-// speak. It is NOT the newer v2 protocol (tenant/database-scoped paths,
-// /api/v2/auth/identity, /api/v2/pre-flight-checks) that chromadb's Python
-// client defaults to from v0.5 onward — a client pinned to v2 needs a
-// different base path or an older client version to reach these routes.
+// It speaks both Chroma's v1 protocol (/api/v1/collections/{name}/...) and
+// the v2 one current clients use (/api/v2/tenants/{t}/databases/{d}/
+// collections/{id}/...), checked against the chromadb 3.5.0 JavaScript
+// client. There is one tenant, one database, and a collection's id is its
+// name. The v2 routes are in chroma_v2.go.
 //
 // What's implemented: collection create/get/list/delete (with
 // get_or_create), add/upsert (always upsert semantics — see below), get
@@ -22,27 +18,23 @@ package sidecar
 // and/or where), count, heartbeat, version.
 //
 // What's deliberately left out, and why:
-//   - query_embeddings / add-with-only-embeddings (no documents): ZENITH
-//     embeds server-side from text through its own model; it has no public
-//     API to index or search against a caller-supplied raw vector. A
-//     request that omits `documents` on add, or omits `query_texts` on
-//     query, gets a clear 400 explaining this rather than silently
-//     misbehaving.
-//   - get by `where` with no `ids`: there is no "list every document
-//     matching a filter" call in internal/serve/collections.Manager (only
-//     "search by text, filtered"), so an id-less get is rejected with a
-//     clear 400 rather than approximated.
+//   - real embeddings: ZENITH embeds server-side from text and has no API to
+//     index or search a caller-supplied vector. Embeddings sent beside
+//     documents are ignored. A query needs its text: either `query_texts`, or
+//     (for clients that only ever send vectors, as chromadb's does) vectors
+//     holding the bytes of "zenith:" followed by the UTF-8 text; see
+//     textFromVector. Anything else is a clear 400.
 //   - add vs. upsert: real Chroma's /add fails on a duplicate id; ZENITH's
 //     Manager.Upsert always replaces. Both routes here just upsert — a
 //     second /add with the same id succeeds instead of erroring.
-//   - whereDocument (full-text filter on document content) and $contains/
-//     $not_contains operators: not translated; only metadata `where`
-//     clauses are.
+//   - whereDocument (full-text filter on document content), $contains/
+//     $not_contains, and `ids` on query: refused.
 //   - $gt/$lt are implemented as inclusive (same as $gte/$lte) because
 //     zenith.Range has no exclusive-bound form.
 //   - embeddings are never returned by get/query (ZENITH's public API has
 //     no accessor for the stored vector, only for text and attrs); the
 //     field is always null, even if explicitly included.
+//   - collection metadata and configuration: accepted, not stored.
 //   - multi-tenancy/auth: one shared token (X-Chroma-Token, checked against
 //     Config.Key) across every collection, not Config.Collections' real
 //     per-collection keys — Chroma's own wire protocol has no per-collection
@@ -50,12 +42,14 @@ package sidecar
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shramanb113/ZENITH/internal/serve/collections"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
@@ -81,10 +75,13 @@ func (s *Server) registerChroma(mux *http.ServeMux) {
 	route(mux, "POST /api/v1/collections/{name}/get", s.chromaGuard(s.chromaGet))
 	route(mux, "POST /api/v1/collections/{name}/query", s.chromaGuard(s.chromaQuery))
 	route(mux, "POST /api/v1/collections/{name}/delete", s.chromaGuard(s.chromaDelete))
+
+	s.registerChromaV2(mux)
 }
 
 func writeChromaErr(w http.ResponseWriter, code int, msg string) {
-	writeJSON(w, code, map[string]string{"error": msg})
+	// The v2 client reads "message", v1 clients "error".
+	writeJSON(w, code, map[string]string{"error": msg, "message": msg})
 }
 
 // chromaGuard checks the single shared token (if Config.Key is set) and
@@ -92,7 +89,7 @@ func writeChromaErr(w http.ResponseWriter, code int, msg string) {
 // Chroma's wire protocol carries no such credential.
 func (s *Server) chromaGuard(h http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.Key != "" && r.Header.Get("X-Chroma-Token") != s.cfg.Key {
+		if s.cfg.Key != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Chroma-Token")), []byte(s.cfg.Key)) != 1 {
 			writeChromaErr(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
@@ -130,21 +127,29 @@ func toChromaCollection(info collections.Info) chromaCollection {
 }
 
 func (s *Server) chromaCreateCollection(w http.ResponseWriter, r *http.Request) {
+	if c, ok := s.chromaCreate(w, r); ok {
+		writeJSON(w, http.StatusOK, c)
+	}
+}
+
+// chromaCreate creates (or, with get_or_create, finds) the requested
+// collection; on failure it has written the answer and returns false.
+func (s *Server) chromaCreate(w http.ResponseWriter, r *http.Request) (none chromaCollection, _ bool) {
 	var req struct {
 		Name        string         `json:"name"`
 		Metadata    map[string]any `json:"metadata"`
 		GetOrCreate bool           `json:"get_or_create"`
 	}
 	if !decodeCol(w, r, &req) {
-		return
+		return none, false
 	}
 	if req.Name == "" {
 		writeChromaErr(w, http.StatusBadRequest, "name is required")
-		return
+		return none, false
 	}
 	if !collections.ValidID(req.Name) {
 		writeChromaErr(w, http.StatusBadRequest, "invalid collection name: must match ZENITH collection id rules (lowercase alphanumeric, '_', '-')")
-		return
+		return none, false
 	}
 	info, _, err := s.cfg.Collections.Create(req.Name, collections.CreateOptions{})
 	if err != nil {
@@ -153,10 +158,10 @@ func (s *Server) chromaCreateCollection(w http.ResponseWriter, r *http.Request) 
 		}
 		if err != nil {
 			s.chromaErr(w, err)
-			return
+			return none, false
 		}
 	}
-	writeJSON(w, http.StatusOK, toChromaCollection(info))
+	return toChromaCollection(info), true
 }
 
 func (s *Server) chromaListCollections(w http.ResponseWriter, _ *http.Request) {
@@ -281,11 +286,12 @@ func (s *Server) chromaAdd(w http.ResponseWriter, r *http.Request) {
 }
 
 type chromaGetRequest struct {
-	IDs     []string       `json:"ids"`
-	Where   map[string]any `json:"where"`
-	Limit   int            `json:"limit"`
-	Offset  int            `json:"offset"`
-	Include []string       `json:"include"`
+	IDs           []string       `json:"ids"`
+	Where         map[string]any `json:"where"`
+	WhereDocument map[string]any `json:"where_document"`
+	Limit         int            `json:"limit"`
+	Offset        int            `json:"offset"`
+	Include       []string       `json:"include"`
 }
 
 type chromaGetResponse struct {
@@ -293,6 +299,7 @@ type chromaGetResponse struct {
 	Embeddings any              `json:"embeddings"`
 	Documents  []*string        `json:"documents,omitempty"`
 	Metadatas  []map[string]any `json:"metadatas,omitempty"`
+	Include    []string         `json:"include"`
 }
 
 func (s *Server) chromaGet(w http.ResponseWriter, r *http.Request) {
@@ -301,10 +308,8 @@ func (s *Server) chromaGet(w http.ResponseWriter, r *http.Request) {
 	if !decodeCol(w, r, &req) {
 		return
 	}
-	if len(req.IDs) == 0 {
-		writeChromaErr(w, http.StatusBadRequest,
-			"this shim requires \"ids\": getting every document matching \"where\" with no ids is not supported "+
-				"(ZENITH's collections API has no id-less document scan — use query instead)")
+	if len(req.WhereDocument) > 0 {
+		writeChromaErr(w, http.StatusBadRequest, "where_document is not supported")
 		return
 	}
 	include := req.Include
@@ -322,40 +327,18 @@ func (s *Server) chromaGet(w http.ResponseWriter, r *http.Request) {
 		}
 		filter = &f
 	}
+	ids, err := s.chromaMatching(r.Context(), name, req.IDs, filter, req.Offset, req.Limit)
+	if err != nil {
+		s.chromaErr(w, err)
+		return
+	}
 
-	resp := chromaGetResponse{Embeddings: nil}
-	off := req.Offset
-	for _, id := range req.IDs {
-		if off > 0 {
-			off--
-			continue
-		}
-		if req.Limit > 0 && len(resp.IDs) >= req.Limit {
-			break
-		}
-		text, err := s.cfg.Collections.GetDoc(r.Context(), name, id)
-		if err != nil {
-			if errors.Is(err, collections.ErrDocNotFound) {
-				continue // Chroma's get silently skips missing ids
-			}
-			s.chromaErr(w, err)
-			return
-		}
-		var attrs zenith.Attrs
-		if filter != nil || wantMeta {
-			attrs, err = s.cfg.Collections.GetDocAttrs(r.Context(), name, id)
-			if err != nil {
-				s.chromaErr(w, err)
-				return
-			}
-		}
-		if filter != nil && !filter.Matches(attrs) {
-			continue
-		}
+	resp := chromaGetResponse{IDs: []string{}, Include: include}
+	for _, id := range ids {
+		text, attrs := s.fetchDocForQuery(r.Context(), name, id)
 		resp.IDs = append(resp.IDs, id)
 		if wantDocs {
-			t := text
-			resp.Documents = append(resp.Documents, &t)
+			resp.Documents = append(resp.Documents, &text)
 		}
 		if wantMeta {
 			resp.Metadatas = append(resp.Metadatas, map[string]any(attrs))
@@ -364,11 +347,53 @@ func (s *Server) chromaGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// chromaMatching lists the documents a get or delete is about: those of ids
+// (all of the collection's when there are none) that exist and pass filter,
+// after skipping offset of them and no more than limit (0: no limit).
+func (s *Server) chromaMatching(ctx context.Context, name string, ids []string, filter *zenith.Filter, offset, limit int) ([]string, error) {
+	out := []string{}
+	err := s.cfg.Collections.With(ctx, name, func(db *zenith.DB) error {
+		if len(ids) == 0 {
+			ids = db.IDs("")
+		}
+		for _, id := range ids {
+			if limit > 0 && len(out) >= limit {
+				break
+			}
+			_, found, err := db.Get(id)
+			if err != nil {
+				return err
+			}
+			if !found {
+				continue // Chroma silently skips missing ids
+			}
+			if filter != nil {
+				attrs, err := db.GetAttrs(id)
+				if err != nil {
+					return err
+				}
+				if !filter.Matches(attrs) {
+					continue
+				}
+			}
+			if offset > 0 {
+				offset--
+				continue
+			}
+			out = append(out, id)
+		}
+		return nil
+	})
+	return out, err
+}
+
 type chromaQueryRequest struct {
 	QueryEmbeddings [][]float32    `json:"query_embeddings"`
 	QueryTexts      []string       `json:"query_texts"`
 	NResults        int            `json:"n_results"`
 	Where           map[string]any `json:"where"`
+	WhereDocument   map[string]any `json:"where_document"`
+	IDs             []string       `json:"ids"`
 	Include         []string       `json:"include"`
 }
 
@@ -378,6 +403,7 @@ type chromaQueryResponse struct {
 	Documents  [][]*string        `json:"documents,omitempty"`
 	Metadatas  [][]map[string]any `json:"metadatas,omitempty"`
 	Distances  [][]float64        `json:"distances,omitempty"`
+	Include    []string           `json:"include"`
 }
 
 func (s *Server) chromaQuery(w http.ResponseWriter, r *http.Request) {
@@ -386,15 +412,26 @@ func (s *Server) chromaQuery(w http.ResponseWriter, r *http.Request) {
 	if !decodeCol(w, r, &req) {
 		return
 	}
+	if len(req.IDs) > 0 || len(req.WhereDocument) > 0 {
+		writeChromaErr(w, http.StatusBadRequest, "ids and where_document are not supported on query")
+		return
+	}
 	if len(req.QueryTexts) == 0 {
-		if len(req.QueryEmbeddings) > 0 {
-			writeChromaErr(w, http.StatusBadRequest,
-				"this shim requires \"query_texts\": ZENITH searches by text through its own embedder and has no API to "+
-					"search against a caller-supplied raw query_embeddings vector")
+		for _, v := range req.QueryEmbeddings {
+			text, ok := textFromVector(v)
+			if !ok {
+				writeChromaErr(w, http.StatusBadRequest,
+					"this shim requires \"query_texts\": ZENITH searches by text through its own embedder and cannot "+
+						"search a raw query_embeddings vector. With chromadb, give the collection the embedding function "+
+						"under \"Chroma clients\" in reference/REFERENCE.md")
+				return
+			}
+			req.QueryTexts = append(req.QueryTexts, text)
+		}
+		if len(req.QueryTexts) == 0 {
+			writeChromaErr(w, http.StatusBadRequest, "query_texts is required")
 			return
 		}
-		writeChromaErr(w, http.StatusBadRequest, "query_texts is required")
-		return
 	}
 	n := req.NResults
 	if n <= 0 {
@@ -418,7 +455,7 @@ func (s *Server) chromaQuery(w http.ResponseWriter, r *http.Request) {
 		opts = append(opts, zenith.WithFilter(f))
 	}
 
-	resp := chromaQueryResponse{Embeddings: nil}
+	resp := chromaQueryResponse{IDs: [][]string{}, Include: include}
 	for _, qt := range req.QueryTexts {
 		results, err := s.cfg.Collections.Search(r.Context(), name, qt, opts...)
 		if err != nil {
@@ -458,6 +495,24 @@ func (s *Server) chromaQuery(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// vectorTextMark starts a vector that carries a query's text (see textFromVector).
+const vectorTextMark = "zenith:"
+
+// textFromVector reads the text out of a vector whose numbers are the bytes of
+// "zenith:" and the text in UTF-8: how a Chroma client that embeds queries
+// itself, and sends only vectors, can still hand ZENITH the question.
+func textFromVector(v []float32) (string, bool) {
+	b := make([]byte, len(v))
+	for i, x := range v {
+		if x < 0 || x > 255 || x != float32(byte(x)) {
+			return "", false
+		}
+		b[i] = byte(x)
+	}
+	text, ok := strings.CutPrefix(string(b), vectorTextMark)
+	return text, ok && utf8.ValidString(text) && strings.TrimSpace(text) != ""
+}
+
 // fetchDocForQuery best-efforts a doc's text/attrs for a query result; a
 // failure (e.g. the document was deleted a moment ago) degrades to empty
 // values instead of failing the whole query response.
@@ -468,56 +523,57 @@ func (s *Server) fetchDocForQuery(ctx context.Context, collectionID, docID strin
 }
 
 type chromaDeleteRequest struct {
-	IDs   []string       `json:"ids"`
-	Where map[string]any `json:"where"`
+	IDs           []string       `json:"ids"`
+	Where         map[string]any `json:"where"`
+	WhereDocument map[string]any `json:"where_document"`
+	Limit         int            `json:"limit"`
 }
 
 func (s *Server) chromaDelete(w http.ResponseWriter, r *http.Request) {
+	if deleted, ok := s.chromaDeleteMatching(w, r); ok {
+		writeJSON(w, http.StatusOK, deleted)
+	}
+}
+
+// chromaDeleteMatching deletes what the request names and returns the ids it
+// removed; on failure it has written the answer and returns false.
+func (s *Server) chromaDeleteMatching(w http.ResponseWriter, r *http.Request) ([]string, bool) {
 	name := r.PathValue("name")
 	var req chromaDeleteRequest
 	if !decodeCol(w, r, &req) {
-		return
+		return nil, false
 	}
-	if len(req.IDs) == 0 {
-		writeChromaErr(w, http.StatusBadRequest,
-			"this shim requires \"ids\": deleting by \"where\" alone with no ids is not supported")
-		return
+	// An empty request must not mean "everything".
+	if len(req.WhereDocument) > 0 || len(req.IDs) == 0 && len(req.Where) == 0 {
+		writeChromaErr(w, http.StatusBadRequest, "delete needs \"ids\" or \"where\"; where_document is not supported")
+		return nil, false
 	}
 	var filter *zenith.Filter
 	if len(req.Where) > 0 {
 		f, err := chromaWhereToFilter(req.Where)
 		if err != nil {
 			writeChromaErr(w, http.StatusBadRequest, err.Error())
-			return
+			return nil, false
 		}
 		filter = &f
 	}
-
-	deleted := make([]string, 0, len(req.IDs))
-	for _, id := range req.IDs {
-		if filter != nil {
-			attrs, err := s.cfg.Collections.GetDocAttrs(r.Context(), name, id)
-			if err != nil {
-				if errors.Is(err, collections.ErrDocNotFound) {
-					continue
-				}
-				s.chromaErr(w, err)
-				return
-			}
-			if !filter.Matches(attrs) {
-				continue
-			}
-		}
+	ids, err := s.chromaMatching(r.Context(), name, req.IDs, filter, 0, req.Limit)
+	if err != nil {
+		s.chromaErr(w, err)
+		return nil, false
+	}
+	deleted := make([]string, 0, len(ids))
+	for _, id := range ids {
 		if err := s.cfg.Collections.DeleteDoc(r.Context(), name, id); err != nil {
 			if errors.Is(err, collections.ErrDocNotFound) {
 				continue
 			}
 			s.chromaErr(w, err)
-			return
+			return nil, false
 		}
 		deleted = append(deleted, id)
 	}
-	writeJSON(w, http.StatusOK, deleted)
+	return deleted, true
 }
 
 func chromaIncludes(include []string) (docs, meta bool) {

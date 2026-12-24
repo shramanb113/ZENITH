@@ -37,6 +37,11 @@ type Config struct {
 	DefaultMaxBody int64           // default 8 << 20 (8 MiB)
 	MaxOpen        int             // default 64
 	IdleClose      time.Duration   // default 10 * time.Minute
+	// Shared says other processes may use Root too: a collection is then let go
+	// soon after use, a locked one is waited for, and what others created,
+	// changed or deleted is picked up.
+	Shared   bool
+	LockWait time.Duration // how long a Shared manager waits; default 30s
 	Now            func() time.Time
 	Log            *slog.Logger
 	// QueryCacheRedisAddr, when set, enables a shared Redis L2 query-result
@@ -104,8 +109,9 @@ type entry struct {
 	life    sync.RWMutex
 	db      *zenith.DB // nil when closed; guarded by life
 	deleted bool       // guarded by life
-	writeMu sync.Mutex
-	meta    Meta // guarded by writeMu
+	writeMu sync.Mutex // serialises writes; held while a document is embedded
+	metaMu  sync.Mutex // held briefly, so reading meta never waits for a write
+	meta    Meta       // guarded by metaMu; writers change it through setMeta
 
 	lastUsed time.Time     // guarded by Manager.mu
 	elem     *list.Element // guarded by Manager.mu; nil when not in openLRU
@@ -158,6 +164,9 @@ func New(cfg Config) (*Manager, error) {
 	}
 	if cfg.IdleClose <= 0 {
 		cfg.IdleClose = 10 * time.Minute
+	}
+	if cfg.LockWait <= 0 {
+		cfg.LockWait = 30 * time.Second
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -285,18 +294,12 @@ func (m *Manager) openOpts(id string) []zenith.Option {
 const layoutSample = 1000
 
 func (m *Manager) acquire(id string) (*entry, error) {
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return nil, ErrShuttingDown
-	}
-	e, ok := m.entries[id]
-	m.mu.Unlock()
-	if !ok {
-		return nil, ErrNotFound
+	e, err := m.entry(id)
+	if err != nil {
+		return nil, err
 	}
 
-	for {
+	for deadline := time.Now().Add(m.cfg.LockWait); ; {
 		e.life.RLock()
 		if e.deleted {
 			e.life.RUnlock()
@@ -314,13 +317,31 @@ func (m *Manager) acquire(id string) (*entry, error) {
 		e.life.RUnlock()
 
 		e.life.Lock()
+		if m.isClosed() { // closed while this call waited its turn
+			e.life.Unlock()
+			return nil, ErrShuttingDown
+		}
 		if !e.deleted && e.db == nil {
+			if m.cfg.Shared && !e.reload() {
+				e.life.Unlock()
+				m.forget(e)
+				return nil, ErrNotFound
+			}
 			db, err := zenith.Open(filepath.Join(e.dir, "index.db"), m.openOpts(id)...)
 			if err != nil {
 				e.life.Unlock()
+				if m.cfg.Shared && errors.Is(err, zenith.ErrLocked) && time.Now().Before(deadline) {
+					time.Sleep(50 * time.Millisecond)
+					continue
+				}
 				return nil, err
 			}
 			e.db = db
+			if e.metaSnapshot().Dirty { // a write was cut short
+				if err := e.recount(); err != nil {
+					slog.Warn("collections: cannot save the recounted documents", "collection", id, "error", err)
+				}
+			}
 			if stale, checked := db.StaleLayout(layoutSample); stale > 0 {
 				slog.Warn("collection holds documents stored in an older layout or without sentence vectors; add them again to update them",
 					"collection", id, "stale", stale, "checked", checked)
@@ -341,15 +362,9 @@ func (m *Manager) acquire(id string) (*entry, error) {
 // by the metadata-only operations (RotateKey, CheckKey, MaxBody, Stat) so
 // reading a collection's quota or key never forces it open.
 func (m *Manager) lookup(id string) (*entry, error) {
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return nil, ErrShuttingDown
-	}
-	e, ok := m.entries[id]
-	m.mu.Unlock()
-	if !ok {
-		return nil, ErrNotFound
+	e, err := m.entry(id)
+	if err != nil {
+		return nil, err
 	}
 	e.life.RLock()
 	if e.deleted {
@@ -372,9 +387,29 @@ func (m *Manager) release(e *entry) {
 }
 
 func (e *entry) metaSnapshot() Meta {
-	e.writeMu.Lock()
-	defer e.writeMu.Unlock()
+	e.metaMu.Lock()
+	defer e.metaMu.Unlock()
 	return e.meta
+}
+
+// setMeta changes the metadata and saves it. If it cannot be saved, the change
+// is undone.
+func (e *entry) setMeta(change func(*Meta)) error {
+	e.metaMu.Lock()
+	defer e.metaMu.Unlock()
+	old := e.meta
+	change(&e.meta)
+	if err := writeMeta(e.dir, e.meta); err != nil {
+		e.meta = old
+		return err
+	}
+	return nil
+}
+
+// recount takes the document count from the open index.
+func (e *entry) recount() error {
+	n := e.db.Count()
+	return e.setMeta(func(m *Meta) { m.DocCount, m.Dirty = n, false })
 }
 
 // With runs fn with id's db open, holding it open for fn's duration.
@@ -456,6 +491,12 @@ func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
 
 	e := &entry{id: id, dir: dir, db: db, meta: meta, lastUsed: now}
 	m.mu.Lock()
+	if m.closed { // CloseAll ran meanwhile and will not see this one
+		m.mu.Unlock()
+		_ = db.Close()
+		os.RemoveAll(dir)
+		return Info{}, "", ErrShuttingDown
+	}
 	e.elem = m.openLRU.PushFront(e)
 	m.entries[id] = e
 	m.mu.Unlock()
@@ -498,7 +539,16 @@ func (m *Manager) Delete(id string) error {
 
 	trash := filepath.Join(m.cfg.Root, fmt.Sprintf(".trash-%s-%d", id, m.cfg.Now().UnixNano()))
 	if err := os.Rename(e.dir, trash); err != nil {
-		m.cfg.Log.Error("collections: rename to trash failed", "id", id, "error", err)
+		// Nothing was removed: the collection stays, to be deleted again.
+		e.deleted = false
+		m.mu.Lock()
+		if e.elem != nil {
+			m.openLRU.Remove(e.elem)
+			e.elem = nil
+		}
+		m.mu.Unlock()
+		m.refreshCollectionsGauge()
+		return fmt.Errorf("collections: delete %s: %w", id, err)
 	} else if err := os.RemoveAll(trash); err != nil {
 		m.cfg.Log.Error("collections: trash cleanup failed", "id", id, "error", err)
 	}
@@ -520,6 +570,9 @@ func (m *Manager) Delete(id string) error {
 // List returns every collection's Info, sorted by id. It never walks disk
 // (no DiskBytes/WALBytes); use Stat for a single collection's sizes.
 func (m *Manager) List() []Info {
+	if m.cfg.Shared {
+		m.rescan()
+	}
 	m.mu.Lock()
 	ids := make([]string, 0, len(m.entries))
 	ents := make([]*entry, 0, len(m.entries))
@@ -630,10 +683,7 @@ func (m *Manager) RotateKey(id string) (string, error) {
 
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
-	old := e.meta.KeySHA256
-	e.meta.KeySHA256 = hash
-	if err := writeMeta(e.dir, e.meta); err != nil {
-		e.meta.KeySHA256 = old
+	if err := e.setMeta(func(m *Meta) { m.KeySHA256 = hash }); err != nil {
 		return "", err
 	}
 	return plain, nil
@@ -681,35 +731,28 @@ func (m *Manager) Upsert(ctx context.Context, id string, docs map[string]string,
 		}
 	}
 
-	oldCount := e.meta.DocCount
-	if oldCount+newIDs > e.meta.MaxDocs {
+	before := e.metaSnapshot()
+	if before.DocCount+newIDs > before.MaxDocs {
 		return UpsertResult{}, ErrQuota
 	}
 
-	e.meta.DocCount = oldCount + newIDs
-	e.meta.Dirty = true
-	if err := writeMeta(e.dir, e.meta); err != nil {
-		e.meta.DocCount = oldCount
-		e.meta.Dirty = false
+	if err := e.setMeta(func(m *Meta) { m.DocCount, m.Dirty = before.DocCount+newIDs, true }); err != nil {
 		return UpsertResult{}, err
 	}
 
 	if err := e.db.AddBatchWithAttrs(ctx, docs, attrs); err != nil {
-		e.meta.DocCount = oldCount
-		e.meta.Dirty = false
-		_ = writeMeta(e.dir, e.meta)
+		_ = e.recount() // part of the batch may be in
 		return UpsertResult{}, err
 	}
 
-	e.meta.Dirty = false
-	if err := writeMeta(e.dir, e.meta); err != nil {
+	if err := e.setMeta(func(m *Meta) { m.Dirty = false }); err != nil {
 		return UpsertResult{}, err
 	}
 
-	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.meta.DocCount))
+	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.metaSnapshot().DocCount))
 	metrics.CollectionDocsUpsertedTotal.WithLabelValues(id).Add(float64(len(docs)))
 
-	return UpsertResult{Upserted: len(docs), New: newIDs, DocCount: e.meta.DocCount}, nil
+	return UpsertResult{Upserted: len(docs), New: newIDs, DocCount: e.metaSnapshot().DocCount}, nil
 }
 
 // DeleteDoc removes one document from id.
@@ -729,11 +772,10 @@ func (m *Manager) DeleteDoc(ctx context.Context, id, docID string) error {
 	if err := e.db.Delete(ctx, docID); err != nil {
 		return err
 	}
-	e.meta.DocCount--
-	if err := writeMeta(e.dir, e.meta); err != nil {
+	if err := e.setMeta(func(m *Meta) { m.DocCount-- }); err != nil {
 		return err
 	}
-	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.meta.DocCount))
+	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.metaSnapshot().DocCount))
 	metrics.CollectionDocsDeletedTotal.WithLabelValues(id).Inc()
 	return nil
 }
@@ -868,6 +910,9 @@ func (m *Manager) evict(reason string, selector func() []*entry) {
 // refreshes the per-collection disk/WAL size gauges (a live directory walk,
 // same as Stat, run here instead of on every request).
 func (m *Manager) Sweep() {
+	if m.cfg.Shared {
+		defer m.refreshCollectionsGauge()
+	}
 	m.evict("closed_idle", func() []*entry {
 		cutoff := m.cfg.Now().Add(-m.cfg.IdleClose)
 		var victims []*entry
@@ -879,6 +924,10 @@ func (m *Manager) Sweep() {
 		}
 		return victims
 	})
+
+	if m.cfg.Shared {
+		return // swept often, to let go of collections; no sizes then
+	}
 
 	m.mu.Lock()
 	type idDir struct{ id, dir string }
@@ -928,6 +977,12 @@ func (m *Manager) Counts() (total, open int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.entries), m.openLRU.Len()
+}
+
+func (m *Manager) isClosed() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.closed
 }
 
 // CloseAll closes every open collection and releases the root registration.
@@ -981,20 +1036,17 @@ func (m *Manager) AddDir(ctx context.Context, id, dir string) (zenith.DirReport,
 	defer e.writeMu.Unlock()
 
 	// Marked inexact until written again, as in AddFile.
-	oldCount := e.meta.DocCount
-	e.meta.Dirty = true
-	if err := writeMeta(e.dir, e.meta); err != nil {
-		e.meta.Dirty = false
+	meta := e.metaSnapshot()
+	oldCount := meta.DocCount
+	if err := e.setMeta(func(m *Meta) { m.Dirty = true }); err != nil {
 		return zenith.DirReport{}, err
 	}
 	before := e.db.Count()
-	rep, addErr := e.db.AddDir(ctx, dir, zenith.FileMaxNew(max(e.meta.MaxDocs-oldCount, 0)))
-	e.meta.DocCount = oldCount + e.db.Count() - before
-	e.meta.Dirty = false
-	if err := writeMeta(e.dir, e.meta); err != nil && addErr == nil {
+	rep, addErr := e.db.AddDir(ctx, dir, zenith.FileMaxNew(max(meta.MaxDocs-oldCount, 0)))
+	if err := e.setMeta(func(m *Meta) { m.DocCount, m.Dirty = oldCount+e.db.Count()-before, false }); err != nil && addErr == nil {
 		return rep, err
 	}
-	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.meta.DocCount))
+	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.metaSnapshot().DocCount))
 	if errors.Is(addErr, zenith.ErrIndexFull) {
 		return rep, ErrQuota
 	}
@@ -1016,18 +1068,15 @@ func (m *Manager) AddFile(ctx context.Context, id, path string, opts ...zenith.F
 
 	// The count is marked inexact until it is written again, in case of a
 	// crash between the two.
-	oldCount := e.meta.DocCount
-	e.meta.Dirty = true
-	if err := writeMeta(e.dir, e.meta); err != nil {
-		e.meta.Dirty = false
+	meta := e.metaSnapshot()
+	oldCount := meta.DocCount
+	if err := e.setMeta(func(m *Meta) { m.Dirty = true }); err != nil {
 		return UpsertResult{}, err
 	}
 	before := e.db.Count()
-	n, addErr := e.db.AddFile(ctx, path, append(opts, zenith.FileMaxNew(max(e.meta.MaxDocs-oldCount, 0)))...)
+	n, addErr := e.db.AddFile(ctx, path, append(opts, zenith.FileMaxNew(max(meta.MaxDocs-oldCount, 0)))...)
 	grew := e.db.Count() - before
-	e.meta.DocCount = oldCount + grew
-	e.meta.Dirty = false
-	if err := writeMeta(e.dir, e.meta); err != nil && addErr == nil {
+	if err := e.setMeta(func(m *Meta) { m.DocCount, m.Dirty = oldCount+grew, false }); err != nil && addErr == nil {
 		return UpsertResult{}, err
 	}
 	if errors.Is(addErr, zenith.ErrIndexFull) {
@@ -1037,7 +1086,7 @@ func (m *Manager) AddFile(ctx context.Context, id, path string, opts ...zenith.F
 		return UpsertResult{}, addErr
 	}
 
-	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.meta.DocCount))
+	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.metaSnapshot().DocCount))
 	metrics.CollectionDocsUpsertedTotal.WithLabelValues(id).Add(float64(n))
-	return UpsertResult{Upserted: n, New: max(grew, 0), DocCount: e.meta.DocCount}, nil
+	return UpsertResult{Upserted: n, New: max(grew, 0), DocCount: e.metaSnapshot().DocCount}, nil
 }

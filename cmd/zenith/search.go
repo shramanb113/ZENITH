@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,17 @@ var searchFlags struct {
 	showAll      bool    // show every candidate, however weak
 }
 
+// indexExists reports whether anything was ever written at path: the index, or
+// the log of one not yet saved, or an old journal still to be imported.
+func indexExists(path string) bool {
+	for _, p := range []string{path, path + ".wal", effectiveStorageDir()} {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 var searchCmd = &cobra.Command{
 	Use:   "search <query>",
 	Short: "Query the local index",
@@ -59,7 +71,7 @@ documents). Keep the quotes away from your shell:
 With --facets and no query, it counts over every document in the index.`,
 
 	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) == 0 && len(searchFlags.facets) == 0 {
+		if strings.TrimSpace(strings.Join(args, " ")) == "" && len(searchFlags.facets) == 0 {
 			return errors.New("requires a query (or --facets with no query, for corpus-wide counts)")
 		}
 		return nil
@@ -80,6 +92,9 @@ With --facets and no query, it counts over every document in the index.`,
 		if err := weights.Validate(); err != nil {
 			return fmt.Errorf("--vector-weight/--phonetic-weight/--rrf-k: %w", err)
 		}
+		if searchFlags.maxResults < 0 {
+			return errors.New("--max must not be negative (0 shows everything)")
+		}
 		if searchFlags.offset < 0 {
 			return errors.New("--offset must not be negative")
 		}
@@ -88,13 +103,17 @@ With --facets and no query, it counts over every document in the index.`,
 			return err
 		}
 
+		if !indexExists(cliFlags.dbPath) {
+			return fmt.Errorf("no index at %s: run \"zenith index <folder>\" first, or point --db at your index", cliFlags.dbPath)
+		}
+
 		dbOpts := []zenith.Option{zenith.WithReadOnly()}
 		if searchFlags.rerank {
 			dbOpts = append(dbOpts, zenith.WithReranker(true), zenith.WithRerankerModel(searchFlags.rerankModel), zenith.WithModelsDir(modelsDir()))
 		}
 		db, alog, teardown, err := buildDB(dbOpts...)
 		if err != nil {
-			return fmt.Errorf("engine init: %w", err)
+			return err
 		}
 		defer teardown()
 
