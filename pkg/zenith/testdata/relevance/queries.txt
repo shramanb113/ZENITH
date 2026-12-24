@@ -1,0 +1,85 @@
+# kind|query|file that answers it
+code|make a disk operation fail or record it, so a test can simulate trouble while writing|fsx.go
+code|rebuild the directory the way a power cut would have left it|recorder.go
+code|what happens to a half written log entry when the disk fills up during an append|wal.go
+code|checksum and length framing of each journal record|wal.go
+code|how is the id of one piece of a long document built|chunkid.go
+code|tell whether an id string names a passage cut out of a file|chunkid.go
+code|merge a keyword ranking and a vector ranking using only rank positions|rrf.go
+code|combine result lists by normalised score instead of position|minmax.go
+code|code that makes words which sound alike share one key|phonetic.go
+code|split camelCase names and acronyms like HTTPServer into words|segment.go
+code|decide whether a word in the query is a programming identifier|ident.go
+code|check the in-process cache first, then the shared second level one, and fill the first on a hit|tiered.go
+code|pick passages that are relevant but do not repeat each other|diversify.go
+code|fit numbered passages into a token budget for a language model prompt|assemble.go
+code|keep reading file system events so the watcher does not deadlock|loop.go
+code|a saved file is briefly empty while being rewritten; do not drop its document|seen.go
+code|one recursive watch per root so folders can still be renamed on Windows|watchtree.go
+code|write the nearest neighbour graph to a sidecar file and load it again|persist.go
+code|how confident are we that a result really answers the question, given the model's background similarity|relevance.go
+code|DropNearDuplicates threshold|diversify.go
+code|forgetDirs|watchtree.go
+code|abortAppendLocked|wal.go
+code|walkedAlready|seen.go
+code|ReadsAsPage|chunkid.go
+prose|which files make up an index on disk|FORMAT.md
+prose|will my old index still open after I upgrade|FORMAT.md
+prose|why a crash while writing cannot corrupt the index|FORMAT.md
+prose|what is stored for groups of sentences in a segment|FORMAT.md
+prose|why add a cache for search results at all|QUERYCACHE.md
+prose|when should a second shared cache tier in Redis be used|QUERYCACHE.md
+prose|returning a cached answer for a differently worded but similar question|QUERYCACHE.md
+prose|limiting how many requests are accepted at once so the server is not overloaded|QUERYCACHE.md
+prose|switching between exact scan and approximate vector search based on measured latency|QUERYCACHE.md
+prose|a ranking function that ran on every query but never changed the order|HARD_PROBLEMS.md
+prose|combining two retrievers gave worse results than using one of them alone|HARD_PROBLEMS.md
+prose|why was indexing many passages so much slower than expected|HARD_PROBLEMS.md
+prose|memory that leaked every time the database was opened|HARD_PROBLEMS.md
+prose|how do I set up the project to build and run the tests|CONTRIBUTING.md
+prose|what is expected of a pull request before it is opened|CONTRIBUTING.md
+prose|ideas for a first contribution|CONTRIBUTING.md
+prose|does it send any usage data back|CONTRIBUTING.md
+prose|difference between the score of a result and how likely it is to be right|GLOSSARY.md
+prose|what does stale document mean|GLOSSARY.md
+prose|why would a file be skipped during indexing|GLOSSARY.md
+prose|temporary collection that disappears on restart|GLOSSARY.md
+prose|use it from Python or Node|README.md
+prose|giving a coding agent access to my files|README.md
+prose|plug in my own embedding model|README.md
+meaning|pretend the hard drive has run out of room during an experiment|fsx.go
+meaning|simulate a sudden blackout and inspect what survived|recorder.go
+meaning|stop two vocalizations of a surname from being treated as unrelated|phonetic.go
+meaning|avoid showing the reader the same information twice|diversify.go
+meaning|squeeze the excerpts into what the chatbot can swallow|assemble.go
+meaning|programmers glue several English terms into one; pull them apart|segment.go
+meaning|is this answer trustworthy or merely the least bad one|relevance.go
+meaning|operating system notifications pile up faster than we consume them|loop.go
+meaning|someone moves a directory while we are observing it|watchtree.go
+meaning|avoid recomputing the neighbourhood links every launch|persist.go
+meaning|blend two leaderboards by where each entry placed|rrf.go
+meaning|will upgrading the software strand my saved data|FORMAT.md
+meaning|newcomer looking for something small to help with|CONTRIBUTING.md
+meaning|privacy: is anything reported to the vendor|CONTRIBUTING.md
+meaning|bookkeeping entry whose underlying original has vanished|GLOSSARY.md
+meaning|recognising when two people ask the same thing using other words|QUERYCACHE.md
+meaning|the server is swamped by too many callers at once|QUERYCACHE.md
+meaning|bring your own neural network for turning text into numbers|README.md
+meaning|hooking an AI helper up to the documents on my laptop|README.md
+meaning|a forgotten program slowly eating RAM each time it started up|HARD_PROBLEMS.md
+exact|SetHooks|fsx.go
+exact|CrashState|recorder.go
+exact|SyncAlways|wal.go
+exact|treeBufferSize|watchtree.go
+exact|emptySettle|seen.go
+exact|splitASCIIWord|segment.go
+exact|minIdentRunes|ident.go
+exact|NewTiered|tiered.go
+exact|ApproxTokens|assemble.go
+exact|CorpusNoise|relevance.go
+exact|ErrBadFile|persist.go
+exact|addNormalised|minmax.go
+exact|buildEntry|wal.go
+exact|PositionAttrs|chunkid.go
+exact|ZENITH_MSMARCO_LEX|CONTRIBUTING.md
+exact|manifestGen|QUERYCACHE.md
