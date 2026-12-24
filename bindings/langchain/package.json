@@ -11,5 +11,5 @@
   "repository": { "type": "git", "url": "https://github.com/shramanb113/ZENITH", "directory": "bindings/langchain" },
   "peerDependencies": { "@langchain/core": ">=0.3.0 <2", "zenith-search": ">=0.2.1" },
   "devDependencies": { "@langchain/core": "^1.0.0", "@langchain/langgraph": "^1.0.0", "@langchain/textsplitters": "^1.0.0", "zenith-search": "file:../node" },
-  "scripts": { "test": "node --test test/retriever.test.js" }
+  "scripts": { "test": "node --test test/retriever.test.js test/package.test.js" }
 }
