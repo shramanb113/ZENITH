@@ -45,10 +45,10 @@ zenith search --embedder ollama "quarterly invoice"
 #   zenith index ~/Documents
 #   zenith search "quarterly invoice"
 
-zenith status               # what's indexed, what's stale, what it costs on disk
+zenith status --embedder ollama   # what's indexed, what's stale, what it costs on disk
 ```
 
-The index follows your files. Delete one and `zenith index` (or `zenith prune`) drops its documents; `zenith prune --dry-run` shows what would go first. Run it first on Linux and macOS: files on a drive or share that is not mounted look deleted there. `zenith watch ~/Documents` keeps it up to date as you work, and `zenith search` in another terminal can read it meanwhile.
+The index follows your files. Delete one and `zenith index` (or `zenith prune`) drops its documents; `zenith prune --dry-run` shows what would go first. Only files that are certainly gone are dropped, and `zenith search` hides their results meanwhile. Run the dry run first on Linux and macOS: files on a drive or share that is not mounted look deleted there. `zenith watch run ~/Documents` keeps it up to date as you work (`zenith watch add` and `zenith watch start` for a saved list), and `zenith search` in another terminal can read it meanwhile. An index built with Ollama or an API needs the same `--embedder` flags on every command that opens it, including `status`, `prune`, `rm` and `watch`.
 
 ## From Go
 
@@ -66,7 +66,7 @@ for _, r := range results {
 }
 ```
 
-`db.Retrieve` is the one to use when the text is going into an LLM prompt. It returns numbered passages with citations, trimmed to a token budget, with near-duplicates removed and anything that doesn't answer the question left out. It takes one passage per document unless you raise `MaxPerSource` (negative: no limit). With an embedding model, each passage also gets a vector per group of sentences when it is added, so `Retrieve` can find a fact in one sentence of a long passage; `WithoutSentenceVectors()` turns that off for smaller, faster-to-build indexes. Documents added by an earlier release need re-indexing to get them; `zenith index` does it. A `Retrieve` call takes hundreds of milliseconds to seconds, much more than a search.
+`db.Retrieve` is the one to use when the text is going into an LLM prompt. It returns numbered passages with citations, trimmed to a token budget, with near-duplicates removed and passages far less relevant than the best one left out. A non-empty result does not mean the answer is in it ([measured](design/EVAL.md#questions-the-corpus-cannot-answer-merged-branch-ollama)). It takes one passage per document unless you raise `MaxPerSource` (negative: no limit). With an embedding model, each passage also gets a vector per group of sentences when it is added, so `Retrieve` can find a fact in one sentence of a long passage; `WithoutSentenceVectors()` turns that off for smaller, faster-to-build indexes. Documents added by an earlier release need re-indexing to get them; `zenith index` does it. A `Retrieve` call takes hundreds of milliseconds to seconds, much more than a search.
 
 ## From Python or Node
 
@@ -98,7 +98,7 @@ export ZENITH_EMBED_API_KEY=...
 zenith index --embedder api --embed-model text-embedding-3-small ~/Documents
 ```
 
-Pass the same flags to `zenith search`. In Go: `zenith.WithOllama("", "nomic-embed-text")` or `zenith.WithAPIEmbedder("", "text-embedding-3-small", key)`.
+Pass the same flags to every later command on that index. In Go: `zenith.WithOllama("", "nomic-embed-text")` or `zenith.WithAPIEmbedder("", "text-embedding-3-small", key)`.
 
 With an API model, **your document and query text is sent to the provider**. Changing the model requires re-indexing. A model that fails is an error, never a quiet fall back to another. Details: [Bring your own model](reference/REFERENCE.md#bring-your-own-model-ollama-or-an-api).
 

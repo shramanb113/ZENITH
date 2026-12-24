@@ -733,6 +733,120 @@ The query-result cache (`internal/core/querycache`, wired into `internal/core/in
 
 ---
 
+## Phase 3: Ollama is the primary embedder, the bundled model is the fallback
+
+**Decided.** The recommended setup is `nomic-embed-text` served by Ollama (`--embedder ollama`, `zenith.WithOllama`). The bundled `gte-small` is the fallback and is still what runs when nothing is chosen. Any OpenAI-compatible `/v1/embeddings` API also works, with the caller's own key (`--embedder api`, `zenith.WithAPIEmbedder`). Ranking changes are judged on Ollama first, then on `gte-small`.
+
+A chosen remote model is never replaced: a failed request is an error, not a quiet fall back to the bundled model or to keywords, because vectors from two models in one index give plausible but wrong results. The index records the provider, the model (and the API's host) and the document prefix, and refuses to open with any other. The command line, `zenith-mcp`, the gRPC server and the C library read the API key only from `ZENITH_EMBED_API_KEY`; a flag would leave it in shell history and the process list. The Go option takes the key as an argument. ZENITH does not write the key to disk. A key is not sent over plain `http` to a non-loopback host unless the user opts in: a key sent in cleartext cannot be taken back.
+
+**Why.** It is the owner's decision (2026-12-23) that the open-core product's primary embedder is the user's own Ollama or API key. No further reason is recorded.
+
+**Measured.** Long facts found (of 27), without and with sentence-group vectors: Ollama 6 and 26, `gte-small` 8 and 26. Retrieve nDCG@10 with them: SciFact .736 against .723, NFCorpus .320 against .321, restic code .199 against .227 (`EVAL.md`, "Long facts: sentence-group vectors"). So Ollama is not better everywhere: it is weaker on the code set.
+
+**Costs.** The best setup needs a second program. An API model sends every document and query to the provider. Changing the model means re-indexing. Default thresholds were chosen on the bundled model. `zenith watch install` starts `zenith watch start` with no embedder flags, so auto-start cannot open an index built with a remote model.
+
+**Revisit** when the bundled model is changed, when Ollama's model is weaker on a corpus users care about (it already is on restic), or when the registry embedders that have not been measured are (`EVAL.md`, Tasks 10 and 11).
+
+---
+
+## Phase 3: sentence-group vectors are computed when a passage is added
+
+**Decided.** A passage of two or more groups of neighbouring sentences (about 40 words each) stores one vector per group, beside its own. `Retrieve` rescores the top 300 vector candidates by the best one; `Search` does not. On by default; `WithoutSentenceVectors()` turns it off. The vectors are in the segment format, the write-ahead log and the journal (`FORMAT.md`), so replay and compaction never embed again. Design and rejected alternatives: `SENTENCE_VECTORS.md`.
+
+**Why.** One sentence that answers a question is averaged into its passage's single vector with a dozen that do not. The first fix read sentences during each search. It could not reach past the first 30 results, was slow with a remote model, and on restic lowered nDCG@10 from 0.238 to 0.193 (-0.045 [-0.081, -0.009]).
+
+**Measured.** Long facts and three sets as in the section above, on both embedders, with no significant loss and a significant gain on NFCorpus with Ollama. Every query scored the same before and after all Phase 3 branches were merged.
+
+**Costs.** Adding is slower and the index several times larger; neither has been measured for the real build. Every user pays this unless they turn it off. Indexes built earlier need re-indexing: `zenith index` does it, and library, MCP and HTTP users add the documents again (`DB.StaleLayout`, `DB.LacksSentenceVectors`). A passage whose rank is below 300 is still missed. `Retrieve` takes hundreds of milliseconds to seconds, because `SentenceTrim` still embeds sentences at search time.
+
+**Downgrading.** An earlier release opens the new segments and ignores the group vectors, and its compaction drops them. One that replays a new write-ahead log after a crash **loses the attributes** of those documents. After a crash, open the index once with the new release and close it before going back.
+
+**Revisit** if index size or adding time becomes the complaint, or if facts below rank 300 matter.
+
+---
+
+## Phase 3: `SentenceRank` is off by default
+
+**Decided.** The search-time reordering by best sentence stays in the code, off. An index without group vectors is flagged for re-indexing instead of switching it on automatically.
+
+**Why.** Automatic use would bring back the loss on code that the search-time step had, and no released index ever had that step. Users who do not re-index get weaker long-fact recall.
+
+**Costs.** As above for old indexes. **Revisit** if users cannot re-index; measure on code first.
+
+---
+
+## Phase 3: the faster variant is not merged
+
+**Decided.** Branch `phase3-groups-speed` cuts a passage around its best stored group, so a search embeds only the query. It is kept on its branch.
+
+**Why.** The bar was 25 of 27 long facts on Ollama and it found 24 (26 before the change). On `gte-small` it found 27 against 26. One attempt was made, without tuning, and the two lost facts were not diagnosed.
+
+**Costs.** `Retrieve` stays slow. On the same test (a loaded machine, so order of magnitude only) median search latency was about 4 to 9 s before and 0.02 to 0.1 s warm with the variant. No relevance set was run on it.
+
+**Revisit** first among speed work.
+
+---
+
+## Phase 3: one sentence step, the measured one
+
+**Decided.** Two branches solved the long-fact problem. The sentence-group vectors were kept. The other step (Task 4: `SentenceRelevance` and its helpers, and its changes to how `Retrieve` picks a window) was removed.
+
+**Why.** The kept design is the one that was benchmarked and is on by default. The removed one did not meet its bar (1 of 9 known and 0 of 9 held-out long facts at the floor then in use), and its tests were already failing before the merge.
+
+**Costs.** Its window changes (ignore stop words, keep line breaks, take the opening when nothing matches) are gone with it. **Revisit** those as a separate, measured change.
+
+---
+
+## Phase 3: new `Retrieve` defaults, kept although they break the token rule
+
+**Decided.** `MaxPerSource` 1, `RelativeFloor` 0.3 (in place of an absolute floor of 0.3), `EmptyBelow` 0.05. `Search` is unchanged.
+
+**Why.** On the choosing splits, nDCG@10 rose by +0.0088 on SciFact, +0.0178 on NFCorpus and +0.0363 on restic, all with intervals above zero. The plan rejects a `Retrieve`-only change that raises mean context tokens by more than 15%; NFCorpus rose 19.4%. The owner ruled on 2026-12-23 to keep the defaults anyway; no further reason is recorded.
+
+**Costs.** More tokens on some corpora. A one-document collection gets at most one passage, and an answer spread over one large file or book may be cut to one passage; no set measures that. `Retrieve` is still below `Search` on all three sets. 0.3 was the lowest relative floor tried, and only one `EmptyBelow` value was tried. The numbers come from the dev runs with these values as flags; the `test` confirmation is pending.
+
+**Revisit** at the `test` confirmation (Task 13), or on reports of answers missing from large files.
+
+---
+
+## Phase 3: features left off by default
+
+**Decided.** These are in the code and off unless asked for. Rank fusion stays RRF.
+
+| feature | why it is off |
+|---|---|
+| per-document and per-file fusion | no gain on SciFact or NFCorpus. Grouping files raised restic `Search` nDCG@10 by 0.010, but was measured on the old floor, and a whole-file arm of Phase 2 scored higher (not a paired comparison) |
+| identifier boost | no restic interval above zero, and a code-only change needs a restic gain |
+| reranker | the old reranker lost quality. The repaired one gained on 150 SciFact queries (0.7267 to 0.7466 at its best arm); NFCorpus, restic, the full set and added latency are not measured |
+| newer registry rerankers and embedders | not measured |
+| min-max fusion | not measured; cut |
+
+**Costs.** Possible gains go unused. **Revisit** each when its pending runs are made. Before a non-zero identifier weight: it re-analyses up to 2,000 documents per identifier with no cap or context check.
+
+---
+
+## Phase 3: `Retrieve` does not promise an empty result for an unanswerable question
+
+**Decided.** `EmptyBelow` stays at 0.05, and the limit is documented instead of tuned away. A non-empty result does not mean the answer is in it.
+
+**Why.** No single value works for every corpus: at 0.1 a third of the answerable long facts come back empty.
+
+**Measured** (merged branch, Ollama, 100 questions per pair): for questions the corpus cannot answer, `Retrieve` returned nothing for between 0% (SciFact questions on NFCorpus) and 80% (SciFact questions on restic code), lowest where the topics are close (`EVAL.md`).
+
+**Costs.** Callers must check the passages themselves. **Revisit** with a better relevance signal than one threshold.
+
+---
+
+## Phase 3: files are removed from the index only when they are certainly gone
+
+**Decided.** `zenith prune`, `zenith index` and the watcher's startup sweep delete a file's documents only on a definite "does not exist" (or a parent that is now a file) from a volume that answers. `zenith search` hides results whose file is gone and removes nothing. No extra rule for unmounted Linux or macOS drives; the limit is documented.
+
+**Why.** A stat error such as a dead share or an unplugged drive is not proof of deletion. A rule that treats an empty directory as unmounted would miss non-empty mount points and stop cleanup of a folder that really was emptied.
+
+**Costs.** On Linux and macOS, documents on an unmounted drive are dropped until re-indexed. The other search surfaces (TUI, gRPC, HTTP, MCP) still show vanished files. **Revisit** on reports of documents lost to an unmounted drive.
+
+---
+
 ## A note on how this was built
 
 Every component in ZENITH was written from scratch. The WAL, the skip-list, the SSTable compactor, the BK-tree, the FST dictionary, the RRF ranker, the ONNX tokenizer, the WordPiece implementation, the mean pooling step — all of it. Nothing was outsourced to an embedded key-value store or a vector database library.

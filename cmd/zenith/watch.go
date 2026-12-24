@@ -6,11 +6,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	_ "github.com/shramanb113/ZENITH/internal/ingest/crawler/winrecurse" // rename watched folders on Windows
 	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
+	"github.com/shramanb113/ZENITH/internal/ingest/reconcile"
 	"github.com/shramanb113/ZENITH/internal/ingest/watchlist"
 	"github.com/shramanb113/ZENITH/internal/serve/autostart"
 	"github.com/shramanb113/ZENITH/internal/serve/boot"
@@ -229,7 +231,7 @@ Use 'zenith watch add' + 'zenith watch start' for persistent watching.`,
 		if watchRunFlags.indexFirst {
 			fmt.Printf("  Bulk-indexing %s ...\n", dir)
 			if fi, err := fileindex.Open(effectiveFileHashPath()); err == nil {
-				useHashCache(w, fi)
+				useHashCache(w, db, dir, fi)
 				defer fi.Save()
 			}
 			if err := w.IndexDir(ctx, dir); err != nil {
@@ -243,11 +245,28 @@ Use 'zenith watch add' + 'zenith watch start' for persistent watching.`,
 	},
 }
 
-// useHashCache makes w skip files whose content has not changed since they were
-// last indexed, and forget those whose documents it removes.
-func useHashCache(w *crawler.Watcher, hashes *fileindex.Index) {
-	w.SetSkipFile(hashes.IsUpToDate)
-	w.SetAfterFile(func(path string) { _ = hashes.Mark(path) })
+// useHashCache makes w skip files under dir whose content has not changed since
+// they were last indexed, and forget those whose documents it removes. As in
+// indexDirectory, a file is skipped only while the index holds it with the
+// sentence vectors it should have.
+func useHashCache(w *crawler.Watcher, db *zenith.DB, dir string, hashes *fileindex.Index) {
+	held := map[string]bool{}
+	if abs, err := filepath.Abs(dir); err == nil {
+		held = reconcile.IndexedSources(db, abs, pathExists)
+	}
+	var mu sync.Mutex // guards held
+	w.SetSkipFile(func(p string) bool {
+		mu.Lock()
+		ok := held[p]
+		mu.Unlock()
+		return ok && hashes.IsUpToDate(p) && !db.LacksSentenceVectors(p)
+	})
+	w.SetAfterFile(func(p string) {
+		mu.Lock()
+		held[p] = true
+		mu.Unlock()
+		_ = hashes.Mark(p)
+	})
 	w.SetAfterRemove(hashes.RemoveTree)
 }
 

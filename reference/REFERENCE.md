@@ -268,15 +268,97 @@ Passages carry these attributes: `source`; `_start`, `_end`, `_line`, `_line_end
 
 **Sentence-group vectors.** With an embedding model, a passage of two or more groups of sentences (about 40 words each) also gets a vector per group when it is added, and `Retrieve` ranks it by the best one. `Search` does not. This is on by default; `WithoutSentenceVectors()` turns it off for a smaller index that is faster to build. A `Retrieve` call takes hundreds of milliseconds to seconds. Indexes built earlier need re-indexing to get the vectors. Results: [design/EVAL.md](../design/EVAL.md#long-facts-sentence-group-vectors-shipped-configuration).
 
+`DB.StaleLayout` also counts documents that should have them and have none (added by an earlier release, with `WithoutSentenceVectors()`, or while the model was failing), `DB.LacksSentenceVectors(id)` answers it for one document or file, and `zenith index` indexes such files again even when they are unchanged. Neither reports anything when the database is opened with `WithoutSentenceVectors()`.
+
 With the default `MaxPerSource`, a collection that holds one document returns at most one passage. If the answer may be spread over one large file, raise `MaxPerSource` or set it negative. It acts on the `Candidates` hits, so raising it does not bring in other documents.
 
-The same applies to sentence vectors: `StaleLayout` also counts documents that should have them and have none (added by an earlier release, with `WithoutSentenceVectors()`, or while the model was failing), `DB.LacksSentenceVectors(id)` answers it for one document or file, and `zenith index` indexes such files again even when they are unchanged. Neither reports anything when the database is opened with `WithoutSentenceVectors()`.
+**Downgrading.** An earlier release ignores the group vectors, and its compaction drops them. After a crash, open the index once with the new release and close it before going back to an earlier one; otherwise the attributes of unflushed documents are lost.
 
-**Downgrading.** After a crash, open the index once with the new release and close it before going back to an earlier one; otherwise the attributes of unflushed documents are lost.
+A non-empty result does not mean the answer is in it: `Retrieve` often returns passages for a question the collection cannot answer ([measured](../design/EVAL.md#questions-the-corpus-cannot-answer-merged-branch-ollama)).
 
 ---
 
 ## How Embedding Works
+
+### Bring your own model (Ollama or an API)
+
+The primary setup is `nomic-embed-text` served by [Ollama](https://ollama.com):
+install Ollama, run `ollama pull nomic-embed-text`, and pass `--embedder ollama`.
+The bundled model is the fallback: it needs no network or key and is used when
+you choose nothing. Any OpenAI-compatible `/v1/embeddings` API also works.
+
+**With an API model, the text of every document and query is sent to the
+provider**, and you are billed by them. With Ollama it goes to the server at the
+URL you give (your own machine by default).
+
+**Changing the model means re-indexing.** The index records the provider, the
+model and the document prefix, and refuses to open with any other. Remove the
+index (your files are untouched) and index again. This includes an index built
+with `--embedder ollama` and `nomic-embed-text` by an earlier version, which
+did not apply the prefixes the model requires.
+
+```bash
+ollama pull nomic-embed-text
+zenith index  --embedder ollama ~/Documents
+zenith search --embedder ollama "query"
+
+export ZENITH_EMBED_API_KEY=...        # never a flag; ZENITH does not store it
+zenith index  --embedder api --embed-model text-embedding-3-small ~/Documents
+zenith search --embedder api --embed-model text-embedding-3-small "query"
+```
+
+| Where | How to choose |
+|---|---|
+| `zenith index / search / watch / txn / serve` (gRPC and `--http`) and `status / ls / prune / rm` | `--embedder ollama` with `--ollama-url`, `--ollama-model`; or `--embedder api` with `--embed-url`, `--embed-model` |
+| `zenith-mcp` | `--embedder ollama\|api` with `--embed-url`, `--embed-model` (add them to the `args` in your agent's config; `zenith-mcp install` does not) |
+| gRPC server (`cmd/server`) | `ZENITH_EMBEDDER=ollama\|api`, `ZENITH_EMBED_URL`, `ZENITH_EMBED_MODEL` |
+| Go | `zenith.WithOllama(url, model)` or `zenith.WithAPIEmbedder(url, model, key)`; `""` takes the default URL |
+| C library | `open` options `"ollama": {...}` or `"api_embedder": {...}` with `url`, `model`, `query_prefix`, `document_prefix` (and `allow_insecure_http` for the API) |
+| Python | `zenith.open(path, ollama={"model": ...})` or `api_embedder={...}`; same fields as the C library |
+| Node | `zenith.open(path, { ollama: {...} })` or `{ apiEmbedder: {...} }`; fields in camelCase |
+
+The key is read from `ZENITH_EMBED_API_KEY` by every binary. `--embed-url`
+defaults to `https://api.openai.com`; a URL ending in `/v1` or `/embeddings` is
+also accepted.
+
+```go
+db, err := zenith.Open("notes.db", zenith.WithOllama("", "nomic-embed-text"))
+db, err = zenith.Open("notes.db",
+    zenith.WithAPIEmbedder("", "text-embedding-3-small", os.Getenv("ZENITH_EMBED_API_KEY")))
+```
+
+**Plain HTTP.** An API key is never sent over `http://` to a host other than
+loopback (`localhost`, `127.0.0.1`, `[::1]`), because anyone on the path could
+read it: the address is refused. If you accept that, for example on a network
+you control, opt in with `--embed-allow-insecure-http` (CLI and `zenith-mcp`),
+`ZENITH_EMBED_ALLOW_INSECURE_HTTP=1` (`cmd/server`) or
+`zenith.AllowInsecureHTTP()` (Go). Without a key, `http://` is accepted.
+
+**Prefixes.** Some models expect a different instruction before queries and
+documents. These are set for you: `nomic-embed-text` (`search_query: ` /
+`search_document: `), E5 (`query: ` / `passage: `) and `mxbai-embed-large`
+(query only). Override with `--embed-query-prefix` and `--embed-doc-prefix`
+(`""` for none), `ZENITH_EMBED_QUERY_PREFIX` / `ZENITH_EMBED_DOC_PREFIX` for
+`cmd/server`, or `zenith.EmbedPrefixes(query, document)`.
+
+**Every command.** A remote index is not recognised from the file alone: give the
+same flags to each command that opens it, or it stops with the flags to use.
+`zenith watch install` starts `zenith watch start` without any, so auto-start
+does not work with a remote index.
+
+**Failures.** 429 and 5xx answers are retried four times, honouring
+`Retry-After`. After that the command or call fails (`zenith.ErrEmbedding`; HTTP
+502) and the document being added is not stored. `zenith index` keeps the files
+already indexed and exits with an error; run it again to finish.
+
+**Differences from the bundled model.** Long documents are cut into passages of
+about 400 estimated tokens. Word vectors (used only for query expansion) are not
+computed. Ollama truncates a text longer than the model's window. The first
+search of a process sends a few dozen short fixed sentences to measure the
+model's noise floor for `Relevance`. The default thresholds were chosen on the
+bundled model, so check them on your data.
+
+### The bundled model (fallback)
 
 ZENITH ships the `gte-small` embedding model (int8 ONNX, ~34 MB) **baked into the binary** via `go:embed`. Inference runs in-process via `yalue/onnxruntime_go` — no Python, no network hop, no separate process.
 
@@ -324,78 +406,6 @@ zenith search "capital of France" --model labse   # matches a French-language pa
 `labse` is cross-lingual: an English query can match a passage written in French, German, Spanish, Hindi, Japanese, Chinese, or Arabic. It reconstructs the real sentence-transformers pipeline (CLS pool -> trained `2_Dense` projection -> normalize), not a raw-CLS approximation. `distiluse-multilingual` (`zenith models pull distiluse-multilingual`) is a smaller alternative — DistilBERT-based, knowledge-distilled for cross-lingual similarity, 50+ languages — with comparable measured quality on the benchmark below. Both are evaluated by `internal/core/index/multilingual_beir_test.go` (`ZENITH_MODEL_EVAL=1 go test ./internal/core/index -run TestMultilingualBEIR -v`): real nDCG@10/Recall@10 against a small hand-curated 7-language fixture set, not a dot-product similarity check. Honest result: fr/de/es/hi/ar score a clean nDCG@10 of 1.0 for both models; ja and zh score lower (nDCG@10 roughly 0.70–0.84) even after fixing CJK word-segmentation (below) — this is smoke-scale evidence, not BEIR/MIRACL-rigor benchmarking. Each multilingual model needs its own index — `labse` is 768-dim, `distiluse-multilingual` is 512-dim, and neither can share a database with the 384-dim default models.
 
 **CJK word segmentation.** Chinese, Japanese, and Korean text has no whitespace between words, unlike every other script ZENITH's analyzer handles. `internal/core/analysis/segment.go` now splits Han/Hiragana/Katakana/Hangul characters one span per character instead of treating a whole sentence as one oversized token — the same fallback general-purpose search engines without a dictionary segmenter use (no segmentation library is in `go.mod`; adding one wasn't in scope). This measurably improved the Chinese benchmark score above (Recall@10 0.83 -> 1.0). Thai (and any other script needing real dictionary segmentation) remains a known, documented gap.
-
-### Bring your own model (Ollama or an API)
-
-The primary setup is `nomic-embed-text` served by [Ollama](https://ollama.com).
-The bundled model is the fallback: it needs no network or key and is used when
-you choose nothing. Any OpenAI-compatible `/v1/embeddings` API also works.
-
-**With an API model, the text of every document and query is sent to the
-provider**, and you are billed by them. With Ollama it goes to the server at the
-URL you give (your own machine by default).
-
-**Changing the model means re-indexing.** The index records the provider, the
-model and the document prefix, and refuses to open with any other. Remove the
-index (your files are untouched) and index again. This includes an index built
-with `--embedder ollama` and `nomic-embed-text` by an earlier version, which
-did not apply the prefixes the model requires.
-
-```bash
-ollama pull nomic-embed-text
-zenith index  --embedder ollama ~/Documents
-zenith search --embedder ollama "query"
-
-export ZENITH_EMBED_API_KEY=...        # never a flag; ZENITH does not store it
-zenith index  --embedder api --embed-model text-embedding-3-small ~/Documents
-zenith search --embedder api --embed-model text-embedding-3-small "query"
-```
-
-| Where | How to choose |
-|---|---|
-| `zenith index / search / watch / txn / serve` (gRPC and `--http`) | `--embedder ollama` with `--ollama-url`, `--ollama-model`; or `--embedder api` with `--embed-url`, `--embed-model` |
-| `zenith-mcp` | `--embedder ollama\|api` with `--embed-url`, `--embed-model` (add them to the `args` in your agent's config; `zenith-mcp install` does not) |
-| gRPC server (`cmd/server`) | `ZENITH_EMBEDDER=ollama\|api`, `ZENITH_EMBED_URL`, `ZENITH_EMBED_MODEL` |
-| Go | `zenith.WithOllama(url, model)` or `zenith.WithAPIEmbedder(url, model, key)`; `""` takes the default URL |
-| C library | `open` options `"ollama": {...}` or `"api_embedder": {...}` with `url`, `model`, `query_prefix`, `document_prefix` (and `allow_insecure_http` for the API) |
-| Python | `zenith.open(path, ollama={"model": ...})` or `api_embedder={...}`; same fields as the C library |
-| Node | `zenith.open(path, { ollama: {...} })` or `{ apiEmbedder: {...} }`; fields in camelCase |
-
-The key is read from `ZENITH_EMBED_API_KEY` by every binary. `--embed-url`
-defaults to `https://api.openai.com`; a URL ending in `/v1` or `/embeddings` is
-also accepted.
-
-```go
-db, err := zenith.Open("notes.db", zenith.WithOllama("", "nomic-embed-text"))
-db, err = zenith.Open("notes.db",
-    zenith.WithAPIEmbedder("", "text-embedding-3-small", os.Getenv("ZENITH_EMBED_API_KEY")))
-```
-
-**Plain HTTP.** An API key is never sent over `http://` to a host other than
-loopback (`localhost`, `127.0.0.1`, `[::1]`), because anyone on the path could
-read it: the address is refused. If you accept that, for example on a network
-you control, opt in with `--embed-allow-insecure-http` (CLI and `zenith-mcp`),
-`ZENITH_EMBED_ALLOW_INSECURE_HTTP=1` (`cmd/server`) or
-`zenith.AllowInsecureHTTP()` (Go). Without a key, `http://` is accepted.
-
-**Prefixes.** Some models expect a different instruction before queries and
-documents. These are set for you: `nomic-embed-text` (`search_query: ` /
-`search_document: `), E5 (`query: ` / `passage: `) and `mxbai-embed-large`
-(query only). Override with `--embed-query-prefix` and `--embed-doc-prefix`
-(`""` for none), `ZENITH_EMBED_QUERY_PREFIX` / `ZENITH_EMBED_DOC_PREFIX` for
-`cmd/server`, or `zenith.EmbedPrefixes(query, document)`.
-
-**Failures.** 429 and 5xx answers are retried four times, honouring
-`Retry-After`. After that the command or call fails (`zenith.ErrEmbedding`; HTTP
-502) and the document being added is not stored. `zenith index` keeps the files
-already indexed and exits with an error; run it again to finish.
-
-**Differences from the bundled model.** Long documents are cut into passages of
-about 400 estimated tokens. Word vectors (used only for query expansion) are not
-computed. Ollama truncates a text longer than the model's window. The first
-search of a process sends a few dozen short fixed sentences to measure the
-model's noise floor for `Relevance`. The default thresholds were chosen on the
-bundled model, so check them on your data.
 
 ### Deterministic only (fully offline, no C compiler)
 
@@ -488,12 +498,32 @@ zenith watch run ~/Downloads       # one-shot watch, not saved to list
 zenith watch run --index-first ~/Documents
 ```
 
+`--index-first` skips files that are unchanged, still in the index and not missing sentence vectors. The watcher indexes folders that are renamed or moved in, and `watch start` and `watch run` first drop the documents of files deleted while nothing was watching.
+
 **Auto-start locations:**
 | Platform | Location |
 |---|---|
 | Windows | Task Scheduler — `ZenithWatch`, triggers at login |
 | Linux | `~/.config/systemd/user/zenith-watch.service` |
 | macOS | `~/Library/LaunchAgents/com.zenith.watch.plist` |
+
+---
+
+### `zenith status`, `ls`, `prune`, `rm`
+
+```bash
+zenith status                    # what is indexed, what is stale, size on disk
+zenith ls [path-prefix]          # indexed files; --missing: only those no longer on disk
+zenith prune --dry-run           # what would be removed
+zenith prune                     # remove documents whose files no longer exist
+zenith rm notes.md my-doc-id     # remove files (all their passages) or documents
+```
+
+All take `--db` and the embedder flags.
+
+- `prune` and `index` remove a file's documents only when it is certainly gone. An unplugged Windows drive or a share that cannot be reached does not count. On Linux and macOS an unmounted drive looks deleted, so run `--dry-run` first.
+- `zenith search` hides results whose file is gone and removes nothing. The TUI, gRPC, HTTP and MCP searches still show them.
+- `rm` reads an argument as a path only if that file exists; otherwise it is taken as the stored id. To remove a file that is already gone, give its full path as `ls` shows it.
 
 ---
 
@@ -553,12 +583,12 @@ flowchart TD
     C --> D
 
     subgraph D["Storage (write-ahead log + segments)"]
-        D1["Document journal + Txn<br/>DocumentJournal.Put/Delete, atomic multi-doc commits<br/>fsync before the in-memory index ever sees a write"]
-        D2["Persistent embedding cache<br/>content-addressed: hash(model, text) → vector<br/>survives restarts — never re-embed the same text twice"]
+        D1["Write-ahead log<br/>atomic multi-doc records<br/>fsync before the in-memory index ever sees a write"]
+        D2["Persistent embedding cache<br/>content-addressed: hash(model, text) → vector<br/>survives restarts"]
     end
 
     D --> E["Index Engine<br/>immutable memory-mapped segments + a small mutable delta"]
-    E --> F["zenith txn add/remove, zenith storage inspect/prune<br/>(direct CLI access to the journal + transactions)"]
+    E --> F["zenith txn add/remove<br/>(atomic multi-document commits)"]
 
     G["zenith search &lt;query&gt;"] --> H["Query Engine"]
     H --> H1["lexical: BM25 + TF-IDF + edge n-grams + phonetic"]
@@ -572,7 +602,7 @@ flowchart TD
     I --> J["zenith serve → gRPC server (:8080)"]
 ```
 
-Every document mutation (`index`, `watch`, `serve`, `txn add/remove`) is durably journaled before it touches the in-memory index — a crash loses nothing acknowledged. The embedding cache sits beside that journal: the same text embedded twice, in any process, on any day, costs one ONNX call, not two.
+Every document mutation (`index`, `watch`, `serve`, `txn add/remove`) is written to the write-ahead log before it touches the in-memory index — a crash loses nothing acknowledged. The embedding cache sits beside that log: the same text embedded twice, in any process, on any day, costs one ONNX call, not two.
 
 ---
 
@@ -596,7 +626,9 @@ Every document mutation (`index`, `watch`, `serve`, `txn add/remove`) is durably
 | RRF hybrid ranking | Active | |
 | ONNX embedder (embedded, in-process) | Active | gte-small (default) / all-MiniLM-L6-v2 / bge-small-en-v1.5, int8, CGo |
 | Deterministic embedder | Active | Fallback — zero dependencies |
-| Ollama embedder | Active | Needs Ollama running |
+| Ollama embedder | Active | Primary setup (`nomic-embed-text`); needs Ollama running |
+| OpenAI-compatible API embedder | Active | Your own key, from `ZENITH_EMBED_API_KEY` |
+| Sentence-group vectors | Active | On by default with a model; used by `Retrieve` |
 | gRPC server (`zenith serve`) | Active | Port 8080 default |
 | fsnotify incremental watching | Active | |
 | Persistent watchlist | Active | `~/.zenith/watchlist.json` |
@@ -608,7 +640,6 @@ Every document mutation (`index`, `watch`, `serve`, `txn add/remove`) is durably
 | Persistent multi-tenant collections (HTTP) | Active | per-collection keys + quotas; see "HTTP server" |
 | Prometheus metrics | Active | `--metrics-addr`; see "Observability" |
 | Query-result caching | Active | On by default (L1); optional Redis L2, semantic matching, adaptive ANN banding — see "Query result caching" |
-| OpenAI embedder | Planned | |
 | OpenTelemetry traces | Planned | |
 
 ---
@@ -633,7 +664,7 @@ Pebble survives in exactly one place: the embedding cache (`<db>.embcache`), whi
 
 **Fuzzy:** a Levenshtein automaton walking the FST (cost proportional to the matches, not the vocabulary). The allowed edit distance scales with word length — 2–3 letter words match exactly, 4–5 letters tolerate one edit, longer words two (`FuzzyMaxDist`, `FuzzyByLength` in `internal/core/config/config.go`). A fixed distance of 2 on every word made short words match hundreds of unrelated terms; on MS MARCO the length rule (with a cap on very common prefixes) cut median lexical latency from 201 ms to 43 ms with Recall@10 unchanged (0.830) and typo-query recall no worse (0.550 → 0.553).
 
-**Semantic:** `gte-small` (384-dim, selectable) via ONNX Runtime, running in-process. Vector cosine similarity stored as float16 to halve memory. Embedding failures are non-fatal — engine degrades to lexical-only.
+**Semantic:** the model you chose (Ollama or an API), or the bundled `gte-small` in-process via ONNX Runtime. Vectors are stored as float16 to halve memory. If the bundled model cannot load, search is lexical only; a failing Ollama or API model is an error.
 
 **Ranking:** Reciprocal Rank Fusion (RRF, k=20, tuned on MS MARCO dev) merges all result lists. BM25 tiebreaker when RRF scores are within epsilon. All weights tunable in `internal/core/config/config.go`.
 
@@ -869,32 +900,18 @@ Latency histograms use the same exponential buckets everywhere (1 ms to ~8.2 s).
 
 ```
 ZENITH/
-├── cmd/
-│   ├── zenith/               # CLI entrypoint — index, search, watch, serve, log
-│   └── server/               # standalone gRPC server
+├── cmd/            zenith (CLI + HTTP), server (gRPC), zenith-mcp, client, libzenith (C library)
+├── pkg/zenith/     public Go library
 ├── internal/
-│   ├── localembedder/        # ONNX inference — WordPiece tokenizer, model session, pooling
-│   │   └── assets/           # model.onnx + onnxruntime lib (go:embed, downloaded via go generate)
-│   ├── analysis/             # tokenizer, stemmer, n-grams, phonetic, BK-tree, FST
-│   ├── crawler/              # fsnotify file watcher + text extractors
-│   ├── pdf/                  # PDF text extraction (pure Go)
-│   ├── image/                # image file indexing (filename-based)
-│   ├── watchlist/            # persistent watchlist (~/.zenith/watchlist.json)
-│   ├── autostart/            # OS boot auto-start (Windows/Linux/macOS)
-│   ├── embedding/            # Ollama, deterministic adapters + LRU cache
-│   ├── storage/              # embedding cache (the only remaining Pebble use)
-│   ├── index/                # inverted index + vector store + search orchestrator
-│   ├── querycache/           # query-result cache: L1 in-process LRU + optional L2 Redis
-│   ├── ranking/              # RRF + BM25 tiebreak + TF-IDF
-│   ├── collections/          # persistent multi-tenant collections (HTTP server)
-│   ├── sidecar/              # HTTP/JSON API — ephemeral namespaces + persistent collections
-│   ├── server/               # gRPC service implementation
-│   ├── metrics/              # Prometheus metrics registry and instrumentation
-│   └── config/               # all tunable parameters
-├── pkg/
-│   └── zenith/               # public Go library API (go get github.com/shramanb113/ZENITH/pkg/zenith)
-├── gen/go/zenithproto/       # generated Protobuf
-└── scripts/                  # go generate asset downloader
+│   ├── core/       index, segment, ann, analysis, ranking, querycache, retrieval, config
+│   ├── store/      storage (embedding cache, wal), fsx (fault injection)
+│   ├── ai/         embedding (Ollama, API, cache), localembedder (ONNX), modelspec, reranker
+│   ├── ingest/     chunk, crawler, fileindex, pdf, image, reconcile, watchlist
+│   ├── serve/      server (gRPC), sidecar (HTTP), collections, metrics, activitylog, autostart
+│   └── capi/       the C library's calls
+├── bindings/       Python and Node
+├── design/         decisions, format, evaluation
+└── scripts/        asset downloader
 ```
 
 ---
@@ -957,7 +974,7 @@ go install github.com/shramanb113/ZENITH/cmd/zenith-mcp@latest
 zenith-mcp install            # registers ZENITH with Claude Code, Cursor and Codex
 ```
 
-`zenith-mcp install --client cursor --global` targets one client or the user-wide config. Your agent then has six tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `get_document`, `list_collections`. See [AGENTS.md](../AGENTS.md), the [Claude Code skill](../integrations/claude-code/skills/zenith/SKILL.md), the [Cursor rule](../integrations/cursor/zenith.mdc) and [llms.txt](../llms.txt).
+`zenith-mcp install --client cursor --global` targets one client or the user-wide config. Your agent then has six tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `get_document`, `list_collections`. `delete_document` takes `collection` and `id`, deletes that one document, and reports an error if it does not exist. See [AGENTS.md](../AGENTS.md), the [Claude Code skill](../integrations/claude-code/skills/zenith/SKILL.md), the [Cursor rule](../integrations/cursor/zenith.mdc) and [llms.txt](../llms.txt).
 
 ## From any language
 
