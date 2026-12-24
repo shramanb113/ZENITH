@@ -95,6 +95,19 @@ class Database {
 
   /** Store many documents at once, all or nothing. Items: [id, text], [id, text, attrs] or {id, text, attrs}. */
   addMany(docs) {
+    const batch = this._batch(docs);
+    if (batch.length === 0) return 0;
+    return native.call('add_many', { handle: this._handle(), docs: batch });
+  }
+
+  /** addMany on another thread: a large batch takes seconds to embed, which would stall the event loop. */
+  async addManyAsync(docs) {
+    const batch = this._batch(docs);
+    if (batch.length === 0) return 0;
+    return native.callAsync('add_many', { handle: this._handle(), docs: batch });
+  }
+
+  _batch(docs) {
     const batch = [];
     let i = 0;
     for (const d of docs) {
@@ -108,18 +121,22 @@ class Database {
       batch.push({ id: text('id', id), text: text('text', body), attrs: attrs(a) });
       i++;
     }
-    if (batch.length === 0) return 0;
-    return native.call('add_many', { handle: this._handle(), docs: batch });
+    return batch;
   }
 
   /**
    * Read a PDF or text file, cut it into passages and store them all at once. Each passage keeps
    * `source` and (for a PDF) `page` as attributes. Returns how many passages were stored.
    */
-  addFile(filePath, { id, attrs: a } = {}) {
+  addFile(filePath, options) { return native.call('add_file', this._fileArgs(filePath, options)); }
+
+  /** addFile on another thread. */
+  async addFileAsync(filePath, options) { return native.callAsync('add_file', this._fileArgs(filePath, options)); }
+
+  _fileArgs(filePath, { id, attrs: a } = {}) {
     const args = { handle: this._handle(), path: text('path', String(filePath)), attrs: attrs(a) };
     if (id !== undefined) args.id = text('id', id);
-    return native.call('add_file', args);
+    return args;
   }
 
   delete(id) { native.call('delete', { handle: this._handle(), id: text('id', id) }); }

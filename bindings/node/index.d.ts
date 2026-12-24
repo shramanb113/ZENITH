@@ -52,8 +52,12 @@ export class Database {
   add(id: string, text: string, attrs?: Attrs): void;
   /** Store many documents at once, all or nothing; far faster than add() in a loop. Returns how many were stored. */
   addMany(docs: Iterable<BatchDoc>): number;
+  /** addMany off the event loop. */
+  addManyAsync(docs: Iterable<BatchDoc>): Promise<number>;
   /** Read a PDF or text file, cut it into passages and store them all at once. Returns the passage count. */
   addFile(path: string, options?: { id?: string; attrs?: Record<string, string | number | boolean> }): number;
+  /** addFile off the event loop. */
+  addFileAsync(path: string, options?: { id?: string; attrs?: Record<string, string | number | boolean> }): Promise<number>;
   delete(id: string): void;
   get(id: string): { id: string; text: string; attrs: Attrs | null };
   search(query: string, options?: SearchOptions): Hit[];
