@@ -69,6 +69,9 @@ type DB struct {
 	engine   *index.Engine
 	semantic bool // a working embedding model is active (see Semantic)
 	remote   bool // that model is reached over HTTP: its failures are errors
+	// ahead: queries are embedded before mu is taken, because the model may be
+	// slow (a remote one, or the caller's own).
+	ahead bool
 	// counter measures texts against the model's window; nil stores all whole.
 	counter embedding.TokenCounter
 	// window is the same, kept also when documents are stored whole; nil when
@@ -180,6 +183,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 		opts:     o,
 		semantic: semantic,
 		remote:   remote,
+		ahead:    remote || o.embedder != nil,
 		calib:    make(chan struct{}, 1),
 	}
 	db.closing, db.stopRemotes = context.WithCancel(context.Background())

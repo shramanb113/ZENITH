@@ -1,6 +1,7 @@
 package zenith
 
 import (
+	"log/slog"
 	"context"
 	"errors"
 	"fmt"
@@ -94,9 +95,9 @@ func (db *DB) noiseFloor(ctx context.Context) (relevance.Noise, error) {
 	stale := db.corpusDocs == 0 || docs*2 > db.corpusDocs*3 || docs*3 < db.corpusDocs*2
 	// Without the probe vectors (the index crossed minCorpusDocs after this
 	// search fetched them) the next search measures instead.
-	if stale && (!db.remote || embedding.HasQueryVectors(ctx, relevance.Probes)) {
+	if stale && (!db.ahead || embedding.HasQueryVectors(ctx, relevance.Probes)) {
 		corpus, err := db.measureCorpusNoise(ctx)
-		if db.remote && err != nil && ctx.Err() != nil {
+		if db.ahead && err != nil && ctx.Err() != nil {
 			return relevance.Noise{}, fmt.Errorf("zenith: relevance: %w", err)
 		}
 		db.corpus, db.corpusDocs = corpus, docs
@@ -107,12 +108,13 @@ func (db *DB) noiseFloor(ctx context.Context) (relevance.Noise, error) {
 	return db.noise, nil
 }
 
-// remoteVectors makes every call a search needs from a remote model before
-// db.mu is taken, so a slow or hung server neither blocks writers and Close nor
-// outlives ctx. The vectors travel to the engine in the returned context. A
-// local model is left to the engine.
+// remoteVectors makes every call a search needs from a remote model, or from
+// the caller's own, before db.mu is taken, so a slow or hung one neither blocks
+// writers and Close nor outlives ctx. The vectors travel to the engine in the
+// returned context. The bundled model is left to the engine. A remote model's
+// failure is returned; the caller's own only loses the semantic signal.
 func (db *DB) remoteVectors(ctx context.Context, query string, wantRelevance bool) (_ context.Context, err error) {
-	if !db.remote {
+	if !db.ahead {
 		return ctx, nil
 	}
 	call, done := db.useRemote(ctx)
@@ -126,14 +128,18 @@ func (db *DB) remoteVectors(ctx context.Context, query string, wantRelevance boo
 	vecs := map[string][]float32{query: nil}
 	if strings.TrimSpace(query) != "" {
 		v, err := db.engine.EmbedQueryStrict(call, query)
-		if err != nil {
+		switch {
+		case err == nil:
+		case db.remote || ctx.Err() != nil || db.closing.Err() != nil:
 			return ctx, fmt.Errorf("zenith: %w", err)
+		default:
+			slog.Warn("zenith: search without the semantic signal: embedder failed", "error", err)
 		}
 		vecs[query] = v
 	}
 	if wantRelevance && db.semantic {
 		probes, err := db.calibrateRemote(call)
-		if err != nil {
+		if err != nil && (db.remote || ctx.Err() != nil || db.closing.Err() != nil) {
 			return ctx, fmt.Errorf("zenith: relevance: %w", err)
 		}
 		maps.Copy(vecs, probes)
