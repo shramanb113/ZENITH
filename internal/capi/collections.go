@@ -157,8 +157,8 @@ func (a *collectionArgs) open(create bool) (*zenith.DB, error) {
 			return nil, err
 		}
 	}
-	if _, err := os.Stat(path); err != nil {
-		if !create || !errors.Is(err, os.ErrNotExist) {
+	if !indexExists(path) {
+		if !create {
 			return nil, fmt.Errorf("%w: collection %q (index something into it first)", errNotFound, a.Collection)
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -171,6 +171,18 @@ func (a *collectionArgs) open(create bool) (*zenith.DB, error) {
 	}
 	collections[path] = openCollection{db, model}
 	return db, nil
+}
+
+// indexExists reports whether there is an index at path. The index file itself is
+// only written at a checkpoint or on close; until then, and after a process that
+// exited without closing, everything is in the write-ahead log beside it.
+func indexExists(path string) bool {
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	base := filepath.Base(path)
+	return slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		n := e.Name()
+		return n == base || n == base+".wal" || strings.HasPrefix(n, base+".wal.old-")
+	})
 }
 
 func closeCollections() error {
