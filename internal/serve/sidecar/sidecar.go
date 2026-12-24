@@ -432,6 +432,8 @@ type hitOut struct {
 	Terms     []termOut `json:"terms"`
 	// Attrs is the document's metadata, omitted when it has none.
 	Attrs map[string]any `json:"attrs,omitempty"`
+	// Text is the matched passage (collections only).
+	Text string `json:"text,omitempty"`
 }
 
 type queryOut struct {
@@ -555,7 +557,8 @@ func buildQueryOut(res []zenith.Result, spansFor func(docID string) map[string]s
 		if len(terms) == 0 && sig.Semantic < minSemantic {
 			continue
 		}
-		qo.Hits = append(qo.Hits, hitOut{res1.ID, res1.Score, res1.Relevance, sig.Lexical, sig.Semantic, terms, res1.Attrs})
+		qo.Hits = append(qo.Hits, hitOut{ID: res1.ID, Score: res1.Score, Relevance: res1.Relevance,
+			Lexical: sig.Lexical, Semantic: sig.Semantic, Terms: terms, Attrs: res1.Attrs})
 	}
 	return qo
 }
