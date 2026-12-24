@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -56,13 +57,25 @@ func mergeMCPJSON(path, exe string, args []string) error {
 	if err == nil && len(bytes.TrimSpace(b)) > 0 {
 		dec := json.NewDecoder(bytes.NewReader(b))
 		dec.UseNumber() // large integers stay as written
-		if err := dec.Decode(&root); err != nil {
+		var doc any
+		if err := dec.Decode(&doc); err != nil {
 			return fmt.Errorf("%s is not valid JSON, leaving it alone: %w", path, err)
+		}
+		// Writing back one value of several would drop the rest.
+		if _, err := dec.Token(); err != io.EOF {
+			return fmt.Errorf("%s has text after its JSON object, leaving it alone", path)
+		}
+		var ok bool
+		if root, ok = doc.(map[string]any); !ok {
+			return fmt.Errorf("%s does not hold a JSON object, leaving it alone", path)
 		}
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	servers, _ := root["mcpServers"].(map[string]any)
+	servers, ok := root["mcpServers"].(map[string]any)
+	if !ok && root["mcpServers"] != nil {
+		return fmt.Errorf("%s: \"mcpServers\" is not an object, leaving the file alone", path)
+	}
 	if servers == nil {
 		servers = map[string]any{}
 	}
@@ -133,7 +146,7 @@ func mergeCodexTOML(path, exe string, args []string) error {
 		return err
 	}
 	lines := strings.SplitAfter(existing, "\n")
-	start := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) == "[mcp_servers.zenith]" })
+	start := slices.IndexFunc(lines, func(l string) bool { return codexHeaderRE.MatchString(strings.TrimSpace(l)) })
 	if start < 0 {
 		if existing != "" && !strings.HasSuffix(existing, "\n") {
 			existing += "\n"
@@ -176,6 +189,9 @@ func mergeCodexTOML(path, exe string, args []string) error {
 	return replaceFile(path, []byte(strings.Join(lines, "")))
 }
 
+// codexHeaderRE matches the ways TOML lets the zenith table's header be written.
+var codexHeaderRE = regexp.MustCompile(`^\[\s*(mcp_servers|"mcp_servers"|'mcp_servers')\s*\.\s*(zenith|"zenith"|'zenith')\s*\]\s*(#.*)?$`)
+
 func tomlArgs(args []string) string {
 	quoted := make([]string, len(args))
 	for i, a := range args {
@@ -217,15 +233,21 @@ func parseTOMLStrings(v string) ([]string, bool) {
 // a flag given again replaces the old value, --allow-dir folders add up, and
 // leaving the API embedder drops its settings.
 func mergeArgs(old, add []string) []string {
-	type flagValue struct{ name, value string }
+	// words are a flag as it was written, so that an empty value and
+	// --name=value come out as they went in.
+	type flagValue struct {
+		name, value string
+		words	   []string
+	}
 	split := func(args []string) (out []flagValue) {
 		for i := 0; i < len(args); i++ {
+			start := i
 			name, value, has := strings.Cut(args[i], "=")
 			if !has && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
 				i++
 				value = args[i]
 			}
-			out = append(out, flagValue{strings.TrimPrefix(strings.TrimPrefix(name, "-"), "-"), value})
+			out = append(out, flagValue{strings.TrimLeft(name, "-"), value, args[start : i+1]})
 		}
 		return out
 	}
@@ -243,16 +265,13 @@ func mergeArgs(old, add []string) []string {
 		merged = append(merged, f)
 	}
 	for _, f := range split(add) {
-		if !slices.Contains(merged, f) {
+		if !slices.ContainsFunc(merged, func(m flagValue) bool { return m.name == f.name && m.value == f.value }) {
 			merged = append(merged, f)
 		}
 	}
 	out := []string{}
 	for _, f := range merged {
-		out = append(out, "--"+f.name)
-		if f.value != "" {
-			out = append(out, f.value)
-		}
+		out = append(out, f.words...)
 	}
 	return out
 }
