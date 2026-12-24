@@ -168,6 +168,8 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 		switch {
 		case errors.Is(err, ErrIndexFull), errors.Is(err, ErrClosed), errors.Is(err, ErrReadOnly):
 			return err
+		case err != nil && ctx.Err() != nil: // cancelled, not a bad file
+			return ctx.Err()
 		case errors.Is(err, crawler.ErrNotIndexable): // holds no text
 			// AddFile has removed the old version of a text file that is now
 			// empty. A PDF or page that yielded nothing may just not have been

@@ -65,6 +65,12 @@ class EmbeddingError(ZenithError):
     code = "embedding"
 
 
+class CancelledError(ZenithError):
+    """The call was stopped by its cancel_event before anything more was stored."""
+
+    code = "cancelled"
+
+
 class LibraryError(ZenithError):
     """The native library is missing, unloadable, or the wrong version."""
 
@@ -84,6 +90,6 @@ BY_CODE = {
     c.code: c
     for c in (
         InvalidArgumentError, NotFoundError, ClosedError, LockedError, SemanticUnavailableError,
-        EmbedderMismatchError, IncompatibleVersionError, IndexFullError, EmbeddingError,
+        EmbedderMismatchError, IncompatibleVersionError, IndexFullError, EmbeddingError, CancelledError,
     )
 }

@@ -120,6 +120,10 @@ type BatchDoc struct {
 // if any is invalid, none. It is the fast way to load many documents, since the
 // log is written and flushed once for the whole batch.
 func AddMany(h int64, docs []BatchDoc) (int, error) {
+	return addMany(context.Background(), h, docs)
+}
+
+func addMany(ctx context.Context, h int64, docs []BatchDoc) (int, error) {
 	db, err := lookup(h)
 	if err != nil {
 		return 0, err
@@ -136,7 +140,7 @@ func AddMany(h int64, docs []BatchDoc) (int, error) {
 			attrs[d.ID] = a
 		}
 	}
-	if err := db.AddTransactionWithAttrs(context.Background(), texts, attrs); err != nil {
+	if err := db.AddTransactionWithAttrs(ctx, texts, attrs); err != nil {
 		return 0, err
 	}
 	return len(texts), nil
@@ -305,6 +309,10 @@ func marshal(v any) (string, error) {
 // at once. id names the file in the index (default: its absolute path). It
 // returns how many passages were stored.
 func AddFile(h int64, path, id, attrsJSON string) (int, error) {
+	return addFile(context.Background(), h, path, id, attrsJSON)
+}
+
+func addFile(ctx context.Context, h int64, path, id, attrsJSON string) (int, error) {
 	db, err := lookup(h)
 	if err != nil {
 		return 0, err
@@ -323,7 +331,7 @@ func AddFile(h int64, path, id, attrsJSON string) (int, error) {
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
 		return 0, badArg("%s is a folder; add_file reads one file (to index a folder, use the collection call index with a path)", path)
 	}
-	n, err := db.AddFile(context.Background(), path, opts...)
+	n, err := db.AddFile(ctx, path, opts...)
 	return n, fileError(path, err)
 }
 

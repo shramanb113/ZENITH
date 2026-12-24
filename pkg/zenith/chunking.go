@@ -287,6 +287,9 @@ func documentsOf(passages []*index.BatchDoc) int {
 // commit stores docs, which are validated and sorted by id. With atomic set,
 // all of them are one log entry; otherwise each document is all or nothing.
 func (db *DB) commit(ctx context.Context, docs []index.BatchDoc, o commitOptions) error {
+	if o.progress == nil {
+		o.progress, _ = ctx.Value(progressKey{}).(func(done, total int))
+	}
 	writes, err := db.prepare(ctx, docs, o.embeds, o.progress)
 	if err != nil {
 		return err
@@ -296,6 +299,11 @@ func (db *DB) commit(ctx context.Context, docs []index.BatchDoc, o commitOptions
 	defer db.mu.Unlock()
 	if err := db.writable(); err != nil {
 		return err
+	}
+	// Cancelled while embedding ended or while waiting for the lock: the last
+	// point at which nothing has been stored.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("zenith: %w", err)
 	}
 	for i, d := range docs {
 		writes[i].dels = db.dropLocked(d.ID, writes[i].puts)
