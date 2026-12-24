@@ -89,6 +89,10 @@ func main() {
 	flag.IntVar(&maxCollections, "max-collections", 1000, "Maximum number of persistent collections")
 	flag.IntVar(&defaultMaxDocs, "collection-max-docs", 1_000_000, "Default per-collection document quota")
 	flag.Parse()
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "zenith-mcp: unknown command %q (commands: install, version; without one it serves MCP on stdin)\n", flag.Arg(0))
+		os.Exit(2)
+	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
@@ -104,6 +108,9 @@ func main() {
 		MaxCollections: maxCollections,
 		DefaultMaxDocs: defaultMaxDocs,
 		Log:            logger,
+		// Every agent that registers zenith uses the same directory.
+		Shared:    true,
+		IdleClose: time.Second,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "zenith-mcp: "+err.Error())
@@ -112,7 +119,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go mgr.Run(ctx, time.Minute)
+	go mgr.Run(ctx, 250*time.Millisecond)
 
 	logger.Info("zenith-mcp ready", "collections_dir", collectionsDir, "embedder", embName)
 

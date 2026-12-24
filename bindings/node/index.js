@@ -262,7 +262,10 @@ async function read(o) {
 }
 
 async function remove(o) {
-  return collectionCall('collection_remove', options('remove', o, ['collection', 'path', 'id']));
+  const { file, ...a } = options('remove', o, ['collection', 'path', 'file', 'id']);
+  if (file !== undefined && a.path !== undefined) throw new InvalidArgumentError('remove() takes path or file, not both');
+  if (file !== undefined) a.path = file; // the name read() uses
+  return collectionCall('collection_remove', a);
 }
 
 /** Close every collection opened by the functions above. */

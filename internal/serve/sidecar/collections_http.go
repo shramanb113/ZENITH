@@ -1,6 +1,7 @@
 package sidecar
 
 import (
+	"fmt"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -79,11 +80,25 @@ func (s *Server) colErr(w http.ResponseWriter, err error) {
 	}
 }
 
+// decodeCol reads a request body, ignoring fields it does not know: Chroma
+// clients send some. The native routes use decodeStrict.
 func decodeCol(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+	return decodeBody(w, json.NewDecoder(r.Body), v)
+}
+
+func decodeStrict(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	return decodeBody(w, dec, v)
+}
+
+func decodeBody(w http.ResponseWriter, dec *json.Decoder, v any) bool {
+	if err := dec.Decode(v); err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
 			writeColErr(w, http.StatusRequestEntityTooLarge, "body_too_large", "body too large")
+		} else if name, ok := strings.CutPrefix(err.Error(), unknownField); ok {
+			writeColErr(w, http.StatusBadRequest, "invalid_request", "unknown field "+name)
 		} else {
 			writeColErr(w, http.StatusBadRequest, "invalid_json", "invalid JSON body")
 		}
@@ -146,7 +161,7 @@ func (s *Server) createCollection(w http.ResponseWriter, r *http.Request) {
 		MaxDocs      int    `json:"max_docs"`
 		MaxBodyBytes int64  `json:"max_body_bytes"`
 	}
-	if !decodeCol(w, r, &req) {
+	if !decodeStrict(w, r, &req) {
 		return
 	}
 	if req.ID == "" {
@@ -219,11 +234,11 @@ func (s *Server) putCollectionDocs(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Docs []colDocIn `json:"docs"`
 	}
-	if !decodeCol(w, r, &req) {
+	if !decodeStrict(w, r, &req) {
 		return
 	}
 	if len(req.Docs) == 0 || len(req.Docs) > s.cfg.MaxBatch {
-		writeColErr(w, http.StatusBadRequest, "invalid_request", "docs must contain 1..MaxBatch entries")
+		writeColErr(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("docs must contain 1..%d entries", s.cfg.MaxBatch))
 		return
 	}
 	docs := make(map[string]string, len(req.Docs))
@@ -346,7 +361,7 @@ func (s *Server) searchCollection(w http.ResponseWriter, r *http.Request) {
 		Filter      json.RawMessage `json:"filter"`
 		searchExtras
 	}
-	if !decodeCol(w, r, &req) {
+	if !decodeStrict(w, r, &req) {
 		return
 	}
 	searchOpts, facetFields, facetTopK, err := req.searchExtras.options()
@@ -363,7 +378,7 @@ func (s *Server) searchCollection(w http.ResponseWriter, r *http.Request) {
 		searchOpts = append(searchOpts, zenith.WithFilter(f))
 	}
 	if len(req.Queries) == 0 || len(req.Queries) > s.cfg.MaxQueries {
-		writeColErr(w, http.StatusBadRequest, "invalid_request", "queries must contain 1..MaxQueries entries")
+		writeColErr(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("queries must contain 1..%d entries", s.cfg.MaxQueries))
 		return
 	}
 	seen := make(map[string]bool, len(req.Queries))
@@ -459,7 +474,7 @@ func (s *Server) retrieveCollection(w http.ResponseWriter, r *http.Request) {
 		PerSource int             `json:"max_per_source"`
 		Filter    json.RawMessage `json:"filter"`
 	}
-	if !decodeCol(w, r, &req) {
+	if !decodeStrict(w, r, &req) {
 		return
 	}
 	if strings.TrimSpace(req.Query) == "" {

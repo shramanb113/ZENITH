@@ -40,7 +40,6 @@ var doctorCmd = &cobra.Command{
   - does ~/.zenith exist and is it writable? how big is the index?
   - is the login auto-start registered?
   - can the embedded ONNX model load, or is search running lexical-only?
-  - is a Go toolchain available for 'zenith update'?
 
 Each problem comes with the command that fixes it. Exit status is non-zero if
 anything needs attention.`,
@@ -137,19 +136,11 @@ func runDoctor() error {
 			fix: "build with CGO_ENABLED=1 -tags ocr against libtesseract (see the Docker image)"})
 	}
 
-	// Go toolchain (only needed for 'zenith update').
-	if gp, err := exec.LookPath("go"); err != nil {
-		checks = append(checks, doctorCheck{name: "go", warn: true, msg: "no Go toolchain — 'zenith update' will not work (optional)",
-			fix: "download a newer release binary and run 'zenith install' again"})
-	} else {
-		checks = append(checks, doctorCheck{name: "go", ok: true, msg: gp})
-	}
-
 	if doctorFlags.json {
 		return emitDoctorJSON(checks)
 	}
 
-	problems := 0
+	problems, warnings := 0, 0
 	for _, c := range checks {
 		mark := green("✓")
 		switch {
@@ -158,6 +149,7 @@ func runDoctor() error {
 			problems++
 		case c.warn:
 			mark = yellow("!")
+			warnings++
 		}
 		fmt.Printf("  %s  %-10s %s\n", mark, c.name, muted(c.msg))
 		if c.fix != "" && !c.ok {
@@ -168,6 +160,10 @@ func runDoctor() error {
 	if problems > 0 {
 		printFooter("problems found", fmt.Sprintf("%d issue(s) need attention", problems))
 		return fmt.Errorf("%d check(s) failed", problems)
+	}
+	if warnings > 0 {
+		printFooter("working", fmt.Sprintf("%d warning(s) above", warnings))
+		return nil
 	}
 	printFooter("all good")
 	return nil

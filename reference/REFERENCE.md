@@ -82,11 +82,17 @@ On Linux/macOS: `sudo apt install gcc` / `xcode-select --install`. If no C compi
 
 ### Install
 
+Take a prebuilt binary (below), or build from a clone:
+
 ```bash
-go install github.com/shramanb113/ZENITH/cmd/zenith@latest
+git clone https://github.com/shramanb113/ZENITH && cd ZENITH
+go run scripts/download_assets.go        # the built-in model; needs a C compiler to build
+go install ./cmd/zenith
+# or, without a C compiler and without the model:
+CGO_ENABLED=0 go install ./cmd/zenith    # keyword search, or meaning search through Ollama or an API
 ```
 
-One command. No setup step. The embedding model is embedded in the binary — ZENITH is ready immediately.
+`go install github.com/shramanb113/ZENITH/...@latest` does not work: the module carries a patched dependency through a `replace` directive, which `go install` refuses, and the model files are not in the repository.
 
 **Prebuilt binaries.** Each version tag publishes archives with checksums (built by `.github/workflows/release.yml`) so you need no Go toolchain and no C compiler:
 
@@ -176,6 +182,8 @@ This kills any running nerve process, removes `~/.zenith/nerve/`, and recovers t
 ```bash
 go get github.com/shramanb113/ZENITH/pkg/zenith
 ```
+
+Build your program with `CGO_ENABLED=0`: the model files are not part of the Go module, so a CGo build of it fails. Search is then keyword-only unless you pass `zenith.WithOllama` or `zenith.WithAPIEmbedder`. For the built-in model, use a clone with the model downloaded and point your `go.mod` at it with `replace github.com/shramanb113/ZENITH => ../ZENITH`.
 
 ### Usage
 
@@ -432,6 +440,8 @@ zenith index --embedder ollama ~/Documents
 zenith index --db my-index.db ~/Projects
 ```
 
+`index` and `watch` leave out hidden files and folders (those starting with a dot, which often hold credentials) and `node_modules`, `vendor`, `venv` and `__pycache__`. The folder you name is read even if it is hidden. `.gitignore` is not read, and `dist` or `target` are indexed.
+
 **Flags:**
 ```
 --db           string   Index database file             (default: ~/.zenith/zenith.db)
@@ -571,7 +581,7 @@ Versions before 0.2 kept documents in a Pebble journal. Opening an index with `-
 zenith serve            # start gRPC server (127.0.0.1:8080; --bind 0.0.0.0 + --key to expose)
 zenith serve --port 9090
 zenith version          # print version
-zenith update           # update to latest release
+zenith update           # check for a newer release and where to get it
 zenith install          # put this binary on your PATH
 zenith doctor           # diagnose install problems (--json for a shareable report)
 zenith uninstall        # remove binary/PATH/auto-start (index kept; --purge deletes it)
@@ -713,6 +723,8 @@ interface. When a key is set, every RPC must carry it as gRPC metadata under `x-
 it automatically when `ZENITH_KEY` is set in its own environment. **Breaking change:** `--http
 :7700` now also binds `127.0.0.1` by default — pass `--bind 0.0.0.0` to reach it from outside
 the host, same as the gRPC port.
+
+Without `--key` on a loopback address, the HTTP server also answers only requests whose `Host` (and `Origin`, when a browser sends one) is this machine, so that a web page you visit cannot reach it. To put it behind a proxy or call it by another name, set a key.
 
 ---
 
@@ -976,9 +988,11 @@ Every component has a clear boundary and a reason to exist. See [design/DECISION
 ## For AI agents (Claude Code, Cursor, Codex)
 
 ```bash
-go install github.com/shramanb113/ZENITH/cmd/zenith-mcp@latest
+go install ./cmd/zenith-mcp    # in the clone, see Install above; releases also ship zenith-mcp
 zenith-mcp install            # registers ZENITH with Claude Code, Cursor and Codex
 ```
+
+Several agents may run at once on the same `--collections-dir`: each lets a collection go about a second after using it, and a call that finds it held waits up to 30 seconds.
 
 `zenith-mcp install --client cursor --global` targets one client or the user-wide config. Install also adds a short marked note on when to use ZENITH to `CLAUDE.md` (Claude Code) or `AGENTS.md` (Cursor, Codex); `--no-instructions` skips it, and deleting the block removes it. Your agent then has `upsert_document`, `delete_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `read_document`, `get_document`, `list_collections` and, with `--allow-dir`, `index_folder`.
 

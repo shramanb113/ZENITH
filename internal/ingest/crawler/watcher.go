@@ -124,11 +124,20 @@ func (w *Watcher) IndexDir(ctx context.Context, dir string) error {
 // indexDir is IndexDir; with remember set, the folders and files it covers are
 // noted so that their queued events do not index them again.
 func (w *Watcher) indexDir(ctx context.Context, dir string, remember bool) error {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = TrueCase(abs)
+	}
 	// Collect all supported files first, then dispatch in parallel.
 	var files []string
 	if err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			slog.Warn("crawler: walk error", "path", path, "error", err)
+			return nil
+		}
+		if path != dir && Skipped(d.Name(), d.IsDir()) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if d.IsDir() {
@@ -164,6 +173,9 @@ func (w *Watcher) indexDir(ctx context.Context, dir string, remember bool) error
 		go func() {
 			defer wg.Done()
 			for path := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
 				if remember {
 					results <- result{w.indexWalked(ctx, path)}
 					continue
@@ -176,6 +188,9 @@ func (w *Watcher) indexDir(ctx context.Context, dir string, remember bool) error
 
 	wg.Wait()
 	close(results)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	for r := range results {
 		if r.err != nil {
@@ -205,6 +220,7 @@ func (w *Watcher) WatchMultiple(ctx context.Context, dirs []string) error {
 		if err != nil {
 			return err
 		}
+		dir = TrueCase(dir)
 		if err := w.watchTree(dir); err != nil {
 			return err
 		}
@@ -293,6 +309,10 @@ func (w *Watcher) SetAfterRemove(fn func(absPath string)) {
 func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 	path := event.Name
 	ext := strings.ToLower(filepath.Ext(path))
+
+	if event.Has(fsnotify.Create|fsnotify.Write) && w.skippedBelow(path) {
+		return
+	}
 
 	switch {
 	case event.Has(fsnotify.Create):
@@ -431,9 +451,10 @@ func (w *Watcher) indexFile(ctx context.Context, path string) (indexed bool, err
 		_, ferr := fi.Index(ctx, absPath, absPath)
 		w.noteResult(absPath, ferr)
 		if ferr != nil {
-			slog.Warn("crawler: rich-format index failed, skipping", "path", path, "error", ferr)
 			if w.onFileError != nil {
-				w.onFileError(absPath, ferr)
+				w.onFileError(absPath, ferr) // the caller reports it; once is enough
+			} else {
+				slog.Warn("crawler: rich-format index failed, skipping", "path", path, "error", ferr)
 			}
 			w.removed(absPath) // its passages may be gone: nothing may vouch for it
 			return false, nil
