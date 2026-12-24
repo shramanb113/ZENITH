@@ -142,13 +142,16 @@ func AddMany(h int64, docs []BatchDoc) (int, error) {
 	return len(texts), nil
 }
 
-// Delete removes a document; an unknown id is not an error.
+// Delete removes a document, or what AddFile stored under id; an unknown id is
+// not an error.
 func Delete(h int64, id string) error {
 	db, err := lookup(h)
 	if err != nil {
 		return err
 	}
-	return db.Delete(context.Background(), id)
+	// DB.Delete knows nothing of a file's passages, which would stay searchable.
+	_, err = db.RemoveFile(context.Background(), id)
+	return err
 }
 
 // Get returns {"id","text","attrs"} for a document, or an error if absent.
