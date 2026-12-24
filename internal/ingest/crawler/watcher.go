@@ -3,13 +3,17 @@ package crawler
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
 )
 
@@ -75,6 +79,9 @@ type Watcher struct {
 	roots         []string                     // what Watch was asked to watch
 	walked        map[string]struct{}          // see seen.go
 	seen          map[string][sha256.Size]byte // see seen.go
+	failedRemote  map[string]struct{}          // see retry.go
+	retryMin      time.Duration
+	retryMax      time.Duration
 }
 
 // NewWatcher creates a Watcher backed by indexer.
@@ -99,6 +106,9 @@ func NewWatcher(indexer Indexer, logger ...*activitylog.Logger) (*Watcher, error
 		subtrees:     make(map[string]struct{}),
 		walked:       make(map[string]struct{}),
 		seen:         make(map[string][sha256.Size]byte),
+		failedRemote: make(map[string]struct{}),
+		retryMin:     defaultRetryMin,
+		retryMax:     defaultRetryMax,
 	}, nil
 }
 
@@ -201,10 +211,22 @@ func (w *Watcher) WatchMultiple(ctx context.Context, dirs []string) error {
 		slog.Info("crawler: watching directory", "dir", dir)
 	}
 
+	var retry <-chan time.Time // nil, so never ready, while nothing failed
+	delay := w.retryMin
 	for {
+		if retry == nil && w.anyFailed() {
+			retry = time.After(delay)
+		}
 		select {
 		case <-ctx.Done():
 			return w.watcher.Close()
+		case <-retry:
+			retry = nil
+			if w.retryFailed(ctx) {
+				delay = w.retryMin
+			} else {
+				delay = min(2*delay, w.retryMax)
+			}
 		case n, ok := <-notices:
 			if !ok {
 				return nil
@@ -313,6 +335,8 @@ func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 	case event.Has(fsnotify.Remove), event.Has(fsnotify.Rename):
 		w.forgetDirs(path)
 		absPath, _ := filepath.Abs(path)
+		// Runs after removed, below: the name may be taken again already.
+		defer w.replaced(ctx, absPath)
 		defer w.removed(absPath)
 		// A removed or moved directory arrives as one event for the directory
 		// itself, which does not say it was one, and a directory can be named
@@ -336,6 +360,20 @@ func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 			w.logger.Log("REMOVED", absPath)
 		}
 	}
+}
+
+// replaced handles a removed or renamed path that exists again as if it had
+// been created. Its own Create event cannot be relied on: on macOS fsnotify
+// reads the parent directory, and if it does so before it has seen the old
+// entry go, it takes the new one for the old and stays silent.
+func (w *Watcher) replaced(ctx context.Context, path string) {
+	// The exact spelling: a case-only rename leaves the old one openable where
+	// names ignore case.
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == filepath.Base(path) }) {
+		return
+	}
+	w.handleEvent(ctx, fsnotify.Event{Name: path, Op: fsnotify.Create})
 }
 
 // removeFile removes a deleted/renamed-away file's indexed content. For a
@@ -387,6 +425,7 @@ func (w *Watcher) indexFile(ctx context.Context, path string) (indexed bool, err
 			}
 		}
 		_, ferr := fi.Index(ctx, absPath, absPath)
+		w.noteResult(absPath, ferr)
 		if ferr != nil {
 			slog.Warn("crawler: rich-format index failed, skipping", "path", path, "error", ferr)
 			if w.onFileError != nil {
@@ -424,8 +463,20 @@ func (w *Watcher) indexFile(ctx context.Context, path string) (indexed bool, err
 		return failed(err)
 	}
 	if err := w.indexer.Add(ctx, absPath, text); err != nil {
-		return failed(err)
+		w.noteResult(absPath, err)
+		if !errors.Is(err, embedding.ErrRemote) {
+			return failed(err)
+		}
+		// The file is fine and the model is not answering: keep the version
+		// already indexed until a retry replaces it.
+		w.removed(absPath)
+		if w.onFileError != nil {
+			w.onFileError(absPath, err)
+			return false, nil
+		}
+		return false, err
 	}
+	w.noteResult(absPath, nil)
 	w.logger.Log("INDEXED", absPath)
 	if w.afterFile != nil {
 		w.afterFile(absPath)

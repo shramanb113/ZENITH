@@ -48,6 +48,7 @@ Supported formats:
 
 		printHeader("index", dir)
 
+		followOllamaIndex(cliFlags.dbPath)
 		if err := preflightEmbedder(context.Background()); err != nil {
 			return err
 		}

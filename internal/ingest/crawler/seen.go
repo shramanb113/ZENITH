@@ -91,6 +91,11 @@ func (w *Watcher) removed(path string) {
 			delete(w.seen, p)
 		}
 	}
+	for p := range w.failedRemote {
+		if within(p, path) && !pathExists(p) {
+			delete(w.failedRemote, p)
+		}
+	}
 	for p := range w.walked {
 		if within(p, path) {
 			delete(w.walked, p)

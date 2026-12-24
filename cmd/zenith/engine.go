@@ -57,6 +57,7 @@ func buildDB(opts ...zenith.Option) (*zenith.DB, *activitylog.Logger, func(), er
 	// The index decides which embedding model to use: an existing index records
 	// the model that built its vectors, and opening it with any other would mix
 	// vector spaces. So unless --model says otherwise, follow the index.
+	followOllamaIndex(cliFlags.dbPath)
 	if cliFlags.model == "" && !isRemoteKind(cliFlags.embedder) {
 		cliFlags.model = modelFromIndex(cliFlags.dbPath)
 	}

@@ -122,6 +122,8 @@ type Remote struct {
 func NewOllama(cfg RemoteConfig) (*Remote, error) {
 	if cfg.URL == "" {
 		cfg.URL = defaultOllamaURL
+	} else if !strings.Contains(cfg.URL, "://") && !strings.Contains(cfg.URL, "@") {
+		cfg.URL = "http://" + cfg.URL // host:port, as OLLAMA_HOST is written
 	}
 	if cfg.Model == "" {
 		cfg.Model = defaultOllamaModel
@@ -182,6 +184,14 @@ func newRemote(provider string, cfg RemoteConfig) (*Remote, error) {
 	path := strings.TrimRight(u.Path, "/")
 	switch {
 	case provider == ProviderOllama:
+		// A pasted endpoint or an OpenAI-style base would otherwise answer 404,
+		// which reads as "model not pulled".
+		for _, suffix := range []string{"/api/embed", "/api", "/v1"} {
+			if p, ok := strings.CutSuffix(path, suffix); ok {
+				path = p
+				break
+			}
+		}
 		path += "/api/embed"
 	case strings.HasSuffix(path, "/embeddings"):
 	case strings.HasSuffix(path, "/v1"):

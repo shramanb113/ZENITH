@@ -88,6 +88,7 @@ moment of a kill are still lost, same as any other crash-safe system.`,
 
 		printHeader("serve", addr)
 
+		followOllamaIndex(cliFlags.dbPath)
 		if cliFlags.model == "" && !isRemoteKind(cliFlags.embedder) {
 			cliFlags.model = modelFromIndex(cliFlags.dbPath)
 		}

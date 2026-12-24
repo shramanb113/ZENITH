@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
+	"github.com/shramanb113/ZENITH/internal/core/index"
 )
 
 // apiKeyEnv is the only place the API key is read from: a flag would leave it
@@ -56,6 +57,28 @@ func checkRemoteFlags(kind string) error {
 		}
 	}
 	return nil
+}
+
+// followOllamaIndex makes a command given no --embedder use the Ollama model
+// the index records, as modelFromIndex does for local models. An API index is
+// not followed: that would send text to a provider nobody named on this run.
+func followOllamaIndex(path string) {
+	if k := cliFlags.embedder; (k != "" && k != "auto") || cliFlags.model != "" {
+		return
+	}
+	info, err := index.Inspect(path)
+	if err != nil {
+		return
+	}
+	model, ok := strings.CutPrefix(info.Embedder, embedding.ProviderOllama+":")
+	if !ok {
+		return
+	}
+	model, _, _ = strings.Cut(model, "+doc:")
+	cliFlags.embedder = embedding.ProviderOllama
+	if m := cliFlags.ollamaModel; m == "" || m == "nomic-embed-text" { // the flag's default
+		cliFlags.ollamaModel = model
+	}
 }
 
 // isRemoteIdentity reports whether an index records a remote model.

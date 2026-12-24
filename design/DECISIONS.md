@@ -847,6 +847,16 @@ A chosen remote model is never replaced: a failed request is an error, not a qui
 
 ---
 
+## Ollama indexes are followed; API indexes are not
+
+**Decided.** A CLI command given no `--embedder` uses the Ollama model its index records. An API index still needs `--embedder api` and its flags. The watcher retries a file whose embedding request failed, and keeps the version already indexed meanwhile.
+
+**Why.** Ollama is the primary setup, and `status`, `ls`, `rm` and `search` all refused such an index without the flags. Following a local server sends text nowhere new; following an API record would send text to a provider nobody named on that run. A file that failed during an outage had no further event, so it stayed out of the index.
+
+**Costs.** The server address is not recorded, so a remote Ollama still needs `--ollama-url`. Retries are held in memory and end with the watcher.
+
+---
+
 ## A note on how this was built
 
 Every component in ZENITH was written from scratch. The WAL, the skip-list, the SSTable compactor, the BK-tree, the FST dictionary, the RRF ranker, the ONNX tokenizer, the WordPiece implementation, the mean pooling step — all of it. Nothing was outsourced to an embedded key-value store or a vector database library.

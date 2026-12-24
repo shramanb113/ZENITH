@@ -1,6 +1,10 @@
 package main
 
 import (
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
+	"time"
+	"strings"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -122,14 +126,7 @@ func runDoctor() error {
 		checks = append(checks, doctorCheck{name: "auto-start", warn: true, msg: "not registered (optional)", fix: "zenith watch install"})
 	}
 
-	// Embedder.
-	if _, err := localembedder.New(); err != nil {
-		checks = append(checks, doctorCheck{name: "embedder", warn: true,
-			msg: "ONNX model unavailable — semantic search disabled, lexical search works normally (" + err.Error() + ")",
-			fix: "use a build with CGO_ENABLED=1 and a C compiler, or run 'zenith index --embedder ollama'"})
-	} else {
-		checks = append(checks, doctorCheck{name: "embedder", ok: true, msg: "embedded ONNX model loads (semantic search on)"})
-	}
+	checks = append(checks, embedderCheck(dbPath, ""))
 
 	// Image OCR (opt-in, built with -tags ocr against libtesseract).
 	if image.OCRAvailable() {
@@ -215,6 +212,31 @@ func emitDoctorJSON(checks []doctorCheck) error {
 		return fmt.Errorf("%d check(s) failed", failed)
 	}
 	return nil
+}
+
+// embedderCheck asks for what the index at dbPath needs: the Ollama server and
+// model it records (at ollamaURL, "" for the default), else the bundled model.
+func embedderCheck(dbPath, ollamaURL string) doctorCheck {
+	if info, err := index.Inspect(dbPath); err == nil {
+		if model, ok := strings.CutPrefix(info.Embedder, embedding.ProviderOllama+":"); ok {
+			model, _, _ = strings.Cut(model, "+doc:")
+			r, err := embedding.NewOllama(embedding.RemoteConfig{URL: ollamaURL, Model: model, Timeout: time.Minute})
+			if err == nil {
+				_, err = r.Embed(context.Background(), "zenith")
+			}
+			if err != nil {
+				return doctorCheck{name: "embedder", msg: err.Error(),
+					fix: "start Ollama and run 'ollama pull " + model + "'"}
+			}
+			return doctorCheck{name: "embedder", ok: true, msg: "Ollama answers with " + model + " (the model this index uses)"}
+		}
+	}
+	if _, err := localembedder.New(); err != nil {
+		return doctorCheck{name: "embedder", warn: true,
+			msg: "ONNX model unavailable — semantic search disabled, lexical search works normally (" + err.Error() + ")",
+			fix: "use a build with CGO_ENABLED=1 and a C compiler, or run 'zenith index --embedder ollama'"}
+	}
+	return doctorCheck{name: "embedder", ok: true, msg: "embedded ONNX model loads (semantic search on)"}
 }
 
 // indexChecks inspects the index file without loading it: on-disk format,

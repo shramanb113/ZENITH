@@ -48,7 +48,7 @@ zenith search --embedder ollama "quarterly invoice"
 zenith status --embedder ollama   # what's indexed, what's stale, what it costs on disk
 ```
 
-The index follows your files. Delete one and `zenith index` (or `zenith prune`) drops its documents; `zenith prune --dry-run` shows what would go first. Only files that are certainly gone are dropped, and `zenith search` hides their results meanwhile. Run the dry run first on Linux and macOS: files on a drive or share that is not mounted look deleted there. `zenith watch run ~/Documents` keeps it up to date as you work (`zenith watch add` and `zenith watch start` for a saved list), and `zenith search` in another terminal can read it meanwhile. An index built with Ollama or an API needs the same `--embedder` flags on every command that opens it, including `status`, `prune`, `rm` and `watch`.
+The index follows your files. Delete one and `zenith index` (or `zenith prune`) drops its documents; `zenith prune --dry-run` shows what would go first. Only files that are certainly gone are dropped, and `zenith search` hides their results meanwhile. Run the dry run first on Linux and macOS: files on a drive or share that is not mounted look deleted there. `zenith watch run ~/Documents` keeps it up to date as you work (`zenith watch add` and `zenith watch start` for a saved list), and `zenith search` in another terminal can read it meanwhile. Later commands read the Ollama model from the index, so you only name it when you first build it (give `--ollama-url` again if Ollama is not on `localhost`). An API index needs the same `--embedder` flags on every command. While the model is not answering, the watcher keeps the old version of a changed file and retries.
 
 ## From Go
 
@@ -98,7 +98,7 @@ export ZENITH_EMBED_API_KEY=...
 zenith index --embedder api --embed-model text-embedding-3-small ~/Documents
 ```
 
-Pass the same flags to every later command on that index. In Go: `zenith.WithOllama("", "nomic-embed-text")` or `zenith.WithAPIEmbedder("", "text-embedding-3-small", key)`.
+With Ollama, later commands take the model from the index; with an API, pass the same flags to every command. In Go: `zenith.WithOllama("", "nomic-embed-text")` or `zenith.WithAPIEmbedder("", "text-embedding-3-small", key)`.
 
 With an API model, **your document and query text is sent to the provider**. Changing the model requires re-indexing. A model that fails is an error, never a quiet fall back to another. Details: [Bring your own model](reference/REFERENCE.md#bring-your-own-model-ollama-or-an-api).
 

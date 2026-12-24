@@ -341,8 +341,11 @@ documents. These are set for you: `nomic-embed-text` (`search_query: ` /
 (`""` for none), `ZENITH_EMBED_QUERY_PREFIX` / `ZENITH_EMBED_DOC_PREFIX` for
 `cmd/server`, or `zenith.EmbedPrefixes(query, document)`.
 
-**Every command.** A remote index is not recognised from the file alone: give the
-same flags to each command that opens it, or it stops with the flags to use.
+**Later commands.** The command line reads an Ollama model from the index, so no
+`--embedder` flag is needed (give `--ollama-url` if the server is not on
+`localhost`). An API index is never followed, because that would send text to a
+provider: give the same flags to each command, or it stops with the flags to use.
+`zenith-mcp` and `serve --http` always take their model from their own flags.
 `zenith watch install` takes the same flags and writes them into the auto-start
 entry, for example `zenith watch install --embedder ollama`. The API key is never
 written: with `--embedder api` the watcher reads `ZENITH_EMBED_API_KEY` from the
