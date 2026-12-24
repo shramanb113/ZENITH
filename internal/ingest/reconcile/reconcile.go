@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/core/chunkid"
+	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 )
 
 // Store is the part of an index a sweep needs.
@@ -61,7 +62,9 @@ func missingSource(id string) string {
 	return id
 }
 
-// Sweep removes every document under root whose source file no longer exists.
+// Sweep removes every document under root whose source file no longer exists,
+// or is one that indexing root now leaves out (hidden, a dependency folder, or
+// named by a .gitignore; see crawler.Ignorer).
 // exists reports whether a path is present on disk. Documents outside root
 // (including ids that are not paths) are never touched, and neither is
 // anything when the root is empty or the filesystem root, since either would
@@ -91,7 +94,27 @@ func Sweep(ctx context.Context, st Store, root string, exists func(string) bool)
 			ids = append(ids, id)
 		}
 	}
-	return removeVanished(ctx, st, ids, exists)
+	ignore := crawler.NewIgnorer(root)
+	// A store that knows what was asked to be indexed keeps what a folder below
+	// root holds: leaving it out of this walk says nothing about it.
+	below := strings.TrimSuffix(filepath.ToSlash(root), "/") + "/"
+	rooted, _ := st.(interface{ IndexedRoot(id string) string })
+	var check []string
+	kept := 0
+	for _, id := range ids {
+		if rooted != nil && strings.HasPrefix(filepath.ToSlash(rooted.IndexedRoot(id)), below) {
+			if _, found := SourceOf(id, exists); found {
+				kept++
+				continue
+			}
+		}
+		check = append(check, id)
+	}
+	res, err := removeVanished(ctx, st, check, func(p string) bool {
+		return exists(p) && !ignore.Excludes(filepath.FromSlash(p))
+	})
+	res.Checked += kept
+	return res, err
 }
 
 // removeVanished checks the source file of every id and removes, as one batch,

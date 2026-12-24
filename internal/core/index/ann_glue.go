@@ -45,6 +45,7 @@ func (e *Engine) SetANNThreshold(n int) {
 	e.vectors.Lock()
 	defer e.vectors.Unlock()
 	e.annMinDocs = n
+	e.cancelANNBuildLocked()
 	switch {
 	case n <= 0:
 		e.ann = nil
@@ -67,17 +68,28 @@ func (e *Engine) ANNActive() bool {
 // rebuildANNLocked builds the graph from every live vector (delta and
 // segments), in ID order so the graph is deterministic.
 func (e *Engine) rebuildANNLocked() {
-	type item struct {
-		id uint64
-		v  []uint16
-	}
-	items := make([]item, 0, e.vectorCount())
-	e.eachVector(func(id uint64, v []uint16) bool { items = append(items, item{id, v}); return true })
-	sort.Slice(items, func(i, j int) bool { return items[i].id < items[j].id })
+	e.cancelANNBuildLocked()
 	g := ann.New(annM, annEFConstruction)
-	for _, it := range items {
+	for _, it := range e.annItemsLocked() {
 		g.Insert(it.id, Float16ToFloats(it.v), it.v)
 	}
+	e.installANNLocked(g)
+}
+
+type annItem struct {
+	id uint64
+	v  []uint16
+}
+
+// annItemsLocked lists every live vector in ID order.
+func (e *Engine) annItemsLocked() []annItem {
+	items := make([]annItem, 0, e.vectorCount())
+	e.eachVector(func(id uint64, v []uint16) bool { items = append(items, annItem{id, v}); return true })
+	sort.Slice(items, func(i, j int) bool { return items[i].id < items[j].id })
+	return items
+}
+
+func (e *Engine) installANNLocked(g *ann.Index) {
 	e.ann = g
 	e.annFromDisk = false
 	e.annSaved = false
@@ -125,20 +137,22 @@ func (e *Engine) rebindANNSomeLocked(ids []uint64) {
 // annInsertLocked adds a document to the graph. vec is the decoded float32
 // vector and bits the stored float16 form (retained by the graph).
 func (e *Engine) annInsertLocked(id uint64, vec []float32, bits []uint16) {
+	e.annTouchLocked(id)
 	if e.ann == nil {
 		if e.annMinDocs > 0 && e.vectorCount() >= e.annMinDocs {
-			e.rebuildANNLocked() // already includes id: it is in the store
+			e.startANNBuildLocked() // already includes id: it is in the store
 		}
 		return
 	}
 	e.ann.Insert(id, vec, bits)
 	e.annChanges++
 	if e.ann.NeedsRebuild() {
-		e.rebuildANNLocked()
+		e.startANNBuildLocked()
 	}
 }
 
 func (e *Engine) annDeleteLocked(id uint64) {
+	e.annTouchLocked(id)
 	if e.ann != nil {
 		e.ann.Delete(id)
 		e.annChanges++

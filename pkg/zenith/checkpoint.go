@@ -51,13 +51,19 @@ type checkpointJob struct {
 // walArchives lists the archived journals of the WAL at walPath, oldest first,
 // and the highest archive number in use.
 func walArchives(walPath string) (files []string, maxSeq int) {
-	matches, _ := filepath.Glob(walPath + walArchiveInfix + "*")
-	for _, m := range matches {
-		n, err := strconv.Atoi(strings.TrimPrefix(m, walPath+walArchiveInfix))
+	// Not filepath.Glob: the path may itself hold "[", "*" or "?".
+	dir, prefix := filepath.Dir(walPath), filepath.Base(walPath)+walArchiveInfix
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		num, ok := strings.CutPrefix(e.Name(), prefix)
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(num)
 		if err != nil {
 			continue // not one of ours
 		}
-		files = append(files, m)
+		files = append(files, filepath.Join(dir, e.Name()))
 		maxSeq = max(maxSeq, n)
 	}
 	// Archive numbers are zero-padded, so lexical order is chronological.
@@ -85,6 +91,7 @@ func (db *DB) beginCheckpointLocked() (*checkpointJob, error) {
 			// records stay in the live journal, and a later checkpoint cuts it.
 			slog.Warn("zenith: could not rotate the WAL; its records stay until the next checkpoint", "error", err)
 		} else {
+			db.engine.SetFrozenWALMark(uint64(db.walSeq))
 			db.walMu.Lock()
 			db.walArchives = append(db.walArchives, archive)
 			db.walMu.Unlock()
@@ -174,14 +181,24 @@ func (db *DB) checkpointSyncLocked() error {
 }
 
 // walOpenArchives is used by Open: it reads the archives a crash left behind.
-func walOpenArchives(walPath string) (files []string, records []wal.Record, maxSeq int, err error) {
-	files, maxSeq = walArchives(walPath)
-	for _, f := range files {
+// Archives numbered up to covered are already in the committed segments, and
+// replaying them would undo later writes: they are deleted, not read. maxSeq is
+// never below covered, so new archives are numbered past it.
+func walOpenArchives(walPath string, covered int) (files []string, records []wal.Record, maxSeq int, err error) {
+	all, maxSeq := walArchives(walPath)
+	for _, f := range all {
+		if n, _ := strconv.Atoi(f[strings.LastIndex(f, walArchiveInfix)+len(walArchiveInfix):]); n <= covered {
+			if err := fsx.Remove(f); err != nil && !os.IsNotExist(err) {
+				slog.Warn("zenith: could not remove an archived WAL that is already applied", "file", f, "error", err)
+			}
+			continue
+		}
 		recs, rerr := wal.ReadFile(f)
 		if rerr != nil {
 			return nil, nil, 0, fmt.Errorf("zenith: read archived wal %s: %w", filepath.Base(f), rerr)
 		}
+		files = append(files, f)
 		records = append(records, recs...)
 	}
-	return files, records, maxSeq, nil
+	return files, records, max(maxSeq, covered), nil
 }

@@ -90,6 +90,7 @@ type namespace struct {
 
 // Server is an http.Handler factory plus the namespace table. Safe for concurrent use.
 type Server struct {
+	retired []*zenith.DB // dropped under mu, closed by unlockAndClose
 	cfg Config
 	ana *analysis.StandardAnalyzer
 	mu  sync.Mutex
@@ -252,7 +253,7 @@ func (s *Server) Run(ctx context.Context, interval time.Duration) {
 // Sweep closes namespaces idle for longer than TTL.
 func (s *Server) Sweep() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockAndClose()
 	cutoff := s.cfg.Now().Add(-s.cfg.TTL)
 	for name, n := range s.ns {
 		if n.used.Before(cutoff) {
@@ -264,9 +265,20 @@ func (s *Server) Sweep() {
 // Close drops every namespace.
 func (s *Server) Close() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockAndClose()
 	for name := range s.ns {
 		s.dropLocked(name, "shutdown")
+	}
+}
+
+// unlockAndClose releases mu and then closes what dropLocked removed: closing
+// waits for a namespace's searches, which must not stall the other namespaces.
+func (s *Server) unlockAndClose() {
+	old := s.retired
+	s.retired = nil
+	s.mu.Unlock()
+	for _, db := range old {
+		_ = db.Close()
 	}
 }
 
@@ -277,7 +289,7 @@ func (s *Server) dropLocked(name, reason string) {
 	}
 	delete(s.ns, name)
 	s.lru.Remove(n.elem)
-	_ = n.db.Close()
+	s.retired = append(s.retired, n.db)
 	metrics.NamespacesActive.Dec()
 	metrics.NamespaceEvictionsTotal.WithLabelValues(reason).Inc()
 }
@@ -415,7 +427,7 @@ func (s *Server) putDocs(w http.ResponseWriter, r *http.Request) {
 	n := &namespace{db: db, ndocs: len(docs), spans: spans, used: s.cfg.Now()}
 	n.elem = s.lru.PushFront(name)
 	s.ns[name] = n
-	s.mu.Unlock()
+	s.unlockAndClose()
 	metrics.NamespacesActive.Inc()
 
 	s.cfg.Log.Info("namespace indexed", "ns", name, "docs", len(docs), "ms", time.Since(start).Milliseconds())
@@ -650,6 +662,6 @@ func (s *Server) facetsNS(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteNS(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.dropLocked(r.PathValue("ns"), "deleted")
-	s.mu.Unlock()
+	s.unlockAndClose()
 	w.WriteHeader(http.StatusNoContent)
 }

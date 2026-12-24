@@ -612,6 +612,21 @@ func chromaIncludesOne(include []string, want string) bool {
 // and {"$and"|"$or": [...]} at any nesting level. See the file-level
 // comment for what's deliberately not translated.
 func chromaWhereToFilter(where map[string]any) (zenith.Filter, error) {
+	nodes := 0
+	return chromaWhere(where, 1, &nodes)
+}
+
+// A where document has the limits of ZENITH's own JSON filters.
+const (
+	chromaMaxDepth = 16
+	chromaMaxNodes = 512
+)
+
+func chromaWhere(where map[string]any, depth int, nodes *int) (zenith.Filter, error) {
+	*nodes += 1 + len(where)
+	if depth > chromaMaxDepth || *nodes > chromaMaxNodes {
+		return zenith.Filter{}, fmt.Errorf("chroma: where is too deep or too large (limits: depth %d, %d clauses)", chromaMaxDepth, chromaMaxNodes)
+	}
 	var clauses []zenith.Filter
 	for key, val := range where {
 		switch key {
@@ -626,7 +641,7 @@ func chromaWhereToFilter(where map[string]any) (zenith.Filter, error) {
 				if !ok {
 					return zenith.Filter{}, fmt.Errorf("chroma: %q entries must be objects", key)
 				}
-				f, err := chromaWhereToFilter(sm)
+				f, err := chromaWhere(sm, depth+1, nodes)
 				if err != nil {
 					return zenith.Filter{}, err
 				}

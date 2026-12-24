@@ -23,10 +23,14 @@ var (
 	// ErrInvalidFilter is returned when a filter expression is malformed (an
 	// unknown operator, a missing field, too deep or too large).
 	ErrInvalidFilter       = index.ErrInvalidFilter
+	ErrQueryTooLong        = index.ErrQueryTooLong
 	ErrIndexFull           = errors.New("zenith: index has reached the configured memory limit")
 	ErrIncompatibleVersion = errors.New("zenith: index file uses an older on-disk format — convert it with `zenith migrate <file>` (or zenith.Migrate), or delete it and re-index")
 	// ErrEmbedding matches any failure of a remote embedding model (see
 	// WithOllama and WithAPIEmbedder).
+	// ErrCorrupt is returned by Open when the index files cannot be read. Nothing
+	// is changed on disk. See WithRecoverFromLog.
+	ErrCorrupt             = errors.New("zenith: the index is damaged — restore it from a backup, or open it with WithRecoverFromLog to set the files aside and keep only what the write-ahead log holds")
 	ErrEmbedding           = embedding.ErrRemote
 	ErrEmbedderMismatch    = errors.New("zenith: index file was written with a different embedder — delete it and re-index, or reopen with the original embedder")
 )
@@ -36,7 +40,7 @@ var (
 // document), as opposed to a server-side failure. Servers use it to answer
 // with a client error instead of an internal one.
 func IsInvalidInput(err error) bool {
-	for _, target := range []error{ErrInvalidID, ErrIDTooLong, ErrEmptyDocument, ErrInvalidAttrs, ErrInvalidOption, ErrInvalidFilter} {
+	for _, target := range []error{ErrInvalidID, ErrIDTooLong, ErrEmptyDocument, ErrInvalidAttrs, ErrInvalidOption, ErrInvalidFilter, ErrQueryTooLong} {
 		if errors.Is(err, target) {
 			return true
 		}

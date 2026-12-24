@@ -3,9 +3,36 @@
 package zenith
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 )
+
+// lockOffset puts the locked byte far past the file's content, which stays
+// readable: Windows byte-range locks are mandatory.
+const lockOffset = 1 << 30
+
+// tryLockFile takes an exclusive kernel lock on f without waiting. Any error
+// other than errLockHeld means the filesystem cannot lock.
+func tryLockFile(f *os.File) error {
+	err := windows.LockFileEx(windows.Handle(f.Fd()),
+		windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0,
+		&windows.Overlapped{Offset: lockOffset})
+	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) || errors.Is(err, windows.ERROR_IO_PENDING) {
+		return errLockHeld
+	}
+	return err
+}
+
+// removeLockFile closes first: an open file cannot be removed, which also keeps
+// us from removing one that a new holder has opened.
+func removeLockFile(f *os.File, path string) {
+	f.Close()
+	os.Remove(path)
+}
 
 const processQueryInformation = 0x0400
 

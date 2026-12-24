@@ -56,7 +56,7 @@ func (e *Engine) SaveANN() error {
 	g, path, changes, saved := e.ann, e.dbPath, e.annChanges, e.annSaved
 	ident := e.annIdentity()
 	e.mu.RUnlock()
-	if g == nil || path == "" {
+	if g == nil || path == "" || e.readOnly {
 		return nil
 	}
 	if changes == 0 && saved {
@@ -105,14 +105,14 @@ func (e *Engine) SaveANN() error {
 	}
 	e.annSaved = true
 	e.mu.Unlock()
-	slog.Info("ANN graph saved", "path", final, "nodes", n, "duration", time.Since(start))
+	slog.Debug("ANN graph saved", "path", final, "nodes", n, "duration", time.Since(start))
 	return nil
 }
 
 // maybeSaveANNAsyncLocked starts a background SaveANN when many graph mutations
 // piled up since the last one (force: whenever any did). Engine.mu held.
 func (e *Engine) maybeSaveANNAsyncLocked(force bool) {
-	if e.ann == nil || e.dbPath == "" {
+	if e.ann == nil || e.dbPath == "" || e.readOnly {
 		return
 	}
 	if e.annChanges == 0 || (!force && e.annChanges < annSaveEvery) {
@@ -141,11 +141,11 @@ func (e *Engine) tryLoadANNLocked() bool {
 	}
 	g, ident, err := ann.Read(data)
 	if err != nil {
-		slog.Info("index: ANN graph file unusable, rebuilding", "error", err)
+		slog.Debug("index: ANN graph file unusable, rebuilding", "error", err)
 		return false
 	}
 	if !bytes.Equal(ident, e.annIdentity()) {
-		slog.Info("index: ANN graph file was built for something else, rebuilding")
+		slog.Debug("index: ANN graph file was built for something else, rebuilding")
 		return false
 	}
 
@@ -164,7 +164,7 @@ func (e *Engine) tryLoadANNLocked() bool {
 		todo = append(todo, pending{id, v}) // new since the file, or replaced
 	})
 	if total == 0 || len(todo)*2 > total {
-		slog.Info("index: ANN graph file is too stale to reuse, rebuilding", "stale", len(todo), "vectors", total)
+		slog.Debug("index: ANN graph file is too stale to reuse, rebuilding", "stale", len(todo), "vectors", total)
 		return false
 	}
 	gone := g.Finish()
@@ -175,6 +175,6 @@ func (e *Engine) tryLoadANNLocked() bool {
 	e.annFromDisk = true
 	e.annSaved = true
 	e.annChanges = int64(len(todo) + gone)
-	slog.Info("index: ANN graph restored", "vectors", total, "inserted", len(todo), "removed", gone)
+	slog.Debug("index: ANN graph restored", "vectors", total, "inserted", len(todo), "removed", gone)
 	return true
 }

@@ -73,7 +73,7 @@ func (e *Engine) Save(path string) error {
 	e.mu.RLock()
 	nsegs := len(e.segs)
 	e.mu.RUnlock()
-	slog.Info("Index saved", "path", path, "segments", nsegs, "duration", time.Since(start))
+	slog.Debug("Index saved", "path", path, "segments", nsegs, "duration", time.Since(start))
 	return nil
 }
 
@@ -111,7 +111,31 @@ func (e *Engine) FinishCheckpoint(path string) error {
 	if err := e.flushFrozen(pathutil.Clean(path)); err != nil {
 		return err
 	}
-	slog.Info("Checkpoint written", "path", path, "duration", time.Since(start))
+	slog.Debug("Checkpoint written", "path", path, "duration", time.Since(start))
+	return nil
+}
+
+// Bind commits an empty manifest at path if the engine has no file yet, so that
+// the embedder's identity is on disk before a caller journals vectors.
+func (e *Engine) Bind(path string) error {
+	e.mu.RLock()
+	bound := e.dbPath != ""
+	e.mu.RUnlock()
+	if bound {
+		return nil
+	}
+	e.saveMu.Lock()
+	defer e.saveMu.Unlock()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	path = pathutil.Clean(path)
+	if adopting, err := e.bindLocked(path); err != nil || !adopting {
+		return err
+	}
+	if err := e.commitManifestLocked(); err != nil {
+		e.dbPath = ""
+		return err
+	}
 	return nil
 }
 
@@ -142,7 +166,7 @@ func (e *Engine) nextGenLocked() uint64 {
 }
 
 func (e *Engine) manifestLocked() manifestBody {
-	m := manifestBody{Generation: e.manifestGen + 1, NextGen: e.nextGen}
+	m := manifestBody{Generation: e.manifestGen + 1, NextGen: e.nextGen, WALCovered: e.walCovered}
 	for _, l := range e.segs {
 		m.Segments = append(m.Segments, manifestSegment{
 			File: pathutil.Base(l.file), Gen: l.gen, Docs: l.seg.NumDocs(), Bytes: int64(l.seg.Size()),
@@ -242,7 +266,10 @@ func (e *Engine) flushFrozen(path string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.segs = append(e.segs, nl)
+	covered := e.walCovered
+	e.walCovered = max(covered, f.walMark)
 	if err := e.commitManifestLocked(); err != nil {
+		e.walCovered = covered
 		// The segment is not committed: drop it again so memory and disk agree.
 		e.segs = e.segs[:len(e.segs)-1]
 		seg.Close()
@@ -443,6 +470,8 @@ func (e *Engine) writeMem(m *memLayer, file string) error {
 // ErrIncompatibleVersion (a *LegacyFormatError); convert them with LoadLegacy
 // / `zenith migrate`.
 func (e *Engine) Load(path string) error {
+	e.fstMu.Lock() // a running FST build would install the old vocabulary
+	defer e.fstMu.Unlock()
 	e.compactMu.Lock() // a running merge reads the mapped segments Load would unmap
 	defer e.compactMu.Unlock()
 	e.saveMu.Lock() // and so does a running flush
@@ -452,12 +481,51 @@ func (e *Engine) Load(path string) error {
 	return e.loadLocked(pathutil.Clean(path))
 }
 
+// loadTestHook, when set by a test, runs between reading the manifest and
+// opening the segments it lists.
+var loadTestHook func()
+
+// readOnlyLoadTries bounds how often a read-only load starts over because a
+// live writer changed the index underneath it.
+const readOnlyLoadTries = 20
+
 func (e *Engine) loadLocked(path string) error {
+	err := e.loadOnceLocked(path)
+	// A writer may replace the manifest and delete the segments it no longer
+	// lists between our two reads: the new manifest is then the one to read.
+	for try := 1; e.readOnly && try < readOnlyLoadTries && retryableLoad(err); try++ {
+		time.Sleep(time.Duration(try) * 5 * time.Millisecond)
+		err = e.loadOnceLocked(path)
+	}
+	return err
+}
+
+func retryableLoad(err error) bool {
+	if fsx.HeldByOther(err) {
+		return true
+	}
+	// Only a listed segment that has gone; a missing manifest is a fresh start.
+	var seg *missingSegmentError
+	return errors.As(err, &seg)
+}
+
+type missingSegmentError struct {
+	file string
+	err  error
+}
+
+func (m *missingSegmentError) Error() string {
+	return fmt.Sprintf("index: open segment %s: %v", m.file, m.err)
+}
+
+func (m *missingSegmentError) Unwrap() error { return m.err }
+
+func (e *Engine) loadOnceLocked(path string) error {
 	start := time.Now()
 	name, dims, m, err := readManifest(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			slog.Info("No persistence file found, starting fresh", "path", path)
+			slog.Debug("No persistence file found, starting fresh", "path", path)
 		}
 		return err
 	}
@@ -467,6 +535,9 @@ func (e *Engine) loadLocked(path string) error {
 
 	// Open every segment before touching engine state, so a failure leaves the
 	// engine exactly as it was.
+	if loadTestHook != nil {
+		loadTestHook()
+	}
 	dir := pathutil.Dir(path)
 	layers := make([]*segLayer, 0, len(m.Segments))
 	closeAll := func() {
@@ -478,6 +549,16 @@ func (e *Engine) loadLocked(path string) error {
 		file := pathutil.Join(dir, ms.File)
 		seg, err := segment.Open(file)
 		if err != nil {
+			closeAll()
+			if errors.Is(err, os.ErrNotExist) {
+				return &missingSegmentError{file: ms.File, err: err}
+			}
+			return fmt.Errorf("index: open segment %s: %w", ms.File, err)
+		}
+		// Reading a damaged section can index out of range long after Open, so
+		// every section's checksum is checked before any is used.
+		if err := seg.Verify(); err != nil {
+			seg.Close()
 			closeAll()
 			return fmt.Errorf("index: open segment %s: %w", ms.File, err)
 		}
@@ -497,6 +578,7 @@ func (e *Engine) loadLocked(path string) error {
 	e.needGC = false
 	e.nextGen = m.NextGen
 	e.manifestGen = m.Generation
+	e.walCovered = m.WALCovered
 	e.pendingDels = nil
 	e.bk = nil
 	e.bm25.SetBacking(segBacking{e})
@@ -529,24 +611,28 @@ func (e *Engine) loadLocked(path string) error {
 
 	e.attrIdx = rebuildAttrIndex(e.attrs)
 
-	gcSegments(path, m)
+	// A read-only load deletes nothing: an unlisted segment or manifest temp
+	// file may be what a live writer is committing right now.
+	if !e.readOnly {
+		gcSegments(path, m)
+	}
 	e.rebuildANNAfterLoadLocked()
 
 	if e.fstPath != "" && e.tryLoadFSTFromDiskLocked() {
-		slog.Info("Index loaded", "docs", e.docCountLocked(), "segments", len(e.segs), "duration", time.Since(start))
+		slog.Debug("Index loaded", "docs", e.docCountLocked(), "segments", len(e.segs), "duration", time.Since(start))
 		return nil
 	}
 	if err := e.rebuildFSTLocked(); err != nil {
 		slog.Warn("index: FST rebuild after load failed", "error", err)
 	}
-	slog.Info("Index loaded", "docs", e.docCountLocked(), "segments", len(e.segs), "duration", time.Since(start))
+	slog.Debug("Index loaded", "docs", e.docCountLocked(), "segments", len(e.segs), "duration", time.Since(start))
 	return nil
 }
 
 // tryLoadFSTFromDiskLocked reuses a persisted FST when it matches the loaded vocabulary.
 func (e *Engine) tryLoadFSTFromDiskLocked() bool {
 	if err := e.fst.OpenFromFile(e.fstPath); err != nil {
-		slog.Info("index: FST file not found, rebuilding", "path", e.fstPath)
+		slog.Debug("index: FST file not found, rebuilding", "path", e.fstPath)
 		return false
 	}
 	// A stale FST file (from another run, or a save that did not complete) must
@@ -557,17 +643,18 @@ func (e *Engine) tryLoadFSTFromDiskLocked() bool {
 		return false
 	}
 	e.fstSize = e.fst.Size()
-	e.fstDirty = false
+	e.fstBuiltGen = e.fstGen
 	if w, ok := e.analyzer.(analysis.FSTWirer); ok {
 		w.SetFST(e.fst)
 	}
-	slog.Info("index: FST loaded from disk", "path", e.fstPath, "terms", e.fst.Size())
+	slog.Debug("index: FST loaded from disk", "path", e.fstPath, "terms", e.fst.Size())
 	return true
 }
 
 // closeLayersLocked unmaps every segment. Anything aliasing them (the ANN
 // graph's vector slices) must already be dropped or about to be replaced.
 func (e *Engine) closeLayersLocked() {
+	e.cancelANNBuildLocked()
 	e.ann = nil
 	for _, l := range e.segs {
 		if err := l.seg.Close(); err != nil {
@@ -587,6 +674,8 @@ func (e *Engine) Close() error {
 	// down the engine's files out from under it.
 	e.annWG.Wait()
 
+	e.fstMu.Lock()
+	defer e.fstMu.Unlock()
 	e.compactMu.Lock()
 	defer e.compactMu.Unlock()
 	e.saveMu.Lock()

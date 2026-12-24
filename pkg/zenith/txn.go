@@ -65,11 +65,7 @@ func (db *DB) RemoveBatch(ctx context.Context, ids []string) (err error) {
 
 	var stored []string
 	for _, id := range ids {
-		if at := db.storedIDs(id); len(at) > 0 {
-			stored = append(stored, at...)
-		} else {
-			stored = append(stored, id)
-		}
+		stored = append(stored, db.deletionIDs(id)...)
 	}
 	slices.Sort(stored)
 	return db.removeLocked(ctx, slices.Compact(stored))

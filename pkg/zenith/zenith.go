@@ -69,6 +69,9 @@ type DB struct {
 	engine   *index.Engine
 	semantic bool // a working embedding model is active (see Semantic)
 	remote   bool // that model is reached over HTTP: its failures are errors
+	// ahead: queries are embedded before mu is taken, because the model may be
+	// slow (a remote one, or the caller's own).
+	ahead bool
 	// counter measures texts against the model's window; nil stores all whole.
 	counter embedding.TokenCounter
 	// window is the same, kept also when documents are stored whole; nil when
@@ -136,12 +139,19 @@ func Open(path string, opt ...Option) (*DB, error) {
 
 	semantic := embedderIsSemantic(emb)
 	if o.requireSemantic && !semantic {
+		if o.embedErr != nil {
+			return nil, fmt.Errorf("%w: %v", ErrSemanticUnavailable, o.embedErr)
+		}
 		return nil, ErrSemanticUnavailable
 	}
 	if !semantic && !o.bm25Only {
 		// One clear line at Open instead of a warning per document later:
 		// search still works, but only on keywords, typos and phonetics.
-		slog.Warn("zenith: no embedding model available; running keyword-only (build with CGO_ENABLED=1 or pass WithEmbedder). Use WithRequireSemantic() to make this an error.")
+		var why []any
+		if o.embedErr != nil {
+			why = []any{"error", o.embedErr}
+		}
+		slog.Warn("zenith: no embedding model available; running keyword-only (build with CGO_ENABLED=1 or pass WithEmbedder). Use WithRequireSemantic() to make this an error.", why...)
 	}
 
 	cfg := config.DefaultConfig()
@@ -180,6 +190,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 		opts:     o,
 		semantic: semantic,
 		remote:   remote,
+		ahead:    remote || o.embedder != nil,
 		calib:    make(chan struct{}, 1),
 	}
 	db.closing, db.stopRemotes = context.WithCancel(context.Background())
@@ -214,6 +225,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 
 	if o.readOnly {
 		// No lock, no log, no writes: load the last checkpoint and stop.
+		eng.SetReadOnly()
 		if err := eng.Load(absPath); err != nil && !os.IsNotExist(err) {
 			switch {
 			case errors.Is(err, index.ErrIncompatibleVersion):
@@ -235,14 +247,6 @@ func Open(path string, opt ...Option) (*DB, error) {
 	// Open (or create) the WAL journal alongside the gob file.
 	walPath := absPath + ".wal"
 	db.walPath = walPath
-	// A crash mid-checkpoint leaves archived journals beside the live one; they
-	// hold the oldest records, so they replay first.
-	archives, archivedRecords, archiveSeq, err := walOpenArchives(walPath)
-	if err != nil {
-		fl.release()
-		return nil, err
-	}
-	db.walArchives, db.walSeq = archives, archiveSeq
 	walCfg := wal.WALConfig{SyncMode: wal.SyncAlways, Dir: filepath.Dir(absPath)}
 	docWAL, liveRecords, err := wal.OpenWAL(walPath, walCfg)
 	if err != nil {
@@ -250,39 +254,43 @@ func Open(path string, opt ...Option) (*DB, error) {
 		return nil, fmt.Errorf("zenith: open wal: %w", err)
 	}
 	db.docWAL = docWAL
-	walRecords := append(archivedRecords, liveRecords...)
 
-	// Load the gob snapshot. Corruption-resistant: if the gob is unreadable
-	// (but not a version mismatch) and the WAL has records, rebuild from WAL
-	// only. If both are missing/empty, surface the error so the caller knows.
-	gobErr := eng.Load(absPath)
-	if gobErr != nil && !os.IsNotExist(gobErr) {
-		if errors.Is(gobErr, index.ErrIncompatibleVersion) {
+	// Load the last checkpoint. A file that cannot be read is an error, never an
+	// empty index: the WAL holds only what was added since that checkpoint, and
+	// the next checkpoint would delete the rest.
+	if loadErr := eng.Load(absPath); loadErr != nil && !os.IsNotExist(loadErr) {
+		fail := func(err error) (*DB, error) {
 			_ = docWAL.Close()
 			fl.release()
-			return nil, ErrIncompatibleVersion
+			return nil, err
 		}
-		if errors.Is(gobErr, index.ErrEmbedderMismatch) {
-			// Unlike a corrupt gob, this file decodes fine — it was just built
-			// with a different embedder. Loading it anyway (or silently
-			// rebuilding from the WAL) would mix incompatible vector spaces,
-			// so refuse outright rather than falling through to WAL recovery.
-			_ = docWAL.Close()
-			fl.release()
-			return nil, fmt.Errorf("%w: %v", ErrEmbedderMismatch, gobErr)
+		switch {
+		case errors.Is(loadErr, index.ErrIncompatibleVersion):
+			return fail(ErrIncompatibleVersion)
+		case errors.Is(loadErr, index.ErrEmbedderMismatch):
+			return fail(fmt.Errorf("%w: %v", ErrEmbedderMismatch, loadErr))
+		case !o.recoverFromLog:
+			return fail(fmt.Errorf("%w: %v", ErrCorrupt, loadErr))
 		}
-		if len(walRecords) == 0 {
-			// Corrupt gob and no WAL data to recover from — user must rebuild.
-			_ = docWAL.Close()
-			fl.release()
-			return nil, fmt.Errorf("zenith: %w", gobErr)
+		aside, err := moveIndexAside(absPath)
+		if err != nil {
+			return fail(fmt.Errorf("zenith: move the damaged index aside: %w", err))
 		}
-		// Corrupt gob but WAL has records — rebuild from WAL.
-		slog.Warn("zenith: gob corrupt, rebuilding from WAL", "error", gobErr)
+		slog.Warn("zenith: damaged index moved aside; rebuilding from the log only", "error", loadErr, "moved_to", aside)
 	}
 
-	// Replay WAL delta on top of the gob baseline (or as full history if gob
-	// was corrupt). Put records written by this binary carry their embedding
+	// A crash mid-checkpoint leaves archived journals beside the live one; they
+	// hold the oldest records, so they replay first.
+	archives, archivedRecords, archiveSeq, err := walOpenArchives(walPath, int(eng.WALCovered()))
+	if err != nil {
+		_ = docWAL.Close()
+		fl.release()
+		return nil, err
+	}
+	db.walArchives, db.walSeq = archives, archiveSeq
+	walRecords := append(archivedRecords, liveRecords...)
+
+	// Replay the WAL on top of the checkpoint. Put records written by this binary carry their embedding
 	// alongside the text (see encodeWALValue), so replay re-indexes without
 	// re-embedding every document — the previous behaviour made crash
 	// recovery cost scale with ONNX inference time, not just WAL size.
@@ -299,11 +307,15 @@ func Open(path string, opt ...Option) (*DB, error) {
 			case wal.OpTypePut:
 				body, groups := splitWALGroups(r.Value)
 				text, vec, attrs := decodeWALValue(body)
-				_ = eng.AddDoc(context.Background(), index.BatchDoc{
+				if err := eng.AddDoc(context.Background(), index.BatchDoc{
 					ID: string(r.Key), Text: text, Vector: vec, Attrs: attrs, Groups: groups,
-				})
+				}); err != nil {
+					slog.Warn("zenith: could not replay a write from the log", "id", string(r.Key), "error", err)
+				}
 			case wal.OpTypeDelete:
-				_ = eng.Remove(context.Background(), string(r.Key))
+				if err := eng.Remove(context.Background(), string(r.Key)); err != nil {
+					slog.Warn("zenith: could not replay a delete from the log", "id", string(r.Key), "error", err)
+				}
 			}
 		}
 	}
@@ -698,7 +710,8 @@ func (db *DB) Get(id string) (text string, found bool, err error) {
 	return db.joinParts(id)
 }
 
-// Delete removes a document from the index. Idempotent — deleting a
+// Delete removes a document from the index, including the passages AddFile cut
+// from the file of that id. Idempotent — deleting a
 // non-existent id returns nil.
 func (db *DB) Delete(ctx context.Context, id string) (err error) {
 	if db == nil {
@@ -727,11 +740,7 @@ func (db *DB) Delete(ctx context.Context, id string) (err error) {
 		return ErrReadOnly
 	}
 
-	ids := db.storedIDs(id)
-	if len(ids) == 0 {
-		ids = []string{id}
-	}
-	return db.removeLocked(ctx, ids)
+	return db.removeLocked(ctx, db.deletionIDs(id))
 }
 
 // WAL Put-record Value tags. walValueHasVector (1) is the P0-4 layout
@@ -906,6 +915,7 @@ func (db *DB) Close() (err error) {
 		// files (required on Windows before they can be deleted or replaced, and
 		// releases address space everywhere).
 		if db.engine != nil && db.path != "" && !db.opts.readOnly {
+			db.engine.WaitANN() // a graph still being built is worth saving
 			if saveErr := db.engine.SaveANN(); saveErr != nil {
 				slog.Warn("zenith: could not save the ANN graph", "error", saveErr)
 			}
@@ -1234,7 +1244,8 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 		// entirely — pure lexical (BM25 + n-gram + fuzzy) search only.
 		return &nullEmbedder{}, nil
 	}
-	if shared, err := sharedLocalEmbedder("", ""); err == nil {
+	shared, err := sharedLocalEmbedder("", "")
+	if err == nil {
 		localEmb, err := withWindow(shared, o.chunking.Window)
 		if err != nil {
 			return nil, fmt.Errorf("zenith: %w", err)
@@ -1246,6 +1257,7 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 		}
 		return localEmb, nil
 	}
+	o.embedErr = err // why, for Open to report
 	return embedding.NewDeterministicEmbedder(384), nil
 }
 

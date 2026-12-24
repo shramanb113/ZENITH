@@ -1209,9 +1209,12 @@ func TestPersistent_CorruptGobFallsBackToWAL(t *testing.T) {
 		t.Fatalf("corrupt gob: %v", err)
 	}
 
-	// Phase 4: reopen — must fall back to WAL-only rebuild.
-	// doc1 is lost (gob corrupted), doc2 must be found (WAL intact).
-	db2, err := zenith.Open(path, zenith.WithBM25Only())
+	// Phase 4: a plain reopen refuses; the explicit recovery rebuilds from the
+	// WAL: doc1 is lost (file corrupted), doc2 must be found (WAL intact).
+	if _, err := zenith.Open(path, zenith.WithBM25Only()); !errors.Is(err, zenith.ErrCorrupt) {
+		t.Fatalf("Open of a damaged index: %v, want ErrCorrupt", err)
+	}
+	db2, err := zenith.Open(path, zenith.WithBM25Only(), zenith.WithRecoverFromLog())
 	if err != nil {
 		t.Fatalf("Open after corruption: %v", err)
 	}

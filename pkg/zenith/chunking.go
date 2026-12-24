@@ -147,9 +147,10 @@ func (db *DB) storedIDs(id string) []string {
 
 // commitOptions adjusts a commit.
 type commitOptions struct {
-	atomic bool
-	embeds map[string]string        // id → what to embed, for documents stored whole
-	drop   func() ([]string, error) // further stored ids to delete, read under db.mu
+	atomic   bool
+	embeds   map[string]string        // id → what to embed, for documents stored whole
+	progress func(done, total int)    // see FileOnProgress
+	drop     func() ([]string, error) // further stored ids to delete, read under db.mu
 }
 
 // dropLocked lists the passages of the version of id that puts does not
@@ -179,10 +180,13 @@ func (db *DB) writable() error {
 	return nil
 }
 
+// embedStep is how many passages are embedded between checks of the context.
+const embedStep = 128
+
 // prepare cuts and embeds docs. It takes no part of db.mu, so that reads carry
 // on however much there is to embed. The vectors are computed once and used for
 // both the log (so replay never re-embeds) and the index.
-func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[string]string) (_ []docWrite, err error) {
+func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[string]string, progress func(done, total int)) (_ []docWrite, err error) {
 	if db.remote {
 		caller := ctx
 		var done func()
@@ -208,17 +212,35 @@ func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[str
 		texts = append(texts, embed...)
 	}
 
-	var vecs [][]float32
-	if db.remote {
-		// Every vector or nothing: a document stored without one would be
-		// missing from semantic search with nothing to show it.
-		if vecs, err = db.engine.EmbedTextsStrict(ctx, texts); err != nil {
+	// In steps, so that a large file reports progress and can be cancelled.
+	// The step is a multiple of the engine's own batch: the vectors are the
+	// same as in one call.
+	step := len(texts)
+	if progress != nil || len(texts) > embedStep {
+		step = embedStep
+	}
+	vecs := make([][]float32, 0, len(texts))
+	for from := 0; from < len(texts); from += step {
+		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("zenith: %w", err)
 		}
-	} else if len(texts) == 1 {
-		vecs = [][]float32{db.engine.EmbedText(ctx, texts[0])}
-	} else {
-		vecs = db.engine.EmbedTexts(ctx, texts)
+		part := texts[from:min(from+step, len(texts))]
+		var got [][]float32
+		if db.remote {
+			// Every vector or nothing: a document stored without one would be
+			// missing from semantic search with nothing to show it.
+			if got, err = db.engine.EmbedTextsStrict(ctx, part); err != nil {
+				return nil, fmt.Errorf("zenith: %w", err)
+			}
+		} else if len(texts) == 1 {
+			got = [][]float32{db.engine.EmbedText(ctx, part[0])}
+		} else {
+			got = db.engine.EmbedTexts(ctx, part)
+		}
+		vecs = append(vecs, got...)
+		if progress != nil {
+			progress(len(vecs), len(texts))
+		}
 	}
 	n := 0
 	for _, w := range writes {
@@ -265,7 +287,7 @@ func documentsOf(passages []*index.BatchDoc) int {
 // commit stores docs, which are validated and sorted by id. With atomic set,
 // all of them are one log entry; otherwise each document is all or nothing.
 func (db *DB) commit(ctx context.Context, docs []index.BatchDoc, o commitOptions) error {
-	writes, err := db.prepare(ctx, docs, o.embeds)
+	writes, err := db.prepare(ctx, docs, o.embeds, o.progress)
 	if err != nil {
 		return err
 	}
@@ -335,7 +357,12 @@ func (db *DB) writeLocked(ctx context.Context, writes []docWrite, atomic bool) e
 	}
 
 	if db.docWAL != nil && len(flat) > 0 {
-		var err error
+		// The log carries vectors but not which model made them: the manifest
+		// does, so there is one before the first record.
+		err := db.engine.Bind(db.path)
+		if err != nil {
+			return fmt.Errorf("zenith: %w", err)
+		}
 		switch {
 		case atomic || len(flat) == 1 && flat[0].Op == wal.OpTypeDelete:
 			if len(flat) == 1 {

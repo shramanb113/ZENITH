@@ -475,6 +475,7 @@ func TestLayered_ANNSurvivesFlushCompactAndReload(t *testing.T) {
 		if err := e.AddBatch(ctx, docs[:500]); err != nil {
 			t.Fatal(err)
 		}
+		e.WaitANN()
 	}
 	if err := fast.Save(path); err != nil {
 		t.Fatal(err)
