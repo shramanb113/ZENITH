@@ -1,14 +1,27 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"strings"
 	"testing"
 )
 
+// needsModel skips a test that lists the real build's dependencies where the
+// downloaded model is missing: go list cannot resolve the files it embeds, and
+// only cgo builds fetch them.
+func needsModel(t *testing.T) {
+	t.Helper()
+	if _, err := os.Stat("internal/ai/localembedder/assets/model.onnx"); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("model not downloaded: go run scripts/download_assets.go")
+	}
+}
+
 // The notices have to name everything that ends up inside the library.
 func TestNoticesCoverTheLibrary(t *testing.T) {
 	t.Chdir("../..")
+	needsModel(t)
 	text, err := notices("./cmd/libzenith")
 	if err != nil {
 		t.Fatal(err)
@@ -33,6 +46,7 @@ func TestModuleWithoutALicenceFails(t *testing.T) {
 // The server links more than the library does.
 func TestNoticesCoverTheServer(t *testing.T) {
 	t.Chdir("../..")
+	needsModel(t)
 	text, err := notices("./cmd/zenith-mcp")
 	if err != nil {
 		t.Fatal(err)
