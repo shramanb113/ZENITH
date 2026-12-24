@@ -125,7 +125,7 @@ moment of a kill are still lost, same as any other crash-safe system.`,
 			if cache != nil {
 				_ = cache.Close()
 			}
-			return fmt.Errorf("engine init: %w", err)
+			return openError(cliFlags.dbPath, err)
 		}
 		if !db.Semantic() {
 			slog.Warn("semantic search is OFF: no embedding model is available, results are keyword-only")

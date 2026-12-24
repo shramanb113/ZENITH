@@ -106,7 +106,7 @@ func buildDB(opts ...zenith.Option) (*zenith.DB, *activitylog.Logger, func(), er
 	db, res, err := boot.OpenDB(context.Background(), boot.Paths{DB: cliFlags.dbPath, LegacyJournal: effectiveStorageDir()}, all...)
 	if err != nil {
 		closeAux()
-		return nil, nil, nil, fmt.Errorf("cannot open index %s: %w%s", cliFlags.dbPath, err, mismatchHint(err))
+		return nil, nil, nil, openError(cliFlags.dbPath, err)
 	}
 	if res.Imported > 0 {
 		alog.Log("IMPORTED", fmt.Sprintf("%d documents from the legacy journal", res.Imported))
@@ -267,3 +267,22 @@ func modelFromIndex(path string) string {
 	}
 	return id
 }
+
+// openError words a failure to open the index at path for the person at the
+// terminal.
+func openError(path string, err error) error {
+	if errors.Is(err, zenith.ErrLocked) {
+		return lockedError(path)
+	}
+	return fmt.Errorf("cannot open index %s: %w%s", path, err, mismatchHint(err))
+}
+
+// lockedError is zenith.ErrLocked said once, with what to do about it.
+type lockedError string
+
+func (e lockedError) Error() string {
+	return fmt.Sprintf("the index %s is in use by another zenith command or server: "+
+		"wait for it to finish, or pass --db to use another index", string(e))
+}
+
+func (e lockedError) Unwrap() error { return zenith.ErrLocked }
