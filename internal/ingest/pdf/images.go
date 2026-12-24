@@ -9,7 +9,7 @@ import (
 	"io"
 	"os"
 
-	lpdf "github.com/ledongthuc/pdf"
+	lpdf "github.com/shramanb113/ZENITH/internal/thirdparty/pdf"
 	imageindexer "github.com/shramanb113/ZENITH/internal/ingest/image"
 )
 
@@ -25,7 +25,7 @@ const minImageArea = 150 * 150
 // supportedImageFilter reports whether filterName is a PDF image stream
 // this package can decode into a Go image.Image. CCITTFaxDecode,
 // JBIG2Decode and JPXDecode streams pass through Value.Reader() unchanged
-// (see third_party/ledongthuc_pdf's fork) but this package has no decoder
+// (see internal/thirdparty/pdf) but this package has no decoder
 // for any of them (no fax/JBIG2/JPEG2000 decoder in the Go stdlib or this
 // project's existing dependencies) — none were found in the one real
 // document this feature was built against, so they are a documented gap,

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	lpdf "github.com/ledongthuc/pdf"
+	lpdf "github.com/shramanb113/ZENITH/internal/thirdparty/pdf"
 
 	"github.com/shramanb113/ZENITH/internal/core/analysis"
 	"github.com/shramanb113/ZENITH/internal/core/config"

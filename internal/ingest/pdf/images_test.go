@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	lpdf "github.com/ledongthuc/pdf"
+	lpdf "github.com/shramanb113/ZENITH/internal/thirdparty/pdf"
 )
 
 // pdfObj is one numbered indirect object written into a minimal hand-built

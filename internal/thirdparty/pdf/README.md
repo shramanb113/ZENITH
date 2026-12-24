@@ -1,6 +1,7 @@
 > **ZENITH fork notice:** this is a locally patched copy of
-> `github.com/ledongthuc/pdf@v0.0.0-20250511090121-5959a4027728`, wired in via
-> a `replace` directive in the repo root's `go.mod`. The only change is in
+> `github.com/ledongthuc/pdf@v0.0.0-20250511090121-5959a4027728`, kept as the
+> ordinary package `internal/thirdparty/pdf` (a `replace` directive would make
+> `go install ...@latest` refuse the module). The only change is in
 > `read.go`'s `applyFilter`: upstream's `Value.Reader()` panics
 > (`"unknown filter X"`) for any PDF stream filter it doesn't special-case,
 > which includes every image-codec filter (`DCTDecode`/JPEG,
@@ -16,8 +17,7 @@
 >
 > To re-sync with a newer upstream release: diff this directory against the
 > new `github.com/ledongthuc/pdf@<newer-version>` module cache contents,
-> re-apply the `applyFilter` patch above, update the version noted here and
-> in `go.mod`'s `replace` directive.
+> re-apply the `applyFilter` patch above and update the version noted here.
 
 # PDF Reader
 

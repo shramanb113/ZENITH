@@ -650,7 +650,7 @@ Every document mutation (`index`, `watch`, `serve`, `txn add/remove`) is written
 | Persistent watchlist | Active | `~/.zenith/watchlist.json` |
 | Boot auto-start (Windows/Linux/macOS) | Active | |
 | Text, Markdown, Go, HTML extractors | Active | |
-| PDF extraction | Active | Pure Go via `ledongthuc/pdf` |
+| PDF extraction | Active | Pure Go via a fork of `ledongthuc/pdf` (`internal/thirdparty/pdf`) |
 | Image indexing (filename + OCR) | Active | OCR opt-in: build with `-tags ocr` + `CGO_ENABLED=1` against libtesseract; falls back to filename-only otherwise |
 | In-memory mode (`:memory:`) | Active | Library — zero-cleanup testing |
 | Persistent multi-tenant collections (HTTP) | Active | per-collection keys + quotas; see "HTTP server" |
