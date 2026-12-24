@@ -214,6 +214,9 @@ func (a *collectionArgs) index(db *zenith.DB) (any, error) {
 			if _, twice := texts[d.ID]; twice {
 				return nil, badArg("document id %q is given twice", d.ID)
 			}
+			if strings.TrimSpace(d.Text) == "" {
+				return nil, badArg("document %q has no text", d.ID)
+			}
 			texts[d.ID] = d.Text
 			merged := zenith.Attrs{}
 			for _, m := range []zenith.Attrs{a.Metadata, d.Metadata} {

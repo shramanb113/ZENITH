@@ -44,3 +44,13 @@ func TestCollectionSourcesCarryTheirText(t *testing.T) {
 		t.Fatalf("cut passage: %v", got)
 	}
 }
+
+func TestCollectionIndexNamesTheEmptyDocument(t *testing.T) {
+	dir := t.TempDir()
+	t.Cleanup(func() { closeCollections() })
+	r := raw(t, "collection_index", map[string]any{"collection": "c", "dir": dir, "embedder": "keyword",
+		"documents": []any{map[string]any{"id": "a", "text": "x"}, map[string]any{"id": "blank-one", "text": " "}}})
+	if msg, _ := r["error"].(string); r["code"] != "invalid_argument" || !strings.Contains(msg, "blank-one") {
+		t.Fatalf("%v", r)
+	}
+}
