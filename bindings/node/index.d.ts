@@ -94,7 +94,7 @@ export interface SearchRequest {
   /** Most tokens in context (default 2000). */
   contextBudget?: number;
 }
-export interface Source { n: number; id: string; file: string | null; startLine: number | null; endLine: number | null; page: number | null; /** 0-1: how likely the passage answers the query; low on every source means the answer is probably not there */ relevance: number; metadata: Metadata }
+export interface Source { n: number; /** the passage itself, as it appears in context */ text: string; id: string; file: string | null; startLine: number | null; endLine: number | null; page: number | null; /** 0-1: how likely the passage answers the query; low on every source means the answer is probably not there */ relevance: number; metadata: Metadata }
 export interface Evidence { context: string; sources: Source[]; tokens: number; truncated: boolean }
 export function index(request: IndexRequest): Promise<IndexReport>;
 export function search(request: SearchRequest): Promise<Evidence>;

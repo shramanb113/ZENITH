@@ -13,9 +13,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -328,6 +330,19 @@ func (a *collectionArgs) search(db *zenith.DB) (any, error) {
 	if a.TopK > 10 {
 		ro.Candidates = 3 * a.TopK
 	}
+	// Citations carry no text, and cutting it out of the context by its "[n] "
+	// marks is unsafe: a document may hold such a mark itself. So keep each
+	// piece as the assembler measures it; the last one numbered n is the one
+	// it put in.
+	pieces := map[int]string{}
+	ro.CountTokens = func(s string) int {
+		if mark, body, ok := strings.Cut(s, " "); ok {
+			if n, err := strconv.Atoi(strings.Trim(mark, "[]")); err == nil && mark == fmt.Sprintf("[%d]", n) {
+				pieces[n] = body
+			}
+		}
+		return retrieval.ApproxTokens(s)
+	}
 	pc, err := db.Retrieve(context.Background(), a.Query, ro, opts...)
 	if err != nil {
 		return nil, err
@@ -335,6 +350,7 @@ func (a *collectionArgs) search(db *zenith.DB) (any, error) {
 	sources := make([]map[string]any, len(pc.Citations))
 	for i, c := range pc.Citations {
 		sources[i] = sourceOf(c)
+		sources[i]["text"] = pieces[c.N]
 	}
 	return map[string]any{"context": pc.Text, "sources": sources, "tokens": pc.Tokens, "truncated": pc.Truncated}, nil
 }

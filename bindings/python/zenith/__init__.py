@@ -319,7 +319,7 @@ def search(*, collection: str, query: str, mode: Optional[str] = None, top_k: Op
            filters: Optional[dict] = None, context_budget: Optional[int] = None) -> Dict[str, Any]:
     """Evidence for a question: ``{"context", "sources", "tokens", "truncated"}``.
 
-    Each source has ``n`` (its number in ``context``), ``id``, ``file``,
+    Each source has ``n`` (its number in ``context``), ``text``, ``id``, ``file``,
     ``start_line``, ``end_line``, ``page`` and ``metadata``. In ``filters`` a
     value means equals, a list any of, ``{"gte", "lte"}`` a range.
     """
