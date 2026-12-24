@@ -64,6 +64,9 @@ def _attr_value(key: str, v: Any) -> Any:
     if isinstance(v, (str, bool)):
         return _text(f"attribute {key!r}", v, allow_empty=True) if isinstance(v, str) else v
     if isinstance(v, (int, float)):
+        # Numbers are stored as 64-bit floats, which would round a larger int.
+        if isinstance(v, int) and abs(v) > 2**53:
+            raise InvalidArgumentError(f"attribute {key!r}: {v} is too large to store exactly; store it as a str")
         if isinstance(v, float) and not math.isfinite(v):
             raise InvalidArgumentError(f"attribute {key!r} must be a finite number")
         return v
