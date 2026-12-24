@@ -44,6 +44,10 @@ type Config struct {
 	// is not this machine. Set it for a server with no key on a loopback
 	// address, which any site the user visits could otherwise reach.
 	LocalOnly bool
+	// CORSOrigins are the web origins (see ParseOrigin) whose pages may call
+	// this server. Ignored without a Key: a keyless server never answers a
+	// web page from elsewhere.
+	CORSOrigins []string
 	// Collections serves persistent, multi-tenant collections at
 	// /v1/collections/*. nil (the default) leaves those routes unregistered;
 	// the ephemeral /v1/ns/* routes above are unaffected either way.
@@ -127,6 +131,9 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.Register(mux)
 	if !s.cfg.LocalOnly {
+		if s.cfg.Key != "" && len(s.cfg.CORSOrigins) > 0 {
+			return cors(s.cfg.CORSOrigins, mux)
+		}
 		return mux
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

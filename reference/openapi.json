@@ -1,0 +1,1174 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "ZENITH HTTP API",
+  "version": "1",
+  "description": "zenith serve --http. The Chroma-compatible routes under /api/ follow Chroma's API and are not listed."
+ },
+ "servers": [
+  {
+   "url": "http://127.0.0.1:7700"
+  }
+ ],
+ "security": [
+  {
+   "key": []
+  }
+ ],
+ "paths": {
+  "/healthz": {
+   "get": {
+    "summary": "Version and model",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "security": []
+   }
+  },
+  "/v1/ns/{ns}/docs": {
+   "put": {
+    "summary": "Build or replace an in-memory namespace",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "indexed": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "ns",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "docs": {
+          "type": "array",
+          "items": {
+           "$ref": "#/components/schemas/Doc"
+          }
+         }
+        },
+        "required": [
+         "docs"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/ns/{ns}/search": {
+   "post": {
+    "summary": "Search a namespace",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SearchResponse"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "ns",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SearchRequest"
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/ns/{ns}/suggest": {
+   "get": {
+    "summary": "Term completions",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "terms": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "ns",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "required": true,
+      "description": "prefix",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "n",
+      "in": "query",
+      "required": false,
+      "description": "how many",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/v1/ns/{ns}/facets": {
+   "get": {
+    "summary": "Attribute value counts",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "facets": {
+           "$ref": "#/components/schemas/FacetCounts"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "ns",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "fields",
+      "in": "query",
+      "required": true,
+      "description": "comma-separated attribute names",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "top_k",
+      "in": "query",
+      "required": false,
+      "description": "values per field",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/v1/ns/{ns}": {
+   "delete": {
+    "summary": "Drop a namespace",
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "ns",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/v1/collections": {
+   "post": {
+    "summary": "Create a collection (admin key)",
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "key": {
+           "type": "string"
+          },
+          "embedder": {
+           "type": "string"
+          },
+          "max_docs": {
+           "type": "integer"
+          },
+          "max_body_bytes": {
+           "type": "integer"
+          },
+          "created_at": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "max_docs": {
+          "type": "integer"
+         },
+         "max_body_bytes": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "id"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "summary": "List collections (admin key)",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "collections": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/CollectionInfo"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    }
+   }
+  },
+  "/v1/collections/{id}": {
+   "delete": {
+    "summary": "Delete a collection (admin key)",
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/v1/collections/{id}/rotate-key": {
+   "post": {
+    "summary": "Replace the collection's key (admin key)",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "key": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/v1/collections/{id}/docs": {
+   "put": {
+    "summary": "Add or replace documents",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Upserted"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "docs": {
+          "type": "array",
+          "items": {
+           "$ref": "#/components/schemas/Doc"
+          }
+         }
+        },
+        "required": [
+         "docs"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/collections/{id}/ingest": {
+   "post": {
+    "summary": "Upload a PDF or image",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Upserted"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "attrs": {
+          "type": "string",
+          "description": "JSON object"
+         },
+         "file": {
+          "type": "string",
+          "format": "binary"
+         }
+        },
+        "required": [
+         "id",
+         "file"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/collections/{id}/docs/{doc}": {
+   "get": {
+    "summary": "Get a document",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Doc"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "doc",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   },
+   "delete": {
+    "summary": "Delete a document",
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "doc",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/v1/collections/{id}/search": {
+   "post": {
+    "summary": "Search a collection",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SearchResponse"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SearchRequest"
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/collections/{id}/retrieve": {
+   "post": {
+    "summary": "Passages for a prompt, with citations",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RetrieveResponse"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RetrieveRequest"
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/collections/{id}/suggest": {
+   "get": {
+    "summary": "Term completions",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "terms": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "required": true,
+      "description": "prefix",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "n",
+      "in": "query",
+      "required": false,
+      "description": "how many",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/v1/collections/{id}/facets": {
+   "get": {
+    "summary": "Attribute value counts",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "facets": {
+           "$ref": "#/components/schemas/FacetCounts"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "fields",
+      "in": "query",
+      "required": true,
+      "description": "comma-separated attribute names",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "top_k",
+      "in": "query",
+      "required": false,
+      "description": "values per field",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/v1/collections/{id}/stats": {
+   "get": {
+    "summary": "Collection information",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CollectionInfo"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error: {\"error\",\"code\"}"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "key": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "X-Zenith-Key"
+   }
+  },
+  "schemas": {
+   "Doc": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "attrs": {
+      "type": "object",
+      "description": "string, number or bool values, or flat arrays of them"
+     }
+    },
+    "required": [
+     "id",
+     "text"
+    ]
+   },
+   "Filter": {
+    "type": "object",
+    "description": "Simple form {\"field\": value | [values] | {\"gte\",\"lte\",\"not\",\"exists\"}}, all fields must match; or the operator form {\"op\": \"eq|in|range|prefix|contains|exists|and|or|not\", ...}."
+   },
+   "SearchRequest": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "One query; the response is then a QueryResult. Give this or queries."
+     },
+     "queries": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "text": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "text"
+       ]
+      }
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "offset": {
+      "type": "integer"
+     },
+     "min_relevance": {
+      "type": "number"
+     },
+     "min_semantic": {
+      "type": "number"
+     },
+     "filter": {
+      "$ref": "#/components/schemas/Filter"
+     },
+     "weights": {
+      "type": "object",
+      "properties": {
+       "vector": {
+        "type": "number"
+       },
+       "phonetic": {
+        "type": "number"
+       },
+       "rrf_k": {
+        "type": "number"
+       }
+      }
+     },
+     "sort": {
+      "type": "object",
+      "properties": {
+       "field": {
+        "type": "string"
+       },
+       "desc": {
+        "type": "boolean"
+       }
+      }
+     },
+     "facets": {
+      "type": "object",
+      "properties": {
+       "fields": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "top_k": {
+        "type": "integer"
+       }
+      }
+     }
+    }
+   },
+   "Hit": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "score": {
+      "type": "number"
+     },
+     "relevance": {
+      "type": "number"
+     },
+     "lexical": {
+      "type": "number"
+     },
+     "semantic": {
+      "type": "number"
+     },
+     "text": {
+      "type": "string",
+      "description": "The matched passage (collections only)."
+     },
+     "terms": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "term": {
+         "type": "string"
+        },
+        "matched": {
+         "type": "string"
+        },
+        "dist": {
+         "type": "integer"
+        },
+        "synonym": {
+         "type": "boolean"
+        },
+        "start": {
+         "type": "integer"
+        },
+        "end": {
+         "type": "integer"
+        },
+        "pos": {
+         "type": "integer"
+        }
+       }
+      }
+     },
+     "attrs": {
+      "type": "object"
+     }
+    }
+   },
+   "QueryResult": {
+    "type": "object",
+    "properties": {
+     "query_terms": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "hits": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Hit"
+      }
+     },
+     "facets": {
+      "$ref": "#/components/schemas/FacetCounts"
+     }
+    }
+   },
+   "SearchResponse": {
+    "oneOf": [
+     {
+      "$ref": "#/components/schemas/QueryResult"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "results": {
+        "type": "object",
+        "additionalProperties": {
+         "$ref": "#/components/schemas/QueryResult"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "RetrieveRequest": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string"
+     },
+     "max_tokens": {
+      "type": "integer"
+     },
+     "diversity": {
+      "type": "number"
+     },
+     "min_relevance": {
+      "type": "number"
+     },
+     "max_per_source": {
+      "type": "integer"
+     },
+     "filter": {
+      "$ref": "#/components/schemas/Filter"
+     }
+    },
+    "required": [
+     "query"
+    ]
+   },
+   "Citation": {
+    "type": "object",
+    "properties": {
+     "n": {
+      "type": "integer"
+     },
+     "id": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "relevance": {
+      "type": "number"
+     },
+     "start_line": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "end_line": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "page": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "attrs": {
+      "type": "object"
+     }
+    }
+   },
+   "RetrieveResponse": {
+    "type": "object",
+    "properties": {
+     "context": {
+      "type": "string"
+     },
+     "citations": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Citation"
+      }
+     },
+     "tokens": {
+      "type": "integer"
+     },
+     "truncated": {
+      "type": "boolean"
+     }
+    }
+   },
+   "FacetCounts": {
+    "type": "object",
+    "additionalProperties": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "value": {},
+       "count": {
+        "type": "integer"
+       }
+      }
+     }
+    }
+   },
+   "Upserted": {
+    "type": "object",
+    "properties": {
+     "upserted": {
+      "type": "integer"
+     },
+     "new": {
+      "type": "integer"
+     },
+     "doc_count": {
+      "type": "integer"
+     }
+    }
+   },
+   "CollectionInfo": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "embedder": {
+      "type": "string"
+     },
+     "created_at": {
+      "type": "string"
+     },
+     "last_used": {
+      "type": "string"
+     },
+     "doc_count": {
+      "type": "integer"
+     },
+     "doc_count_exact": {
+      "type": "boolean"
+     },
+     "max_docs": {
+      "type": "integer"
+     },
+     "max_body_bytes": {
+      "type": "integer"
+     },
+     "open": {
+      "type": "boolean"
+     },
+     "disk_bytes": {
+      "type": "integer"
+     },
+     "wal_bytes": {
+      "type": "integer"
+     }
+    }
+   }
+  }
+ }
+}

@@ -1083,6 +1083,19 @@ Flags:
 Request bodies are capped at 1 MB, and the sidecar never logs document or query text. Explain signals are
 absolute. The fused `Score` is relative to the result set, so never threshold on it.
 
+The native routes are described in [openapi.json](openapi.json), for generating a client.
+
+### Browsers (CORS)
+
+No web page may call the server unless you name its origin, and then only a server with a key:
+
+```bash
+zenith serve --http :7700 --key "$ZENITH_KEY" --cors-origin https://app.example.com
+```
+
+The flag repeats; there is no wildcard. A page still has to send the key, so anyone who can open that
+page can read it: give a browser a collection's own key, never the admin key.
+
 ### Queries and filters over HTTP
 
 Both search routes take `{"queries":[{"id","text"}]}`, answering `{"results":{id: ...}}`, or one
