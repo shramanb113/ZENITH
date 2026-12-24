@@ -382,6 +382,9 @@ func Recover(file interface {
 }
 
 func OpenWAL(path string, cfg WALConfig) (*WAL, []Record, error) {
+	if err := repair(path); err != nil {
+		return nil, nil, err
+	}
 	_, statErr := os.Stat(path)
 	created := os.IsNotExist(statErr)
 	file, err := fsx.OpenFile(path, os.O_RDWR|os.O_CREATE, 0644)

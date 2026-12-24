@@ -74,9 +74,13 @@ func (w *WAL) reopenLocked() {
 }
 
 // ReadFile returns the valid records of a log file without opening it for
-// writing (a torn tail is ignored, as in recovery). It is how archives left by
+// writing (a torn tail is ignored, and damage before it repaired, as in
+// recovery). It is how archives left by
 // Rotate are replayed.
 func ReadFile(path string) ([]Record, error) {
+	if err := repair(path); err != nil {
+		return nil, err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
