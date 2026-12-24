@@ -51,13 +51,19 @@ type checkpointJob struct {
 // walArchives lists the archived journals of the WAL at walPath, oldest first,
 // and the highest archive number in use.
 func walArchives(walPath string) (files []string, maxSeq int) {
-	matches, _ := filepath.Glob(walPath + walArchiveInfix + "*")
-	for _, m := range matches {
-		n, err := strconv.Atoi(strings.TrimPrefix(m, walPath+walArchiveInfix))
+	// Not filepath.Glob: the path may itself hold "[", "*" or "?".
+	dir, prefix := filepath.Dir(walPath), filepath.Base(walPath)+walArchiveInfix
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		num, ok := strings.CutPrefix(e.Name(), prefix)
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(num)
 		if err != nil {
 			continue // not one of ours
 		}
-		files = append(files, m)
+		files = append(files, filepath.Join(dir, e.Name()))
 		maxSeq = max(maxSeq, n)
 	}
 	// Archive numbers are zero-padded, so lexical order is chronological.
