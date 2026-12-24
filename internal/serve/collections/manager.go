@@ -503,7 +503,16 @@ func (m *Manager) Delete(id string) error {
 
 	trash := filepath.Join(m.cfg.Root, fmt.Sprintf(".trash-%s-%d", id, m.cfg.Now().UnixNano()))
 	if err := os.Rename(e.dir, trash); err != nil {
-		m.cfg.Log.Error("collections: rename to trash failed", "id", id, "error", err)
+		// Nothing was removed: the collection stays, to be deleted again.
+		e.deleted = false
+		m.mu.Lock()
+		if e.elem != nil {
+			m.openLRU.Remove(e.elem)
+			e.elem = nil
+		}
+		m.mu.Unlock()
+		m.refreshCollectionsGauge()
+		return fmt.Errorf("collections: delete %s: %w", id, err)
 	} else if err := os.RemoveAll(trash); err != nil {
 		m.cfg.Log.Error("collections: trash cleanup failed", "id", id, "error", err)
 	}
