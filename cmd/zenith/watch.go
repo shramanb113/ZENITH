@@ -7,8 +7,11 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"strings"
 	"syscall"
 
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
+	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	_ "github.com/shramanb113/ZENITH/internal/ingest/crawler/winrecurse" // rename watched folders on Windows
 	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
@@ -18,6 +21,7 @@ import (
 	"github.com/shramanb113/ZENITH/internal/serve/boot"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // ── parent ─────────────────────────────────────────────────────────────────────
@@ -281,9 +285,18 @@ var watchInstallCmd = &cobra.Command{
   Linux    — systemd user service ~/.config/systemd/user/zenith-watch.service
   macOS    — launchd agent ~/Library/LaunchAgents/com.zenith.watch.plist
 
+Give it the same --db and embedder flags that open your index, for example
+'zenith watch install --embedder ollama'. They are written into the entry. The
+API key is not: --embedder api reads ZENITH_EMBED_API_KEY from the environment
+the entry starts in.
+
 Run 'zenith watch start' in a separate terminal to begin watching immediately,
 or wait for the next login where it will start automatically.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		startArgs, err := autostartArgs(cmd)
+		if err != nil {
+			return err
+		}
 		execPath, err := os.Executable()
 		if err != nil {
 			return fmt.Errorf("could not determine binary path: %w", err)
@@ -292,15 +305,80 @@ or wait for the next login where it will start automatically.`,
 			execPath = resolved
 		}
 
-		mgr := autostart.New()
-		if err := mgr.Install(execPath); err != nil {
+		if err := autostartFn().Install(execPath, startArgs...); err != nil {
 			return fmt.Errorf("install failed: %w", err)
 		}
 		fmt.Printf("\n  %s  auto-start registered\n", green("✓"))
 		fmt.Printf("       binary: %s\n", dim(execPath))
 		fmt.Printf("\n  %s\n\n", dim("'zenith watch start' will run on every boot."))
+		if cliFlags.embedder == embedding.ProviderAPI {
+			fmt.Printf("  %s  the API key was not saved. Auto-start reads it only from %s in the\n"+
+				"       login environment; a key set in a terminal or shell profile may not reach it,\n"+
+				"       and then the watcher cannot open the index.\n\n", yellow("!"), apiKeyEnv)
+		}
 		return nil
 	},
+}
+
+// autostartArgs is the flags `watch start` needs after login: those given to
+// cmd, with paths made absolute because auto-start runs in another directory.
+// It refuses what would leave a secret in the entry, or an index it cannot open.
+func autostartArgs(cmd *cobra.Command) ([]string, error) {
+	if err := checkRemoteFlags(cliFlags.embedder); err != nil {
+		return nil, err
+	}
+	var name string // what the index would record, for a remote model
+	switch cliFlags.embedder {
+	case "", "auto", "local", "deterministic":
+	case embedding.ProviderOllama, embedding.ProviderAPI:
+		r, err := remoteEmbedder(cliFlags.embedder, cliFlags.model)
+		if err != nil {
+			return nil, err
+		}
+		name = r.Name()
+	default:
+		return nil, fmt.Errorf("unknown --embedder %q (want auto, local, ollama, api or deterministic)", cliFlags.embedder)
+	}
+	info, err := index.Inspect(cliFlags.dbPath)
+	if err == nil && info.Embedder != name && (name != "" || isRemoteIdentity(info.Embedder)) {
+		return nil, fmt.Errorf("auto-start could not open %s with these flags%s", cliFlags.dbPath, mismatchHint(index.ErrEmbedderMismatch))
+	}
+
+	var out []string
+	var bad error
+	key := strings.TrimSpace(os.Getenv(apiKeyEnv))
+	cmd.Flags().Visit(func(f *pflag.Flag) {
+		v := f.Value.String()
+		switch f.Name {
+		case "ollama-url", "ollama-model":
+			if cliFlags.embedder != embedding.ProviderOllama {
+				return // ignored, and not checked for secrets
+			}
+		case "db", "fst", "storage-dir":
+			if v != "" {
+				abs, err := filepath.Abs(v)
+				if err != nil {
+					bad = err
+					return
+				}
+				v = abs
+			}
+		}
+		// The values are not quoted in these errors: they hold the secret.
+		if key != "" && strings.Contains(v, key) {
+			bad = fmt.Errorf("--%s holds the API key; it is read only from %s", f.Name, apiKeyEnv)
+			return
+		}
+		if f.Name == "query-cache-redis-addr" && strings.Contains(v, "@") {
+			bad = fmt.Errorf("--%s holds credentials, which auto-start would save in plain text", f.Name)
+			return
+		}
+		out = append(out, "--"+f.Name+"="+v)
+	})
+	if bad != nil {
+		return nil, bad
+	}
+	return out, nil
 }
 
 // ── watch uninstall ───────────────────────────────────────────────────────────
@@ -332,6 +410,7 @@ func init() {
 	)
 	addEngineFlags(watchStartCmd)
 	addEngineFlags(watchRunCmd)
+	addEngineFlags(watchInstallCmd)
 	watchRunCmd.Flags().BoolVar(&watchRunFlags.indexFirst, "index-first", false,
 		"Bulk-index directory before starting the watcher")
 }

@@ -23,23 +23,7 @@ func (m *linuxManager) servicePath() (string, error) {
 	return filepath.Join(home, ".config", "systemd", "user", linuxServiceName), nil
 }
 
-func serviceContent(execPath string) string {
-	return fmt.Sprintf(`[Unit]
-Description=ZENITH watch daemon
-After=network.target
-
-[Service]
-Type=simple
-ExecStart=%s watch start
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-`, execPath)
-}
-
-func (m *linuxManager) Install(execPath string) error {
+func (m *linuxManager) Install(execPath string, args ...string) error {
 	p, err := m.servicePath()
 	if err != nil {
 		return err
@@ -47,7 +31,7 @@ func (m *linuxManager) Install(execPath string) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(p, []byte(serviceContent(execPath)), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(serviceContent(execPath, args)), 0o644); err != nil {
 		return err
 	}
 	cmd := exec.Command("systemctl", "--user", "enable", "--now", "zenith-watch")

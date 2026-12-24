@@ -743,7 +743,7 @@ A chosen remote model is never replaced: a failed request is an error, not a qui
 
 **Measured.** Long facts found (of 27), without and with sentence-group vectors: Ollama 6 and 26, `gte-small` 8 and 26. Retrieve nDCG@10 with them: SciFact .736 against .723, NFCorpus .320 against .321, restic code .199 against .227 (`EVAL.md`, "Long facts: sentence-group vectors"). So Ollama is not better everywhere: it is weaker on the code set.
 
-**Costs.** The best setup needs a second program. An API model sends every document and query to the provider. Changing the model means re-indexing. Default thresholds were chosen on the bundled model. `zenith watch install` starts `zenith watch start` with no embedder flags, so auto-start cannot open an index built with a remote model.
+**Costs.** The best setup needs a second program. An API model sends every document and query to the provider. Changing the model means re-indexing. Default thresholds were chosen on the bundled model. `zenith watch install` writes the embedder flags into the auto-start entry but never the API key, so auto-start opens an API index only if the login environment already has `ZENITH_EMBED_API_KEY`.
 
 **Revisit** when the bundled model is changed, when Ollama's model is weaker on a corpus users care about (it already is on restic), or when the registry embedders that have not been measured are (`EVAL.md`, Tasks 10 and 11).
 

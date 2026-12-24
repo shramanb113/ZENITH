@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
+	"unicode/utf16"
 )
 
 const taskName = "ZenithWatch"
@@ -14,13 +16,29 @@ type windowsManager struct{}
 
 func newManager() Manager { return &windowsManager{} }
 
-func (m *windowsManager) Install(execPath string) error {
+// maxTaskRun is the longest /TR value schtasks accepts.
+const maxTaskRun = 261
+
+// taskRun is the command line the task runs.
+func taskRun(execPath string, args []string) string {
+	line := `"` + execPath + `" watch start`
+	for _, a := range args {
+		line += " " + syscall.EscapeArg(a)
+	}
+	return line
+}
+
+func (m *windowsManager) Install(execPath string, args ...string) error {
+	run := taskRun(execPath, args)
+	if n := len(utf16.Encode([]rune(run))); n > maxTaskRun {
+		return fmt.Errorf("the auto-start command is %d characters and Task Scheduler takes at most %d; shorten the paths or flags", n, maxTaskRun)
+	}
 	cmd := exec.Command("schtasks",
 		"/Create",
 		"/TN", taskName,
 		"/SC", "ONLOGON",
 		"/DELAY", "0000:30",
-		"/TR", `"`+execPath+`" watch start`,
+		"/TR", run,
 		"/F",
 	)
 	out, err := cmd.CombinedOutput()

@@ -58,6 +58,12 @@ func checkRemoteFlags(kind string) error {
 	return nil
 }
 
+// isRemoteIdentity reports whether an index records a remote model.
+func isRemoteIdentity(id string) bool {
+	provider, _, ok := strings.Cut(id, ":")
+	return ok && isRemoteKind(provider)
+}
+
 // remoteMismatchHint says what to do about an index built with the remote model
 // recorded as id ("ollama:<model>" or "api:<host>/<model>", then "+doc:<hash>"
 // when documents had a prefix). Naming the model again is only offered when the

@@ -9,10 +9,7 @@ import (
 	"path/filepath"
 )
 
-const (
-	darwinLabel     = "com.zenith.watch"
-	darwinPlistFile = "com.zenith.watch.plist"
-)
+const darwinPlistFile = "com.zenith.watch.plist"
 
 type darwinManager struct{}
 
@@ -26,29 +23,7 @@ func (m *darwinManager) plistPath() (string, error) {
 	return filepath.Join(home, "Library", "LaunchAgents", darwinPlistFile), nil
 }
 
-func plistContent(execPath string) string {
-	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>%s</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>%s</string>
-        <string>watch</string>
-        <string>start</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <false/>
-</dict>
-</plist>
-`, darwinLabel, execPath)
-}
-
-func (m *darwinManager) Install(execPath string) error {
+func (m *darwinManager) Install(execPath string, args ...string) error {
 	p, err := m.plistPath()
 	if err != nil {
 		return err
@@ -56,7 +31,7 @@ func (m *darwinManager) Install(execPath string) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(p, []byte(plistContent(execPath)), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(plistContent(execPath, args)), 0o644); err != nil {
 		return err
 	}
 	cmd := exec.Command("launchctl", "load", "-w", p)

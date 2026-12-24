@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/shramanb113/ZENITH/internal/serve/autostart"
+	"github.com/shramanb113/ZENITH/internal/core/index"
 )
 
 var installFlags struct {
@@ -174,7 +174,11 @@ func runInstall() error {
 	}
 
 	if installFlags.autostart {
-		if err := autostart.New().Install(dst); err != nil {
+		// No embedder flags here, so a remote index would not open.
+		if info, err := index.Inspect(zenithDataPath("zenith.db")); err == nil && isRemoteIdentity(info.Embedder) {
+			fmt.Printf("  %s  auto-start not registered: your index was built with %s;\n"+
+				"       run 'zenith watch install' with the embedder flags that open it\n", yellow("!"), info.Embedder)
+		} else if err := autostartFn().Install(dst); err != nil {
 			fmt.Printf("  %s  auto-start not registered: %v\n", yellow("!"), err)
 		} else {
 			fmt.Printf("  %s  auto-start registered ('zenith watch start' at login)\n", green("✓"))

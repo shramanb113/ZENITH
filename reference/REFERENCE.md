@@ -343,8 +343,11 @@ documents. These are set for you: `nomic-embed-text` (`search_query: ` /
 
 **Every command.** A remote index is not recognised from the file alone: give the
 same flags to each command that opens it, or it stops with the flags to use.
-`zenith watch install` starts `zenith watch start` without any, so auto-start
-does not work with a remote index.
+`zenith watch install` takes the same flags and writes them into the auto-start
+entry, for example `zenith watch install --embedder ollama`. The API key is never
+written: with `--embedder api` the watcher reads `ZENITH_EMBED_API_KEY` from the
+environment the entry starts in, and a key set in a terminal or shell profile may
+not reach it. On Windows the whole command is limited to 261 characters.
 
 **Failures.** 429 and 5xx answers are retried four times, honouring
 `Retry-After`. After that the command or call fails (`zenith.ErrEmbedding`; HTTP

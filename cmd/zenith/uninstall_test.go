@@ -64,11 +64,15 @@ func TestResolveBinaryPath(t *testing.T) {
 // ── seam-based tests: never touch real autostart / PATH / user data ──────────
 
 type fakeAutostart struct {
+	args      []string
 	installed   bool
 	uninstalled bool
 }
 
-func (f *fakeAutostart) Install(string) error { f.installed = true; return nil }
+func (f *fakeAutostart) Install(_ string, args ...string) error {
+	f.installed, f.args = true, args
+	return nil
+}
 func (f *fakeAutostart) Uninstall() error     { f.uninstalled = true; f.installed = false; return nil }
 func (f *fakeAutostart) IsInstalled() (bool, error) {
 	return f.installed, nil
