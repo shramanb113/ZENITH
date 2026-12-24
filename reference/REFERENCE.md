@@ -82,11 +82,17 @@ On Linux/macOS: `sudo apt install gcc` / `xcode-select --install`. If no C compi
 
 ### Install
 
+Take a prebuilt binary (below), or build from a clone:
+
 ```bash
-go install github.com/shramanb113/ZENITH/cmd/zenith@latest
+git clone https://github.com/shramanb113/ZENITH && cd ZENITH
+go run scripts/download_assets.go        # the built-in model; needs a C compiler to build
+go install ./cmd/zenith
+# or, without a C compiler and without the model:
+CGO_ENABLED=0 go install ./cmd/zenith    # keyword search, or meaning search through Ollama or an API
 ```
 
-One command. No setup step. The embedding model is embedded in the binary — ZENITH is ready immediately.
+`go install github.com/shramanb113/ZENITH/...@latest` does not work: the module carries a patched dependency through a `replace` directive, which `go install` refuses, and the model files are not in the repository.
 
 **Prebuilt binaries.** Each version tag publishes archives with checksums (built by `.github/workflows/release.yml`) so you need no Go toolchain and no C compiler:
 
@@ -176,6 +182,8 @@ This kills any running nerve process, removes `~/.zenith/nerve/`, and recovers t
 ```bash
 go get github.com/shramanb113/ZENITH/pkg/zenith
 ```
+
+Build your program with `CGO_ENABLED=0`: the model files are not part of the Go module, so a CGo build of it fails. Search is then keyword-only unless you pass `zenith.WithOllama` or `zenith.WithAPIEmbedder`. For the built-in model, use a clone with the model downloaded and point your `go.mod` at it with `replace github.com/shramanb113/ZENITH => ../ZENITH`.
 
 ### Usage
 
@@ -980,7 +988,7 @@ Every component has a clear boundary and a reason to exist. See [design/DECISION
 ## For AI agents (Claude Code, Cursor, Codex)
 
 ```bash
-go install github.com/shramanb113/ZENITH/cmd/zenith-mcp@latest
+go install ./cmd/zenith-mcp    # in the clone, see Install above; releases also ship zenith-mcp
 zenith-mcp install            # registers ZENITH with Claude Code, Cursor and Codex
 ```
 
