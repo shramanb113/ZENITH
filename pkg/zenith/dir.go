@@ -16,6 +16,7 @@ import (
 
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/files"
+	"github.com/shramanb113/ZENITH/internal/ingest/reconcile"
 )
 
 // DirReport says what AddDir did, counting files.
@@ -168,6 +169,8 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 		switch {
 		case errors.Is(err, ErrIndexFull), errors.Is(err, ErrClosed), errors.Is(err, ErrReadOnly):
 			return err
+		case err != nil && ctx.Err() != nil: // cancelled, not a bad file
+			return ctx.Err()
 		case errors.Is(err, crawler.ErrNotIndexable): // holds no text
 			// AddFile has removed the old version of a text file that is now
 			// empty. A PDF or page that yielded nothing may just not have been
@@ -217,6 +220,17 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 		}
 		rep.Removed++
 	}
+	// Where names ignore case, earlier releases could index one file under two
+	// spellings of its path.
+	copies, err := reconcile.Respelled(ctx, db, root, func(id string) (map[string]any, string) {
+		a, _ := db.GetAttrs(id)
+		text, _, _ := db.Get(id)
+		return a, text
+	}, false)
+	if err != nil {
+		return rep, err
+	}
+	rep.Removed += len(copies.GoneSources)
 	return rep, nil
 }
 

@@ -25,6 +25,7 @@ func Call(method, argsJSON string) (reply string) {
 		Options json.RawMessage `json:"options"`
 		Attrs   json.RawMessage `json:"attrs"`
 		Docs    []BatchDoc      `json:"docs"`
+		Job     int64           `json:"job"`
 	}
 	if err := decode(argsJSON, &a); err != nil {
 		return errReply(err)
@@ -38,8 +39,15 @@ func Call(method, argsJSON string) (reply string) {
 		attrs = ""
 	}
 
+	if strings.HasPrefix(method, "job_") {
+		return reply2(callJob(method, a.Job))
+	}
+	ctx, err := jobContext(a.Job)
+	if err != nil {
+		return errReply(err)
+	}
 	if strings.HasPrefix(method, "collection_") {
-		return reply2(callCollection(method, opts))
+		return reply2(callCollection(ctx, method, opts))
 	}
 
 	switch method {
@@ -53,10 +61,10 @@ func Call(method, argsJSON string) (reply string) {
 	case "add":
 		return reply2(true, Add(a.Handle, a.ID, a.Text, attrs))
 	case "add_many":
-		n, err := AddMany(a.Handle, a.Docs)
+		n, err := addMany(ctx, a.Handle, a.Docs)
 		return reply2(n, err)
 	case "add_file":
-		n, err := AddFile(a.Handle, a.Path, a.ID, attrs)
+		n, err := addFile(ctx, a.Handle, a.Path, a.ID, attrs)
 		return reply2(n, err)
 	case "delete":
 		return reply2(true, Delete(a.Handle, a.ID))

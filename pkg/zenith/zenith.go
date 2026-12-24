@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -231,7 +232,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 			case errors.Is(err, index.ErrIncompatibleVersion):
 				return nil, ErrIncompatibleVersion
 			case errors.Is(err, index.ErrEmbedderMismatch):
-				return nil, fmt.Errorf("%w: %v", ErrEmbedderMismatch, err)
+				return nil, mismatchError(err)
 			}
 			return nil, fmt.Errorf("zenith: %w", err)
 		}
@@ -268,7 +269,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 		case errors.Is(loadErr, index.ErrIncompatibleVersion):
 			return fail(ErrIncompatibleVersion)
 		case errors.Is(loadErr, index.ErrEmbedderMismatch):
-			return fail(fmt.Errorf("%w: %v", ErrEmbedderMismatch, loadErr))
+			return fail(mismatchError(loadErr))
 		case !o.recoverFromLog:
 			return fail(fmt.Errorf("%w: %v", ErrCorrupt, loadErr))
 		}
@@ -414,12 +415,13 @@ func (db *DB) addDocs(ctx context.Context, docs map[string]string, attrs map[str
 	}
 
 	batch := make([]index.BatchDoc, 0, len(docs))
-	for id, text := range docs {
+	for _, id := range slices.Sorted(maps.Keys(docs)) {
+		text := docs[id]
 		if err = validateID(id); err != nil {
-			return err
+			return fmt.Errorf("%w (document %q)", err, id)
 		}
 		if err = validateText(text); err != nil {
-			return err
+			return fmt.Errorf("%w (document %q)", err, id)
 		}
 		batch = append(batch, index.BatchDoc{ID: id, Text: sanitiseText(text), Attrs: attrs[id]})
 	}
@@ -940,6 +942,16 @@ func (db *DB) Close() (err error) {
 }
 
 // --- Input validation ---
+
+// mismatchError says an embedder mismatch once: the engine's own sentence says
+// the same as ErrEmbedderMismatch, so only its detail (which models) is kept.
+func mismatchError(err error) error {
+	detail := err.Error()
+	if _, after, ok := strings.Cut(detail, index.ErrEmbedderMismatch.Error()+": "); ok {
+		detail = after
+	}
+	return fmt.Errorf("%w (%s)", ErrEmbedderMismatch, detail)
+}
 
 func validateID(id string) error {
 	if id == "" {

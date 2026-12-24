@@ -5,10 +5,13 @@ import (
 	"testing"
 )
 
-// design/AUDIT_UX.md 6b: a subject the corpus does not cover gets full
-// relevance once the question also names the product every passage is about.
-// The scoring is not changed yet, so the case skips while it reproduces and
-// starts guarding it once it no longer does.
+// A subject the corpus does not cover gets full relevance once the question
+// also names the product every passage is about. Weighting keyword coverage by
+// IDF cannot fix this: the score comes from meaning alone (the closest passage
+// sits 6 noise deviations up, support 0.999), and keywords can only add to
+// that. Capping meaning when a rare word is absent would punish rewordings,
+// which routinely use words the corpus does not. The case skips while it
+// reproduces and starts guarding it once it no longer does.
 func TestRelevance_ProductNameDoesNotCarryAnAbsentSubject(t *testing.T) {
 	db, err := Open(":memory:")
 	if err != nil {

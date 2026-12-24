@@ -21,6 +21,13 @@ with zenith.open("notes.zdb") as db:
     print(ctx["context"])
 ```
 
+## Progress and cancel
+
+`index`, `Database.add_many` and `Database.add_file` take `on_progress(done, total)` (passages
+embedded of the documents or the file at hand) and `cancel_event` (a `threading.Event`). Setting
+it raises `CancelledError`: a batch of documents is then not stored at all; files of a folder
+already finished stay.
+
 ## Your own embedding model
 
 The bundled model is the default and needs no network or key. A model served by Ollama, or by an OpenAI-compatible `/v1/embeddings` API, can be used instead. With an API, **the text of every document and query is sent to the provider**.

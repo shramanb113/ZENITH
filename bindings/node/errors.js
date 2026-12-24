@@ -22,6 +22,7 @@ const IncompatibleVersionError = make('IncompatibleVersionError', 'incompatible_
 const IndexFullError = make('IndexFullError', 'index_full');
 const EmbeddingError = make('EmbeddingError', 'embedding');
 const LibraryError = make('LibraryError', 'library');
+const CancelledError = make('CancelledError', 'cancelled');
 
 const BY_CODE = {
   invalid_argument: InvalidArgumentError,
@@ -33,10 +34,11 @@ const BY_CODE = {
   incompatible_version: IncompatibleVersionError,
   index_full: IndexFullError,
   embedding: EmbeddingError,
+  cancelled: CancelledError,
 };
 
 module.exports = {
   ZenithError, InvalidArgumentError, NotFoundError, ClosedError, LockedError,
   SemanticUnavailableError, EmbedderMismatchError, IncompatibleVersionError, IndexFullError,
-  EmbeddingError, LibraryError, BY_CODE,
+  EmbeddingError, LibraryError, CancelledError, BY_CODE,
 };

@@ -47,17 +47,25 @@ export type BatchDoc = [id: string, text: string] | [id: string, text: string, a
 export interface Citation { n: number; id: string; source: string; attrs: Attrs | null; /** 0-1: how likely the passage answers the query */ relevance: number }
 export interface Context { context: string; citations: Citation[]; tokens: number; truncated: boolean }
 
+/** Follow or stop a long call. */
+export interface JobOptions {
+  /** Passages embedded so far, of the document batch or file being stored (a folder starts again with every file). */
+  onProgress?: (progress: { done: number; total: number }) => void;
+  /** Aborting rejects with CancelledError. A batch or a file is then not stored at all; files of a folder already finished stay. */
+  signal?: AbortSignal;
+}
+
 export class Database {
   constructor(file?: string | URL, options?: OpenOptions);
   add(id: string, text: string, attrs?: Attrs): void;
   /** Store many documents at once, all or nothing; far faster than add() in a loop. Returns how many were stored. */
   addMany(docs: Iterable<BatchDoc>): number;
   /** addMany off the event loop. */
-  addManyAsync(docs: Iterable<BatchDoc>): Promise<number>;
+  addManyAsync(docs: Iterable<BatchDoc>, options?: JobOptions): Promise<number>;
   /** Read a PDF or text file, cut it into passages and store them all at once. Returns the passage count. */
   addFile(path: string, options?: { id?: string; attrs?: Record<string, string | number | boolean> }): number;
   /** addFile off the event loop. */
-  addFileAsync(path: string, options?: { id?: string; attrs?: Record<string, string | number | boolean> }): Promise<number>;
+  addFileAsync(path: string, options?: { id?: string; attrs?: Record<string, string | number | boolean> } & JobOptions): Promise<number>;
   delete(id: string): void;
   get(id: string): { id: string; text: string; attrs: Attrs | null };
   search(query: string, options?: SearchOptions): Hit[];
@@ -79,7 +87,7 @@ export function open(file?: string | URL, options?: OpenOptions): Database;
  */
 export function configure(options?: { dir?: string; embedder?: 'ollama' | 'keyword'; apiEmbedder?: ApiEmbedderOptions }): void;
 export type Metadata = Attrs;
-export interface IndexRequest {
+export interface IndexRequest extends JobOptions {
   collection: string;
   /** A file or a folder. Give path or documents. */
   path?: string;
@@ -123,3 +131,4 @@ export class IncompatibleVersionError extends ZenithError {}
 export class IndexFullError extends ZenithError {}
 export class EmbeddingError extends ZenithError {}
 export class LibraryError extends ZenithError {}
+export class CancelledError extends ZenithError {}

@@ -67,7 +67,7 @@ var (
 	collectionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
 
-func callCollection(method, optsJSON string) (any, error) {
+func callCollection(ctx context.Context, method, optsJSON string) (any, error) {
 	if method == "collection_close" {
 		return true, closeCollections()
 	}
@@ -100,7 +100,7 @@ func callCollection(method, optsJSON string) (any, error) {
 	}
 	switch method {
 	case "collection_index":
-		return a.index(db)
+		return a.index(ctx, db)
 	case "collection_search":
 		return a.search(db)
 	case "collection_read":
@@ -199,8 +199,7 @@ func closeCollections() error {
 	return errors.Join(errs...)
 }
 
-func (a *collectionArgs) index(db *zenith.DB) (any, error) {
-	ctx := context.Background()
+func (a *collectionArgs) index(ctx context.Context, db *zenith.DB) (any, error) {
 	out := map[string]any{"added": 0, "updated": 0, "unchanged": 0, "removed": 0, "failed": []string{}}
 	if a.Documents != nil {
 		if len(a.Documents) == 0 {

@@ -117,19 +117,32 @@ func indexDirectory(ctx context.Context, db *zenith.DB, alog *activitylog.Logger
 	if err != nil {
 		return sum, err
 	}
+	copies, err := reconcile.Respelled(ctx, db, abs, readDocument(db), true)
+	if err != nil {
+		return sum, err
+	}
 	if hashes != nil {
-		for _, gone := range res.GoneSources {
+		for _, gone := range append(copies.GoneSources, res.GoneSources...) {
 			hashes.Remove(gone)
 		}
 	}
 	sum.Indexed = int(indexed.Load())
 	sum.Unchanged = int(unchanged.Load())
-	sum.Removed = res.RemovedDocs
+	sum.Removed = res.RemovedDocs + copies.RemovedDocs
 	sum.GoneSources = res.GoneSources
 	if len(res.GoneSources) > 0 {
 		alog.Log("PRUNED", filepath.Base(abs)+": "+itoa(len(res.GoneSources))+" vanished file(s)")
 	}
 	return sum, nil
+}
+
+// readDocument is the reconcile.Document of db.
+func readDocument(db *zenith.DB) reconcile.Document {
+	return func(id string) (map[string]any, string) {
+		attrs, _ := db.GetAttrs(id)
+		text, _, _ := db.Get(id)
+		return attrs, text
+	}
 }
 
 func itoa(n int) string {

@@ -1,6 +1,7 @@
 package capi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,6 +29,8 @@ var (
 // codeOf maps an error to the stable code every language binding switches on.
 func codeOf(err error) string {
 	switch {
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
 	case errors.Is(err, errClosed), errors.Is(err, zenith.ErrClosed):
 		return "closed"
 	case errors.Is(err, errNotFound):

@@ -79,21 +79,7 @@ func Sweep(ctx context.Context, st Store, root string, exists func(string) bool)
 		return res, fmt.Errorf("reconcile: refusing to sweep %q", root)
 	}
 	// "/docs" must not claim "/docs2/x": only paths below root+separator.
-	// Ids use the path separator the OS gave them, so match both spellings.
-	prefix := root + string(filepath.Separator)
-	candidates := st.IDs(prefix)
-	if alt := filepath.ToSlash(prefix); alt != prefix {
-		candidates = append(candidates, st.IDs(alt)...)
-	}
-
-	seen := map[string]bool{}
-	ids := candidates[:0:0]
-	for _, id := range candidates {
-		if !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
-		}
-	}
+	ids := under(st, root)
 	ignore := crawler.NewIgnorer(root)
 	// A store that knows what was asked to be indexed keeps what a folder below
 	// root holds: leaving it out of this walk says nothing about it.
@@ -102,7 +88,7 @@ func Sweep(ctx context.Context, st Store, root string, exists func(string) bool)
 	var check []string
 	kept := 0
 	for _, id := range ids {
-		if rooted != nil && strings.HasPrefix(filepath.ToSlash(rooted.IndexedRoot(id)), below) {
+		if rooted != nil && hasPathPrefix(rooted.IndexedRoot(id), below) {
 			if _, found := SourceOf(id, exists); found {
 				kept++
 				continue
@@ -111,7 +97,11 @@ func Sweep(ctx context.Context, st Store, root string, exists func(string) bool)
 		check = append(check, id)
 	}
 	res, err := removeVanished(ctx, st, check, func(p string) bool {
-		return exists(p) && !ignore.Excludes(filepath.FromSlash(p))
+		native := filepath.FromSlash(p)
+		if hasPathPrefix(p, below) { // spell the root as the ignore rules have it
+			native = filepath.Join(root, native[len(below):])
+		}
+		return exists(p) && !ignore.Excludes(native)
 	})
 	res.Checked += kept
 	return res, err
