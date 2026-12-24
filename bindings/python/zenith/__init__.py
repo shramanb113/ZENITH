@@ -88,6 +88,28 @@ def _attrs(attrs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return {k: _attr_value(k, v) for k, v in attrs.items()}
 
 
+def _flatten(md: Any, prefix: str = "", out: Optional[dict] = None, depth: int = 0) -> Any:
+    """Metadata as LangChain's splitters and loaders write it: a nested dict
+    becomes dotted names (``loc.lines.from``) and None values are left out."""
+    if not isinstance(md, dict):
+        return md
+    out = {} if out is None else out
+    if depth > 8:
+        raise InvalidArgumentError(f"metadata {prefix[:-1]!r} is nested too deeply")
+    for k, v in md.items():
+        if not isinstance(k, str) or not k:
+            raise InvalidArgumentError("attribute names must be non-empty strings")
+        if v is None:
+            continue
+        if isinstance(v, dict):
+            _flatten(v, f"{prefix}{k}.", out, depth + 1)
+        elif prefix + k in out:
+            raise InvalidArgumentError(f"metadata {prefix + k!r} is given twice")
+        else:
+            out[prefix + k] = v
+    return out
+
+
 def _close_handle(handle: int) -> None:
     try:
         _native.call("close", handle=handle)
@@ -167,7 +189,7 @@ class Database:
         return _native.call("add_file", **args)
 
     def delete(self, id: str) -> None:
-        """Remove a document; a missing id is not an error."""
+        """Remove a document, or the file add_file stored under id; a missing id is not an error."""
         _native.call("delete", handle=self._handle(), id=_text("id", id))
 
     def get(self, id: str) -> Dict[str, Any]:
@@ -308,26 +330,32 @@ def index(*, collection: str, path: Any = None, documents: Optional[Iterable[Any
             if not isinstance(d, dict) or set(d) - {"id", "text", "metadata"}:
                 raise InvalidArgumentError(f"documents[{i}] must be a dict with id, text and optionally metadata")
             docs.append({"id": _text("id", d.get("id")), "text": _text("text", d.get("text")),
-                         "metadata": _attrs(d.get("metadata") or {})})
+                         "metadata": _attrs(_flatten(d.get("metadata") or {}))})
         documents = docs
     return _collection("collection_index", collection,
                        path=None if path is None else _text("path", os.fspath(path)),
-                       documents=documents, metadata=_attrs(metadata or {}))
+                       documents=documents, metadata=_attrs(_flatten(metadata or {})))
 
 
 def search(*, collection: str, query: str, mode: Optional[str] = None, top_k: Optional[int] = None,
-           filters: Optional[dict] = None, context_budget: Optional[int] = None) -> Dict[str, Any]:
+           filters: Optional[dict] = None, context_budget: Optional[int] = None,
+           min_relevance: Optional[float] = None, max_per_source: Optional[int] = None) -> Dict[str, Any]:
     """Evidence for a question: ``{"context", "sources", "tokens", "truncated"}``.
 
-    Each source has ``n`` (its number in ``context``), ``id``, ``file``,
+    Each source has ``n`` (its number in ``context``), ``text``, ``id``, ``file``,
     ``start_line``, ``end_line``, ``page`` and ``metadata``. In ``filters`` a
     value means equals, a list any of, ``{"gte", "lte"}`` a range.
     """
     for name, value in (("top_k", top_k), ("context_budget", context_budget)):
         if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
             raise InvalidArgumentError(f"{name} must be a positive integer")
+    if min_relevance is not None and (not isinstance(min_relevance, (int, float)) or not math.isfinite(min_relevance)):
+        raise InvalidArgumentError("min_relevance must be a number")
+    if max_per_source is not None and (not isinstance(max_per_source, int) or isinstance(max_per_source, bool)):
+        raise InvalidArgumentError("max_per_source must be an integer")
     return _collection("collection_search", collection, query=_text("query", query), mode=mode,
-                       top_k=top_k, filters=filters, context_budget=context_budget)
+                       top_k=top_k, filters=filters, context_budget=context_budget,
+                       min_relevance=min_relevance, max_per_source=max_per_source)
 
 
 def read(*, collection: str, file: Optional[str] = None, id: Optional[str] = None,  # noqa: A002
@@ -340,9 +368,9 @@ def read(*, collection: str, file: Optional[str] = None, id: Optional[str] = Non
                        start_line=start_line, end_line=end_line, page=page, max_tokens=max_tokens)
 
 
-def remove(*, collection: str, path: Any = None, id: Optional[str] = None) -> None:  # noqa: A002
-    """Remove a document by ``id``, or a file or folder by ``path``."""
-    _collection("collection_remove", collection,
+def remove(*, collection: str, path: Any = None, id: Optional[str] = None) -> bool:  # noqa: A002
+    """Remove a document by ``id``, or a file or folder by ``path``. False: there was nothing to remove."""
+    return _collection("collection_remove", collection,
                 path=None if path is None else _text("path", os.fspath(path)), id=id)
 
 

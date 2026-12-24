@@ -13,9 +13,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -38,6 +40,8 @@ type collectionArgs struct {
 	TopK          int            `json:"top_k"`
 	Filters       map[string]any `json:"filters"`
 	ContextBudget int            `json:"context_budget"`
+	MinRelevance  float64        `json:"min_relevance"`
+	MaxPerSource  int            `json:"max_per_source"`
 
 	// read
 	StartLine int `json:"start_line"`
@@ -157,8 +161,8 @@ func (a *collectionArgs) open(create bool) (*zenith.DB, error) {
 			return nil, err
 		}
 	}
-	if _, err := os.Stat(path); err != nil {
-		if !create || !errors.Is(err, os.ErrNotExist) {
+	if !indexExists(path) {
+		if !create {
 			return nil, fmt.Errorf("%w: collection %q (index something into it first)", errNotFound, a.Collection)
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -171,6 +175,18 @@ func (a *collectionArgs) open(create bool) (*zenith.DB, error) {
 	}
 	collections[path] = openCollection{db, model}
 	return db, nil
+}
+
+// indexExists reports whether there is an index at path. The index file itself is
+// only written at a checkpoint or on close; until then, and after a process that
+// exited without closing, everything is in the write-ahead log beside it.
+func indexExists(path string) bool {
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	base := filepath.Base(path)
+	return slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		n := e.Name()
+		return n == base || n == base+".wal" || strings.HasPrefix(n, base+".wal.old-")
+	})
 }
 
 func closeCollections() error {
@@ -197,6 +213,9 @@ func (a *collectionArgs) index(db *zenith.DB) (any, error) {
 		for _, d := range a.Documents {
 			if _, twice := texts[d.ID]; twice {
 				return nil, badArg("document id %q is given twice", d.ID)
+			}
+			if strings.TrimSpace(d.Text) == "" {
+				return nil, badArg("document %q has no text", d.ID)
 			}
 			texts[d.ID] = d.Text
 			merged := zenith.Attrs{}
@@ -252,8 +271,17 @@ func (a *collectionArgs) index(db *zenith.DB) (any, error) {
 	return out, nil
 }
 
+// equalsSpec matches a field with a value, or with any of a list of them.
+func equalsSpec(field string, v any) map[string]any {
+	if list, ok := v.([]any); ok {
+		return map[string]any{"op": "in", "field": field, "values": list}
+	}
+	return map[string]any{"op": "eq", "field": field, "value": v}
+}
+
 // filterSpec turns {field: value} into a ZENITH filter: a plain value means
-// equals, a list any of, {"gte", "lte"} a range. All fields must match.
+// equals, a list any of, {"gte", "lte"} a range, {"not": value or list} none of,
+// {"exists": bool} has the field or not. All fields must match.
 func filterSpec(filters map[string]any) (zenith.Filter, bool, error) {
 	var zero zenith.Filter
 	if len(filters) == 0 {
@@ -266,24 +294,37 @@ func filterSpec(filters map[string]any) (zenith.Filter, bool, error) {
 	slices.Sort(fields)
 	all := make([]any, 0, len(fields))
 	for _, field := range fields {
-		switch v := filters[field].(type) {
-		case []any:
-			all = append(all, map[string]any{"op": "in", "field": field, "values": v})
-		case map[string]any:
-			leaf := map[string]any{"op": "range", "field": field}
-			for k, bound := range v {
-				switch k {
-				case "gte":
-					leaf["min"] = bound
-				case "lte":
-					leaf["max"] = bound
-				default:
-					return zero, false, badArg("filter on %q: a range takes gte and lte, not %q", field, k)
+		v, ok := filters[field].(map[string]any)
+		if !ok {
+			all = append(all, equalsSpec(field, filters[field]))
+			continue
+		}
+		rng := map[string]any{"op": "range", "field": field}
+		for k, x := range v {
+			switch k {
+			case "gte":
+				rng["min"] = x
+			case "lte":
+				rng["max"] = x
+			case "not":
+				all = append(all, map[string]any{"op": "not", "args": []any{equalsSpec(field, x)}})
+			case "exists":
+				want, ok := x.(bool)
+				if !ok {
+					return zero, false, badArg("filter on %q: exists takes true or false", field)
 				}
+				leaf := map[string]any{"op": "exists", "field": field}
+				if !want {
+					leaf = map[string]any{"op": "not", "args": []any{leaf}}
+				}
+				all = append(all, leaf)
+			default:
+				return zero, false, badArg("filter on %q: unknown operator %q; use a value, a list, or {gte, lte, not, exists}", field, k)
 			}
-			all = append(all, leaf)
-		default:
-			all = append(all, map[string]any{"op": "eq", "field": field, "value": v})
+		}
+		// An empty object stays a range, which the filter parser refuses.
+		if len(rng) > 2 || len(v) == 0 {
+			all = append(all, rng)
 		}
 	}
 	spec, err := marshal(map[string]any{"op": "and", "args": all})
@@ -312,9 +353,23 @@ func (a *collectionArgs) search(db *zenith.DB) (any, error) {
 	if ok {
 		opts = append(opts, zenith.WithFilter(f))
 	}
-	ro := zenith.RetrieveOptions{MaxTokens: a.ContextBudget, MaxPassages: a.TopK}
+	ro := zenith.RetrieveOptions{MaxTokens: a.ContextBudget, MaxPassages: a.TopK,
+		MinRelevance: a.MinRelevance, MaxPerSource: a.MaxPerSource}
 	if a.TopK > 10 {
 		ro.Candidates = 3 * a.TopK
+	}
+	// Citations carry no text, and cutting it out of the context by its "[n] "
+	// marks is unsafe: a document may hold such a mark itself. So keep each
+	// piece as the assembler measures it; the last one numbered n is the one
+	// it put in.
+	pieces := map[int]string{}
+	ro.CountTokens = func(s string) int {
+		if mark, body, ok := strings.Cut(s, " "); ok {
+			if n, err := strconv.Atoi(strings.Trim(mark, "[]")); err == nil && mark == fmt.Sprintf("[%d]", n) {
+				pieces[n] = body
+			}
+		}
+		return retrieval.ApproxTokens(s)
 	}
 	pc, err := db.Retrieve(context.Background(), a.Query, ro, opts...)
 	if err != nil {
@@ -323,6 +378,7 @@ func (a *collectionArgs) search(db *zenith.DB) (any, error) {
 	sources := make([]map[string]any, len(pc.Citations))
 	for i, c := range pc.Citations {
 		sources[i] = sourceOf(c)
+		sources[i]["text"] = pieces[c.N]
 	}
 	return map[string]any{"context": pc.Text, "sources": sources, "tokens": pc.Tokens, "truncated": pc.Truncated}, nil
 }
@@ -347,8 +403,8 @@ func (a *collectionArgs) remove(db *zenith.DB) (any, error) {
 	}
 	if a.ID != "" {
 		// The id of a file is its path, and Delete would leave its passages.
-		_, err := db.RemoveFile(ctx, a.ID)
-		return true, err
+		n, err := db.RemoveFile(ctx, a.ID)
+		return n > 0, err
 	}
 	abs, err := filepath.Abs(a.Path)
 	if err != nil {
@@ -362,12 +418,15 @@ func (a *collectionArgs) remove(db *zenith.DB) (any, error) {
 			}
 		}
 	}
+	removed := 0
 	for file := range files {
-		if _, err := db.RemoveFile(ctx, file); err != nil {
+		n, err := db.RemoveFile(ctx, file)
+		if err != nil {
 			return nil, err
 		}
+		removed += n
 	}
-	return true, nil
+	return removed > 0, nil
 }
 
 // sourceOf describes one cited passage for the collection API.

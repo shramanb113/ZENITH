@@ -4,13 +4,11 @@ package localembedder
 
 import _ "embed"
 
-// The bundled model and vocabulary are compiled in only when the ONNX runtime
-// can actually run them. A build without CGo (lexical-only) stays ~40 MB
-// smaller instead of carrying bytes it can never use.
-
-//go:embed assets/model.onnx
-var modelBytes []byte
-
+// The vocabulary is committed, so it is in the Go module and always compiled in.
+// The model and the onnxruntime library are not (they are too big for git): a
+// build compiles them in when they are in assets/ (see lib_*.go) and otherwise
+// reads them from ~/.zenith (see assets.go).
+//
 //go:embed assets/vocab.txt
 var vocabBytes []byte
 

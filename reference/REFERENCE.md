@@ -92,7 +92,7 @@ go install ./cmd/zenith
 CGO_ENABLED=0 go install ./cmd/zenith    # keyword search, or meaning search through Ollama or an API
 ```
 
-`go install github.com/shramanb113/ZENITH/...@latest` does not work: the module carries a patched dependency through a `replace` directive, which `go install` refuses, and the model files are not in the repository.
+From the first release after 0.2.0, `go install github.com/shramanb113/ZENITH/cmd/zenith@latest` works too. A build from the Go module does not carry the model: fetch it once with `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest` (it goes into `~/.zenith`).
 
 **Prebuilt binaries.** Each version tag publishes archives with checksums (built by `.github/workflows/release.yml`) so you need no Go toolchain and no C compiler:
 
@@ -110,7 +110,7 @@ zenith install        # copy this binary to a per-user dir and put it on PATH (s
 zenith doctor         # diagnose PATH / data dir / auto-start / embedder problems, with the fix for each
 ```
 
-`zenith install` uses `%LOCALAPPDATA%Programszenith` on Windows and `~/.local/bin` on Linux/macOS (a marked, removable block is added to your shell rc). Add `--autostart` to also register the login watcher, `--dir` to pick another location, `--no-path` to leave PATH alone. Open a new terminal afterwards.
+`zenith install` uses `%LOCALAPPDATA%\Programs\zenith` on Windows and `~/.local/bin` on Linux/macOS (a marked, removable block is added to your shell rc). Add `--autostart` to also register the login watcher, `--dir` to pick another location, `--no-path` to leave PATH alone. Open a new terminal afterwards.
 
 ### Uninstall
 
@@ -650,7 +650,7 @@ Every document mutation (`index`, `watch`, `serve`, `txn add/remove`) is written
 | Persistent watchlist | Active | `~/.zenith/watchlist.json` |
 | Boot auto-start (Windows/Linux/macOS) | Active | |
 | Text, Markdown, Go, HTML extractors | Active | |
-| PDF extraction | Active | Pure Go via `ledongthuc/pdf` |
+| PDF extraction | Active | Pure Go via a fork of `ledongthuc/pdf` (`internal/thirdparty/pdf`) |
 | Image indexing (filename + OCR) | Active | OCR opt-in: build with `-tags ocr` + `CGO_ENABLED=1` against libtesseract; falls back to filename-only otherwise |
 | In-memory mode (`:memory:`) | Active | Library — zero-cleanup testing |
 | Persistent multi-tenant collections (HTTP) | Active | per-collection keys + quotas; see "HTTP server" |
@@ -1029,6 +1029,9 @@ MIT
 `zenith serve --http :7700` serves ZENITH over HTTP/JSON, so services that are not written in Go
 can use its hybrid matching without gRPC code generation.
 
+It also answers part of the Chroma **v1** REST API (`/api/v1/...`). Current Chroma clients (`chromadb`
+1.0 and later) speak v2 and do not work with it.
+
 ### Ephemeral namespaces (/v1/ns/*)
 
 The `/v1/ns/*` routes are a per-request namespace mode for classify-and-discard workloads: each
@@ -1044,6 +1047,7 @@ Hinglish/Devanagari text has not been benchmarked yet (ROADMAP Deferred backlog 
 | `GET /healthz` | version, embedding model id (e.g. `gte-small`, `deterministic` or `none`), synonyms hash |
 | `PUT /v1/ns/{ns}/docs` | build (or replace) a namespace from `{"docs":[{"id","text"}]}` |
 | `POST /v1/ns/{ns}/search` | many queries at once with `explain`: raw BM25, cosine, and per-term exact / synonym / fuzzy hits with character spans; optional `"filter"` restricts to matching attrs — see "Metadata filtering" |
+| `GET /v1/ns/{ns}/suggest`, `GET /v1/ns/{ns}/facets` | completions and attribute counts for a namespace |
 | `DELETE /v1/ns/{ns}` | drop a namespace (idle namespaces also expire after 10 min; max 200, LRU) |
 
 Flags:

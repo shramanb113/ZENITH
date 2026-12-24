@@ -1,8 +1,9 @@
 // Package localembedder provides in-process sentence embeddings from ONNX
 // models (all-MiniLM-L6-v2, gte-small, bge-small-en-v1.5 — see spec.go). One
-// model and the onnxruntime library are embedded in the binary via go:embed
-// and extracted to a temp directory on first use; other registered models are
-// loaded from a models directory (see NewFromDir and `zenith models`).
+// model and the onnxruntime library are compiled into the binary via go:embed
+// when they are in assets/ at build time (release builds) and read from
+// ~/.zenith otherwise; other registered models are loaded from a models
+// directory (see NewByID and `zenith models`).
 //
 // Requires CGo (CGO_ENABLED=1) and a C compiler to build. Without CGo, New()
 // returns an error and the caller should fall back to a deterministic embedder.
@@ -57,7 +58,11 @@ func New() (*Embedder, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newEmbedder(spec, modelBytes, vocabBytes, nil)
+	model, err := defaultModel()
+	if err != nil {
+		return nil, err
+	}
+	return newEmbedder(spec, model, vocabBytes, nil)
 }
 
 // NewByID returns the embedder for a registered model. The bundled model is
@@ -99,7 +104,7 @@ func newEmbedder(spec Spec, model, vocab, dense []byte) (*Embedder, error) {
 		return nil, fmt.Errorf("localembedder: tokenizer: %w", err)
 	}
 
-	libPath, err := extractToTemp(ortLibBytes, ortLibFilename)
+	libPath, err := ortLibPath()
 	if err != nil {
 		return nil, fmt.Errorf("localembedder: extract ort lib: %w", err)
 	}

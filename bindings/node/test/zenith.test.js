@@ -203,3 +203,14 @@ test('search can sort by an attribute', () => {
   assert.deepEqual(db.search('shared', { sort: 'year' }).map((h) => h.id), ['a', 'c', 'b']);
   db.close();
 });
+
+test('writes off the event loop', async () => {
+  const db = require('..').open(':memory:', { bm25Only: true });
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 1);
+  assert.strictEqual(await db.addManyAsync(Array.from({ length: 400 }, (_, i) => [`d${i}`, `document number ${i} about kubernetes`])), 400);
+  clearInterval(timer);
+  assert.ok(ticks > 0, 'the event loop did not run');
+  assert.ok(db.get('d399'));
+  db.close();
+});

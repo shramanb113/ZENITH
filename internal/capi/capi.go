@@ -142,13 +142,16 @@ func AddMany(h int64, docs []BatchDoc) (int, error) {
 	return len(texts), nil
 }
 
-// Delete removes a document; an unknown id is not an error.
+// Delete removes a document, or what AddFile stored under id; an unknown id is
+// not an error.
 func Delete(h int64, id string) error {
 	db, err := lookup(h)
 	if err != nil {
 		return err
 	}
-	return db.Delete(context.Background(), id)
+	// DB.Delete knows nothing of a file's passages, which would stay searchable.
+	_, err = db.RemoveFile(context.Background(), id)
+	return err
 }
 
 // Get returns {"id","text","attrs"} for a document, or an error if absent.
@@ -316,6 +319,9 @@ func AddFile(h int64, path, id, attrsJSON string) (int, error) {
 	opts := []zenith.FileOption{zenith.FileAttrs(attrs)}
 	if id != "" {
 		opts = append(opts, zenith.FileID(id))
+	}
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		return 0, badArg("%s is a folder; add_file reads one file (to index a folder, use the collection call index with a path)", path)
 	}
 	n, err := db.AddFile(context.Background(), path, opts...)
 	return n, fileError(path, err)

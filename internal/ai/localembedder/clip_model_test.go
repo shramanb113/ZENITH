@@ -8,7 +8,7 @@ import (
 )
 
 // These tests need the real onnxruntime shared library extracted (via
-// extractToTemp(ortLibBytes, ortLibFilename), the same helper newEmbedder
+// ortLibPath(), the same helper newEmbedder
 // already uses) plus a real small ONNX model — which this task does not
 // have without network access to the real clip-vit-base-patch32 files. They
 // are therefore structural/safety tests only (pool sizing, plus a

@@ -18,4 +18,4 @@ Homepage = "https://github.com/shramanb113/ZENITH"
 include = ["zenith*"]
 
 [tool.setuptools.package-data]
-zenith = ["_lib/*"]
+zenith = ["_lib/*", "py.typed"]
