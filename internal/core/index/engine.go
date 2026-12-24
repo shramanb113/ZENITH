@@ -455,7 +455,9 @@ func (e *Engine) EmbedQueryStrict(ctx context.Context, query string) ([]float32,
 // and concurrent sessions oversubscribed the cores (5× slower).
 const docEmbedBatch = 64
 
-// AddBatch indexes all documents and rebuilds the FST once at the end.
+// AddBatch indexes all documents. Like Add it leaves the FST to the next reader
+// (see ensureFST): a folder is loaded one batch a file, and a rebuild in each
+// one cost more than the rest of the indexing together.
 // Takes Engine.mu.Lock() for its full duration.
 //
 // Document vectors are computed in batched ONNX forward passes on a
@@ -521,18 +523,11 @@ func (e *Engine) AddBatch(ctx context.Context, docs []BatchDoc) error {
 			d := docs[i]
 			d.Vector = docVec
 			if err := e.addInternal(ctx, d); err != nil {
-				// Documents before i are already applied to the live index.
-				// Rebuild the FST so their new terms are still resolvable
-				// even though the batch overall reports an error, instead
-				// of leaving the vocabulary silently out of sync.
-				if rebuildErr := e.rebuildFSTLocked(); rebuildErr != nil {
-					slog.Warn("index: FST rebuild after partial AddBatch failure failed", "error", rebuildErr)
-				}
 				return err
 			}
 		}
 	}
-	return e.rebuildFSTLocked()
+	return nil
 }
 
 // AddTransaction indexes docs atomically: every document's mutation is
@@ -575,7 +570,7 @@ func (e *Engine) AddTransaction(ctx context.Context, docs []BatchDoc, txn Txn) e
 			return fmt.Errorf("index: apply after committed txn: %w", err)
 		}
 	}
-	return e.rebuildFSTLocked()
+	return nil
 }
 
 // RemoveBatch deletes all index entries for every id in ids atomically:
@@ -1372,6 +1367,7 @@ func (p *explainPlan) hit(e *Engine, id uint64, has func(string) bool, lexical f
 // unbounded Explain wrapper that used to sit here had no callers and was
 // removed as dead code.
 func (e *Engine) ExplainFiltered(ctx context.Context, query string, f *Filter) ([]string, []ExplainHit, error) {
+	e.ensureFST()
 	pred := f.pred()
 	e.mu.RLock()
 	defer e.mu.RUnlock()
