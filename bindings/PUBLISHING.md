@@ -50,12 +50,6 @@ py -m twine upload (Get-ChildItem -Recurse -Filter *.whl).FullName
    `pip install zenith-search`. Then remove the "not on npm or PyPI yet" notes
    in `README.md`, `reference/SDK.md`, `reference/REFERENCE.md` and `llms.txt`.
 
-## Before the first release
-
-- The packages carry ZENITH's own licence only. The library also contains ONNX
-  Runtime, the gte-small model and Go dependencies; their licence notices need
-  to be added.
-
 ## Not covered
 
 Linux on ARM, Windows on ARM, musl Linux (Alpine), and glibc older than 2.35

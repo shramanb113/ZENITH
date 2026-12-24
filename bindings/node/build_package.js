@@ -50,6 +50,8 @@ function platformPackage() {
   // The loader looks for this file name, whatever the input was called.
   fs.copyFileSync(lib, path.join(dir, target.lib));
   fs.copyFileSync(path.join(root, 'LICENSE'), path.join(dir, 'LICENSE'));
+  // What else is inside the library, and under which licences.
+  execFileSync('go', ['run', './scripts/notices', '-o', quote(path.join(dir, 'THIRD_PARTY_NOTICES.txt'))], { cwd: root, shell, stdio: 'inherit' });
   fs.writeFileSync(path.join(dir, 'README.md'), `# @zenith-search/${plat}\n\nThe ZENITH native library for ${plat}. Install \`zenith-search\`, which pulls this in.\n`);
   json(path.join(dir, 'package.json'), {
     name: `@zenith-search/${plat}`,
@@ -60,7 +62,7 @@ function platformPackage() {
     os: [target.os],
     cpu: [target.cpu],
     ...(target.libc ? { libc: [target.libc] } : {}),
-    files: [target.lib],
+    files: [target.lib, 'THIRD_PARTY_NOTICES.txt'],
     publishConfig: { access: 'public' },
   });
   return pack(dir);

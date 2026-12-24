@@ -34,6 +34,8 @@ def main() -> None:
     dest_dir.mkdir(parents=True)
     shutil.copy2(lib, dest_dir / lib.name)
     (dest_dir / "__init__.py").write_text("")
+    # What else is inside the library, and under which licences.
+    run("go", "run", "./scripts/notices", "-o", dest_dir / "THIRD_PARTY_NOTICES.txt", cwd=HERE.parent.parent)
     shutil.rmtree(HERE / "build", ignore_errors=True)
     out = Path(a.out)
     shutil.rmtree(out, ignore_errors=True)
