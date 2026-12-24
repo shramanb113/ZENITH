@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -225,19 +224,6 @@ func (m *Manager) scan() error {
 		if err != nil {
 			m.cfg.Log.Error("collections: skipping unreadable collection", "dir", name, "error", err)
 			continue
-		}
-
-		// Stale-lock workaround: pkg/zenith's lock is only considered stale if
-		// its PID is dead. In a container the server restarts as PID 1 every
-		// time, so a lock left by a SIGKILLed previous instance would read "1",
-		// which looks alive forever. Removing it here is safe: this root is
-		// registered to this Manager alone (above) and nothing has been opened
-		// yet, so there is no other owner of the lock to race with.
-		lockPath := filepath.Join(dir, "index.db.lock")
-		if data, err := os.ReadFile(lockPath); err == nil {
-			if strings.TrimSpace(string(data)) == strconv.Itoa(os.Getpid()) {
-				_ = os.Remove(lockPath)
-			}
 		}
 
 		m.entries[name] = &entry{id: name, dir: dir, meta: meta}
