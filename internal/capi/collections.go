@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/shramanb113/ZENITH/internal/core/retrieval"
+	"github.com/shramanb113/ZENITH/internal/serve/filterform"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -271,71 +272,15 @@ func (a *collectionArgs) index(db *zenith.DB) (any, error) {
 	return out, nil
 }
 
-// equalsSpec matches a field with a value, or with any of a list of them.
-func equalsSpec(field string, v any) map[string]any {
-	if list, ok := v.([]any); ok {
-		return map[string]any{"op": "in", "field": field, "values": list}
-	}
-	return map[string]any{"op": "eq", "field": field, "value": v}
-}
-
-// filterSpec turns {field: value} into a ZENITH filter: a plain value means
-// equals, a list any of, {"gte", "lte"} a range, {"not": value or list} none of,
-// {"exists": bool} has the field or not. All fields must match.
+// filterSpec turns the simple filter form into a ZENITH filter; see
+// filterform.Parse.
 func filterSpec(filters map[string]any) (zenith.Filter, bool, error) {
-	var zero zenith.Filter
-	if len(filters) == 0 {
-		return zero, false, nil
+	f, ok, err := filterform.Parse(filters)
+	var shape filterform.Error
+	if errors.As(err, &shape) {
+		return f, ok, badArg("%s", string(shape))
 	}
-	fields := make([]string, 0, len(filters))
-	for f := range filters {
-		fields = append(fields, f)
-	}
-	slices.Sort(fields)
-	all := make([]any, 0, len(fields))
-	for _, field := range fields {
-		v, ok := filters[field].(map[string]any)
-		if !ok {
-			all = append(all, equalsSpec(field, filters[field]))
-			continue
-		}
-		rng := map[string]any{"op": "range", "field": field}
-		for k, x := range v {
-			switch k {
-			case "gte":
-				rng["min"] = x
-			case "lte":
-				rng["max"] = x
-			case "not":
-				all = append(all, map[string]any{"op": "not", "args": []any{equalsSpec(field, x)}})
-			case "exists":
-				want, ok := x.(bool)
-				if !ok {
-					return zero, false, badArg("filter on %q: exists takes true or false", field)
-				}
-				leaf := map[string]any{"op": "exists", "field": field}
-				if !want {
-					leaf = map[string]any{"op": "not", "args": []any{leaf}}
-				}
-				all = append(all, leaf)
-			default:
-				return zero, false, badArg("filter on %q: unknown operator %q; use a value, a list, or {gte, lte, not, exists}", field, k)
-			}
-		}
-		// An empty object stays a range, which the filter parser refuses.
-		if len(rng) > 2 || len(v) == 0 {
-			all = append(all, rng)
-		}
-	}
-	spec, err := marshal(map[string]any{"op": "and", "args": all})
-	if err != nil {
-		return zero, false, err
-	}
-	f, err := zenith.FilterFromJSON([]byte(spec))
-	if err != nil {
-		return zero, false, err
-	}
-	return f, true, nil
+	return f, ok, err
 }
 
 func (a *collectionArgs) search(db *zenith.DB) (any, error) {

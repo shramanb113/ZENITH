@@ -58,7 +58,7 @@ Supported formats:
 
 		db, alog, teardown, err := buildDB()
 		if err != nil {
-			return fmt.Errorf("engine init: %w", err)
+			return err
 		}
 		defer teardown()
 

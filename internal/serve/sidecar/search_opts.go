@@ -1,12 +1,14 @@
 package sidecar
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/shramanb113/ZENITH/internal/serve/filterform"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -127,6 +129,43 @@ func suggestParams(r *http.Request) (prefix string, n int, err error) {
 		}
 	}
 	return prefix, n, nil
+}
+
+// queryInt is a non-negative query parameter, 0 when absent or unreadable.
+func queryInt(r *http.Request, name string) int {
+	n, err := strconv.Atoi(r.URL.Query().Get(name))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+// parseFilter reads a request's "filter": the operator form of
+// zenith.FilterFromJSON when it has an "op", else the simple form of
+// filterform.Parse. ok is false when there is nothing to filter on.
+func parseFilter(raw json.RawMessage) (opt zenith.SearchOption, ok bool, err error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, false, nil
+	}
+	var simple map[string]any
+	if err := json.Unmarshal(raw, &simple); err != nil {
+		return nil, false, errors.New("invalid filter: it must be an object")
+	}
+	var f zenith.Filter
+	ok = true
+	if _, op := simple["op"]; op {
+		f, err = zenith.FilterFromJSON(raw)
+	} else {
+		f, ok, err = filterform.Parse(simple)
+	}
+	if err != nil {
+		msg := strings.TrimPrefix(err.Error(), "zenith: ")
+		return nil, false, errors.New("invalid filter: " + strings.TrimPrefix(msg, "filter: "))
+	}
+	if !ok {
+		return nil, false, nil
+	}
+	return zenith.WithFilter(f), true, nil
 }
 
 // facetParams reads ?fields=a,b&top_k=<k> for the corpus-wide facet endpoints.

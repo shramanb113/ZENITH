@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,7 +14,15 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/shramanb113/ZENITH/internal/ai/assetfetch"
 	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
+)
+
+// Stand-ins in tests: whether the default model is compiled in, and the
+// download of it and the onnxruntime library for a build without them.
+var (
+	modelBundled = localembedder.Bundled
+	fetchAssets  = assetfetch.Fetch
 )
 
 // modelsDir is where `zenith models pull` installs non-bundled models.
@@ -58,7 +67,7 @@ var modelsListCmd = &cobra.Command{
 		for _, m := range localembedder.Models() {
 			status := muted("not installed  (zenith models pull " + m.ID + ")")
 			switch {
-			case strings.EqualFold(m.ID, bundled):
+			case strings.EqualFold(m.ID, bundled) && modelBundled():
 				status = green("bundled in this binary")
 			case fileExists(filepath.Join(modelsDir(), m.ID, "model.onnx")):
 				status = green("installed")
@@ -107,8 +116,11 @@ var modelsPullCmd = &cobra.Command{
 			return err
 		}
 		if isBundled {
-			fmt.Printf("%s is already bundled in this binary — nothing to download.\n", id)
-			return nil
+			if modelBundled() {
+				fmt.Printf("%s is already bundled in this binary — nothing to download.\n", id)
+				return nil
+			}
+			return pullDefaultModel(id, sizeMB)
 		}
 		dir := filepath.Join(modelsDir(), id)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -206,6 +218,30 @@ func downloadModel(url, dest string) (sum string, n int64, err error) {
 		return "", 0, err
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// pullDefaultModel installs the default model and the onnxruntime library
+// where a binary built without them looks (what zenith-assets does).
+func pullDefaultModel(id string, sizeMB int) error {
+	if !cgoBuild {
+		return errors.New("this binary was built without CGo and cannot run an embedding model; " +
+			"use a release build, or --embedder ollama or api")
+	}
+	spec, err := localembedder.Lookup(id)
+	if err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	printHeader("models pull", fmt.Sprintf("%s (~%d MB) and onnxruntime", id, sizeMB))
+	if err := fetchAssets(os.Stdout, spec, assetfetch.ModelPath(home, spec.ID), assetfetch.LibPath(home)); err != nil {
+		return err
+	}
+	printDivider()
+	printFooter("installed", "used by default")
+	return nil
 }
 
 // pullVisualFiles downloads a visual model's four files (vision tower, text

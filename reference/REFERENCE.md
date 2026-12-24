@@ -1029,8 +1029,34 @@ MIT
 `zenith serve --http :7700` serves ZENITH over HTTP/JSON, so services that are not written in Go
 can use its hybrid matching without gRPC code generation.
 
-It also answers part of the Chroma **v1** REST API (`/api/v1/...`). Current Chroma clients (`chromadb`
-1.0 and later) speak v2 and do not work with it.
+It also answers the collection calls of the Chroma REST API, v1 and v2: see "Chroma clients".
+
+### Chroma clients
+
+Collections are also reachable through Chroma's API, checked with the `chromadb` 3.5.0 JavaScript client:
+create, get, list and delete a collection, then `add`, `upsert`, `get`, `query`, `delete` and `count`.
+There is one tenant (`default_tenant`) and one database (`default_database`), a collection's id is its name,
+names are lowercase, and with `--key` the client sends it as the `x-chroma-token` header.
+
+ZENITH embeds text itself. The embeddings a client sends beside documents are ignored, but Chroma's
+JavaScript client embeds a query itself and sends only the vector. Give the collection this embedding
+function, which puts the text into the vector for ZENITH to read back:
+
+```js
+import { ChromaClient } from "chromadb";
+
+const enc = new TextEncoder();
+const zenith = { generate: async (texts) => texts.map((t) => [...enc.encode("zenith:" + t)]) };
+
+const client = new ChromaClient({ host: "127.0.0.1", port: 7700 });
+const docs = await client.getOrCreateCollection({ name: "docs", embeddingFunction: zenith });
+await docs.add({ ids: ["a"], documents: ["The refund window is thirty days."] });
+await docs.query({ queryTexts: ["how long do refunds take"], nResults: 3 });
+```
+
+A real embedding sent to `query` is refused. A client that can send `query_texts` needs no embedding function.
+Not supported: `whereDocument`, `ids` on `query`, stored collection metadata or configuration, and returning
+embeddings. `distances` are `1 - score`, a ranking aid and not a vector distance. `add` of an existing id replaces it.
 
 ### Ephemeral namespaces (/v1/ns/*)
 
@@ -1056,6 +1082,28 @@ Flags:
 
 Request bodies are capped at 1 MB, and the sidecar never logs document or query text. Explain signals are
 absolute. The fused `Score` is relative to the result set, so never threshold on it.
+
+The native routes are described in [openapi.json](openapi.json), for generating a client.
+
+### Browsers (CORS)
+
+No web page may call the server unless you name its origin, and then only a server with a key:
+
+```bash
+zenith serve --http :7700 --key "$ZENITH_KEY" --cors-origin https://app.example.com
+```
+
+The flag repeats; there is no wildcard. A page still has to send the key, so anyone who can open that
+page can read it: give a browser a collection's own key, never the admin key.
+
+### Queries and filters over HTTP
+
+Both search routes take `{"queries":[{"id","text"}]}`, answering `{"results":{id: ...}}`, or one
+`{"query":"..."}`, answering that query's `{"query_terms","hits"}` itself.
+
+A `"filter"` on search and retrieve is either the simple form the SDKs use, where every field must
+match, `{"tenant":"acme","lang":["en","hi"],"year":{"gte":2020},"status":{"not":"draft"},"owner":{"exists":true}}`,
+or the operator form under "Metadata filtering", told apart by its `"op"` key.
 
 ### Persistent collections (/v1/collections/*)
 
@@ -1083,8 +1131,10 @@ for a collection that doesn't exist, so a non-admin caller can never probe which
 | `PUT /v1/collections/{id}/docs` | admin or collection | upsert `{"docs":[{"id","text","attrs"}]}` (1..1000 by default); never replaces the collection, unlike ephemeral `PUT` |
 | `GET /v1/collections/{id}/docs/{doc}` | admin or collection | fetch one document's original text |
 | `DELETE /v1/collections/{id}/docs/{doc}` | admin or collection | delete one document |
-| `POST /v1/collections/{id}/search` | admin or collection | same request/response shape as ephemeral search, with `"filter"` support |
-| `POST /v1/collections/{id}/retrieve` | admin or collection | `{"query","max_tokens","diversity","min_relevance","max_per_source","filter"}` → `{"context","citations","tokens","truncated"}`: passages for a prompt. `min_relevance` omitted keeps passages whose relevance is at least 0.3 of the best one, and returns nothing when the best is below 0.05; a positive value replaces that with an absolute bar, `-1` keeps every candidate. `max_per_source` caps the passages cited from one document; omitted means 1, negative is no limit |
+| `POST /v1/collections/{id}/search` | admin or collection | same request/response shape as ephemeral search, with `"filter"` support; each hit also has `"text"`, the passage that matched |
+| `POST /v1/collections/{id}/retrieve` | admin or collection | `{"query","max_tokens","diversity","min_relevance","max_per_source","filter"}` → `{"context","citations","tokens","truncated"}`: passages for a prompt. Each citation is `{"n","id","source","text","relevance","start_line","end_line","page","attrs"}`; lines and page are null where the passage has none. Use `text` rather than cutting up `context`, which a document containing `[2]` can mislead. `min_relevance` omitted keeps passages whose relevance is at least 0.3 of the best one, and returns nothing when the best is below 0.05; a positive value replaces that with an absolute bar, `-1` keeps every candidate. `max_per_source` caps the passages cited from one document; omitted means 1, negative is no limit |
+| `POST /v1/collections/{id}/ingest` | admin or collection | add an uploaded PDF or image (multipart field `file`) |
+| `GET /v1/collections/{id}/suggest`, `GET /v1/collections/{id}/facets` | admin or collection | completions and attribute counts |
 | `GET /v1/collections/{id}/stats` | admin or collection | `Info` plus a live `disk_bytes`/`wal_bytes` walk |
 
 Defaults: 1000 collections, 1,000,000 documents and 8 MiB request body per collection, 1000 docs
