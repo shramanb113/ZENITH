@@ -2,7 +2,14 @@
 
 Embedded hybrid search for Python. Keyword, typo-tolerant, phonetic and semantic search in one index, no server to run.
 
-**Most people want `index` and `search`** on named collections: see the [TypeScript and Python guide](../../reference/SDK.md). What follows is the lower-level API for one index file you manage yourself.
+**Most people want `index` and `search`** on named collections: see the [TypeScript and Python guide](https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md). What follows is the lower-level API for one index file you manage yourself.
+
+```bash
+pip install zenith-search
+```
+
+Python 3.9 or newer, on Windows x64, macOS (Apple silicon 11+, Intel 10.15+) or Linux x64 with glibc 2.35+
+(Ubuntu 22.04+). No compiler is needed. MIT licence.
 
 ```python
 import zenith
