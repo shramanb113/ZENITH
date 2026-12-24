@@ -155,7 +155,8 @@ func embedderArgs(embedder, url, model string) ([]string, error) {
 }
 
 // runInstall is `zenith-mcp install [--client NAME|all] [--global]
-// [--embedder NAME] [--embed-url URL] [--embed-model M] [--allow-dir DIR]...`.
+// [--embedder NAME] [--embed-url URL] [--embed-model M] [--allow-dir DIR]...
+// [--no-instructions]`.
 func runInstall(args []string) int {
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
 	client := fs.String("client", "all", "claude-code, cursor, codex, or all")
@@ -163,6 +164,7 @@ func runInstall(args []string) int {
 	embedder := fs.String("embedder", "", "embedder the server should use: ollama, api, local or bm25 (default: the server's own default)")
 	embedURL := fs.String("embed-url", "", "base URL for --embedder api (default https://api.openai.com)")
 	embedModel := fs.String("embed-model", "", "model for --embedder api (required)")
+	noInstructions := fs.Bool("no-instructions", false, "do not add usage notes to CLAUDE.md or AGENTS.md")
 	var allow dirList
 	fs.Var(&allow, "allow-dir", "folder index_folder may read (repeatable)")
 	_ = fs.Parse(args)
@@ -198,6 +200,16 @@ func runInstall(args []string) int {
 			continue
 		}
 		fmt.Printf("  ok %s: registered ZENITH in %s\n", c, p)
+		if *noInstructions {
+			continue
+		}
+		notes, err := writeInstructions(c, env, *global || c == "codex")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "  x %s: could not add usage notes: %v\n", c, err)
+			code = 1
+		} else if notes != "" {
+			fmt.Printf("  ok %s: usage notes are in %s\n", c, notes)
+		}
 	}
 	if code == 0 && *embedder == "api" {
 		fmt.Println("The key is not written to any config file: set ZENITH_EMBED_API_KEY in the environment your agent starts from.")
