@@ -724,7 +724,7 @@ it automatically when `ZENITH_KEY` is set in its own environment. **Breaking cha
 :7700` now also binds `127.0.0.1` by default — pass `--bind 0.0.0.0` to reach it from outside
 the host, same as the gRPC port.
 
-Without `--key` on a loopback address, the HTTP server also answers only requests whose `Host` (and `Origin`, when a browser sends one) is this machine, so that a web page you visit cannot reach it. To put it behind a proxy or call it by another name, set a key.
+Without `--key` on a loopback address, the HTTP server also answers only requests whose `Host` (and `Origin`, when a browser sends one) is this machine, so that a web page you visit cannot reach it. To put it behind a proxy or call it by another name, set a key. With `--allow-unauthenticated` on another address it still refuses every web page from elsewhere, and any `Host` that is a public-looking name; an IP address, a one-word name such as a compose service, and `*.local` / `*.internal` are answered.
 
 ---
 

@@ -22,6 +22,9 @@ services:
       - zenith-home:/home/zenith
     ports:
       - "127.0.0.1:7700:7700"     # HTTP API: ephemeral namespaces + persistent collections
+    # Without ZENITH_KEY the server answers no web page and no public host name, and
+    # the port above is published to this machine only. Set ZENITH_KEY before you
+    # publish it any wider.
     environment:
       - ZENITH_KEY=${ZENITH_KEY:-}
     command: ["serve", "--http", ":7700", "--bind", "0.0.0.0", "--allow-unauthenticated", "--metrics-addr", "0.0.0.0:9464"]

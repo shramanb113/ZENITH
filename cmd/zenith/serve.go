@@ -336,7 +336,8 @@ func runHTTP(addr string) error {
 	}
 	srv := sidecar.New(sidecar.Config{
 		CORSOrigins: origins,
-		LocalOnly: serveFlags.key == "" && loopbackAddr(addr),
+		LocalOnly:   serveFlags.key == "" && loopbackAddr(addr),
+		NoWebPages:  serveFlags.key == "",
 		Key: serveFlags.key, Version: version, Model: model, Embedder: emb, Synonyms: synHash, Collections: mgr,
 		QueryCacheSize:              cliFlags.queryCacheSize,
 		QueryCacheTTL:               cliFlags.queryCacheTTL,
