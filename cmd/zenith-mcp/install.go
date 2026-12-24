@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -50,8 +51,12 @@ func install(client string, env installEnv, global bool) (string, error) {
 
 func mergeMCPJSON(path, exe string, args []string) error {
 	root := map[string]any{}
-	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) > 0 {
-		if err := json.Unmarshal(b, &root); err != nil {
+	b, err := os.ReadFile(path)
+	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
+	if err == nil && len(bytes.TrimSpace(b)) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.UseNumber() // large integers stay as written
+		if err := dec.Decode(&root); err != nil {
 			return fmt.Errorf("%s is not valid JSON, leaving it alone: %w", path, err)
 		}
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -79,14 +84,45 @@ func mergeMCPJSON(path, exe string, args []string) error {
 	entry["args"] = mergeArgs(old, args)
 	servers["zenith"] = entry
 	root["mcpServers"] = servers
-	out, err := json.MarshalIndent(root, "", "  ")
-	if err != nil {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(root); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(out, '\n'), 0o644)
+	return replaceFile(path, out.Bytes())
+}
+
+// replaceFile writes data beside path and renames it over, so that a client
+// reading its config never sees half of it. The file's mode is kept.
+func replaceFile(path string, data []byte) error {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real // a linked config stays linked
+	}
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name()) // gone already once renamed
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(f.Name(), mode); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 func mergeCodexTOML(path, exe string, args []string) error {
@@ -106,7 +142,7 @@ func mergeCodexTOML(path, exe string, args []string) error {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
-		return os.WriteFile(path, []byte(existing+block), 0o644)
+		return replaceFile(path, []byte(existing+block))
 	}
 	command, argsAt := -1, -1
 	var old []string
@@ -137,7 +173,7 @@ func mergeCodexTOML(path, exe string, args []string) error {
 	}
 	set(argsAt, tomlArgs(mergeArgs(old, args)))
 	set(command, "command = "+tomlString(exe))
-	return os.WriteFile(path, []byte(strings.Join(lines, "")), 0o644)
+	return replaceFile(path, []byte(strings.Join(lines, "")))
 }
 
 func tomlArgs(args []string) string {
