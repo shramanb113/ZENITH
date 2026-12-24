@@ -18,22 +18,22 @@ package owner. A published version can never be re-uploaded, on either registry.
    artifacts into one folder, unzipped. It now holds four wheels, four platform
    tarballs and the main tarball `zenith-search-<version>.tgz`.
 4. Publish to npm from that folder, the platform packages first. Replace
-   `0.2.0` with the version:
+   `0.2.1` with the version:
 
 ```powershell
 npm login
 ```
 
 ```powershell
-Get-ChildItem -Recurse -Filter zenith-search-*-x64-0.2.0.tgz | ForEach-Object { npm publish $_.FullName --access public }
+Get-ChildItem -Recurse -Filter zenith-search-*-x64-0.2.1.tgz | ForEach-Object { npm publish $_.FullName --access public }
 ```
 
 ```powershell
-Get-ChildItem -Recurse -Filter zenith-search-*-arm64-0.2.0.tgz | ForEach-Object { npm publish $_.FullName --access public }
+Get-ChildItem -Recurse -Filter zenith-search-*-arm64-0.2.1.tgz | ForEach-Object { npm publish $_.FullName --access public }
 ```
 
 ```powershell
-npm publish (Get-ChildItem -Recurse -Filter zenith-search-0.2.0.tgz | Select-Object -First 1).FullName --access public
+npm publish (Get-ChildItem -Recurse -Filter zenith-search-0.2.1.tgz | Select-Object -First 1).FullName --access public
 ```
 
 5. Publish to PyPI (it asks for the token):
@@ -63,12 +63,12 @@ Its version is in `bindings/mcp-npm/package.json`, and the release tag must be t
 1. Run the **release** workflow by hand first: a dry run that publishes nothing.
 2. Push the tag. The workflow attaches `zenith-mcp_*` downloads to the GitHub release.
 3. Download the four `npm-mcp-<platform>` artifacts into one folder, unzipped, and publish from there, the platform
-   packages first. Replace `0.2.0` with the version:
+   packages first. Replace `0.2.1` with the version:
 
 ```powershell
-Get-ChildItem -Recurse -Filter zenith-search-mcp-*-*-0.2.0.tgz | ForEach-Object { npm publish $_.FullName --access public }
+Get-ChildItem -Recurse -Filter zenith-search-mcp-*-*-0.2.1.tgz | ForEach-Object { npm publish $_.FullName --access public }
 ```
 
 ```powershell
-npm publish (Get-ChildItem -Recurse -Filter zenith-search-mcp-0.2.0.tgz | Select-Object -First 1).FullName --access public
+npm publish (Get-ChildItem -Recurse -Filter zenith-search-mcp-0.2.1.tgz | Select-Object -First 1).FullName --access public
 ```

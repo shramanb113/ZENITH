@@ -1,6 +1,6 @@
 {
   "name": "@zenith-search/mcp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "ZENITH MCP server: local search and project memory for coding agents.",
   "license": "MIT",
   "bin": { "zenith-mcp": "cli.js" },

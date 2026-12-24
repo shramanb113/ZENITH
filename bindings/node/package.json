@@ -1,6 +1,6 @@
 {
   "name": "zenith-search",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Embedded hybrid search for Node: keyword, typo-tolerant, phonetic and semantic, with prompt-ready retrieval.",
   "main": "index.js",
   "types": "index.d.ts",

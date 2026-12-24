@@ -17,7 +17,7 @@ const ABIVersion = 1
 
 // Version is the library's release version, reported by the "version" method.
 // bindings.yml stamps it; the default must match the packages' version.
-var Version = "0.2.0"
+var Version = "0.2.1"
 
 var (
 	errClosed   = errors.New("invalid or closed handle")
