@@ -11,7 +11,22 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 )
+
+// emptySettle is how long a file that reads empty is given to fill.
+const emptySettle = 250 * time.Millisecond
+
+// awaitContent waits briefly while path is empty. A save in place truncates a
+// file before writing it, and taking that moment for an emptied file would drop
+// its document, for as long as the embedding model is down if it is.
+func awaitContent(ctx context.Context, path string) {
+	for end := time.Now().Add(emptySettle); time.Now().Before(end) && ctx.Err() == nil; time.Sleep(10 * time.Millisecond) {
+		if st, err := os.Stat(path); err != nil || st.IsDir() || st.Size() > 0 {
+			return
+		}
+	}
+}
 
 func hashFile(path string) (sum [sha256.Size]byte, ok bool) {
 	f, err := os.Open(path)
@@ -51,6 +66,7 @@ func (w *Watcher) indexChanged(ctx context.Context, path string) error {
 	if err != nil {
 		abs = path
 	}
+	awaitContent(ctx, abs)
 	w.mu.Lock()
 	was, walked := w.seen[abs]
 	w.mu.Unlock()

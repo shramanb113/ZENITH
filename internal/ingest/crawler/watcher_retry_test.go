@@ -3,10 +3,13 @@ package crawler_test
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fsnotify/fsnotify"
 
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
@@ -74,4 +77,33 @@ func (l *liveIndexer) text(id string) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.docs[id]
+}
+
+// A save in place truncates the file before writing it, and the event for the
+// truncation can be handled in between.
+func TestWatcher_SaveInPlace_DoesNotDropTheDocumentWhileEmpty(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "note.txt")
+	idx := &downIndexer{liveIndexer: newLiveIndexer()}
+	w, err := crawler.NewWatcher(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	mkFile(t, file, "first version")
+	w.SimulateEvent(context.Background(), fsnotify.Event{Name: file, Op: fsnotify.Create})
+	idx.down.Store(true)
+
+	mkFile(t, file, "") // truncated
+	written := make(chan error)
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		written <- os.WriteFile(file, []byte("second version"), 0o644)
+	}()
+	w.SimulateEvent(context.Background(), fsnotify.Event{Name: file, Op: fsnotify.Write})
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	if got := idx.text(file); got != "first version" {
+		t.Errorf("a save in place dropped the indexed version: %q", got)
+	}
 }
