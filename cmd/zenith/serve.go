@@ -208,6 +208,11 @@ func init() {
 // auth of its own — collection ids can appear in its labels — so a
 // non-loopback address needs the same --key/--allow-unauthenticated
 // exposure check as the main server.
+func loopbackAddr(hostport string) bool {
+	host, _, err := net.SplitHostPort(hostport)
+	return err == nil && server.IsLoopbackHost(host)
+}
+
 func startMetrics(addr, key string, allowUnauthed bool) (*http.Server, error) {
 	if addr == "" {
 		return nil, nil
@@ -287,6 +292,7 @@ func runHTTP(addr string) error {
 	}
 
 	srv := sidecar.New(sidecar.Config{
+		LocalOnly: serveFlags.key == "" && loopbackAddr(addr),
 		Key: serveFlags.key, Version: version, Model: model, Embedder: emb, Synonyms: synHash, Collections: mgr,
 		QueryCacheSize:              cliFlags.queryCacheSize,
 		QueryCacheTTL:               cliFlags.queryCacheTTL,
