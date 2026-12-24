@@ -24,6 +24,11 @@ func NewTiered[V any](l1 *MemCache[V], l2 *BytesCache, encode func(V) ([]byte, e
 	return &Tiered[V]{l1: l1, l2: l2, encode: encode, decode: decode}
 }
 
+// GetL1 looks in the in-process tier only, so it costs no round trip.
+func (t *Tiered[V]) GetL1(ctx context.Context, key string) (V, bool) {
+	return t.l1.Get(ctx, key)
+}
+
 // Get reports which tier actually served a hit ("l1" or "l2"), so a caller
 // instrumenting cache metrics (e.g. Engine.cacheObserver) doesn't have to
 // guess — before this, every Get hit was reported as "l1" regardless of
