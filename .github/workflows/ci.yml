@@ -155,3 +155,38 @@ jobs:
 
       - name: Lexical latency / recall gate
         run: go test ./internal/core/index/ -run TestLexicalLatencyGate -count=3 -v
+
+  # Relevance regression gate: indexes a small frozen set of code and prose
+  # (pkg/zenith/testdata/relevance) with the bundled model and fails when Search
+  # or Retrieve rank it worse than the floors in the test.
+  relevance-gate:
+    name: relevance gate
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "1"
+      ZENITH_RELEVANCE_GATE: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Cache model + ONNX runtime
+        id: assets
+        uses: actions/cache@v6
+        with:
+          path: |
+            internal/ai/localembedder/assets/model.onnx
+            internal/ai/localembedder/assets/onnxruntime.dll
+            internal/ai/localembedder/assets/libonnxruntime.so
+            internal/ai/localembedder/assets/libonnxruntime.dylib
+          key: assets-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/download_assets.go', 'internal/ai/modelspec/spec.go') }}
+
+      - name: Fetch model and ONNX runtime
+        if: steps.assets.outputs.cache-hit != 'true'
+        run: go run scripts/download_assets.go
+
+      - name: Ranking gate
+        run: go test ./pkg/zenith/ -run TestRelevanceGate -count=1 -v

@@ -4,3 +4,4 @@ internal/core/index/testdata/golden-v6/golden.db      binary
 internal/core/index/testdata/golden-v6/*.seg-*        binary
 internal/core/index/testdata/golden-v5/expected.tsv   text eol=lf
 internal/ingest/pdf/testdata/*.pdf                      binary
+pkg/zenith/testdata/relevance/** text eol=lf
