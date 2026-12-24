@@ -228,14 +228,33 @@ async function collectionCall(method, o) {
   return native.callAsync(method, { options: args });
 }
 
+const isPlainObject = (v) => v !== null && typeof v === 'object' &&
+  (Object.getPrototypeOf(v) === null || Object.getPrototypeOf(Object.getPrototypeOf(v)) === null);
+
+/**
+ * Metadata as LangChain's splitters and loaders write it: a nested object becomes
+ * dotted names (loc.lines.from), and null and undefined values are left out.
+ */
+function flatten(md, prefix = '', out = {}, depth = 0) {
+  if (!isPlainObject(md)) return md;
+  if (depth > 8) throw new InvalidArgumentError(`metadata '${prefix.slice(0, -1)}' is nested too deeply`);
+  for (const [k, v] of Object.entries(md)) {
+    if (v === null || v === undefined) continue;
+    if (isPlainObject(v)) flatten(v, `${prefix}${k}.`, out, depth + 1);
+    else if (Object.hasOwn(out, prefix + k)) throw new InvalidArgumentError(`metadata '${prefix}${k}' is given twice`);
+    else out[prefix + k] = v;
+  }
+  return out;
+}
+
 async function index(o) {
   const a = options('index', o, ['collection', 'path', 'documents', 'metadata']);
-  if (a.metadata !== undefined) a.metadata = attrs(a.metadata) || undefined;
+  if (a.metadata !== undefined) a.metadata = attrs(flatten(a.metadata)) || undefined;
   if (a.documents !== undefined) {
     a.documents = Array.from(a.documents, (d, i) => {
       const doc = options(`index documents[${i}]`, d, ['id', 'text', 'metadata']);
       const out = { id: text('id', doc.id), text: text('text', doc.text) };
-      const md = attrs(doc.metadata);
+      const md = attrs(flatten(doc.metadata));
       if (md) out.metadata = md;
       return out;
     });

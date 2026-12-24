@@ -54,3 +54,10 @@ test('mistakes are named, not ignored', async () => {
   await assert.rejects(zenith.read({ collection: 'engineering' }), /file or id/);
   assert.throws(() => zenith.configure({ embeder: 'ollama' }), /unknown option/);
 });
+
+test('nested metadata, as LangChain splitters write it, is flattened', async () => {
+  const collection = 'nested';
+  await zenith.index({ collection, documents: [{ id: 'a', text: 'refunds take thirty days', metadata: { loc: { lines: { from: 1, to: 9 } }, page: null, x: undefined } }] });
+  const r = await zenith.search({ collection, query: 'refunds', filters: { 'loc.lines.from': 1 } });
+  assert.deepStrictEqual(r.sources[0].metadata, { 'loc.lines.from': 1, 'loc.lines.to': 9 });
+});

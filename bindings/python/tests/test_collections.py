@@ -17,6 +17,12 @@ class Collections(unittest.TestCase):
         self.home.cleanup()
         self.src.cleanup()
 
+    def test_nested_metadata_is_flattened(self):
+        zenith.index(collection="nested", documents=[
+            {"id": "a", "text": "refunds take thirty days", "metadata": {"loc": {"lines": {"from": 1, "to": 9}}, "page": None}}])
+        r = zenith.search(collection="nested", query="refunds", filters={"loc.lines.from": 1})
+        self.assertEqual(r["sources"][0]["metadata"], {"loc.lines.from": 1, "loc.lines.to": 9})
+
     def test_index_search_read_remove(self):
         with open(os.path.join(self.src.name, "token.py"), "w", newline="\n") as f:
             f.write("# nothing here\n" * 100 + "def refresh_token(): return 401\n")

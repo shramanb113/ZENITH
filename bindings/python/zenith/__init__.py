@@ -88,6 +88,28 @@ def _attrs(attrs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return {k: _attr_value(k, v) for k, v in attrs.items()}
 
 
+def _flatten(md: Any, prefix: str = "", out: Optional[dict] = None, depth: int = 0) -> Any:
+    """Metadata as LangChain's splitters and loaders write it: a nested dict
+    becomes dotted names (``loc.lines.from``) and None values are left out."""
+    if not isinstance(md, dict):
+        return md
+    out = {} if out is None else out
+    if depth > 8:
+        raise InvalidArgumentError(f"metadata {prefix[:-1]!r} is nested too deeply")
+    for k, v in md.items():
+        if not isinstance(k, str) or not k:
+            raise InvalidArgumentError("attribute names must be non-empty strings")
+        if v is None:
+            continue
+        if isinstance(v, dict):
+            _flatten(v, f"{prefix}{k}.", out, depth + 1)
+        elif prefix + k in out:
+            raise InvalidArgumentError(f"metadata {prefix + k!r} is given twice")
+        else:
+            out[prefix + k] = v
+    return out
+
+
 def _close_handle(handle: int) -> None:
     try:
         _native.call("close", handle=handle)
@@ -308,11 +330,11 @@ def index(*, collection: str, path: Any = None, documents: Optional[Iterable[Any
             if not isinstance(d, dict) or set(d) - {"id", "text", "metadata"}:
                 raise InvalidArgumentError(f"documents[{i}] must be a dict with id, text and optionally metadata")
             docs.append({"id": _text("id", d.get("id")), "text": _text("text", d.get("text")),
-                         "metadata": _attrs(d.get("metadata") or {})})
+                         "metadata": _attrs(_flatten(d.get("metadata") or {}))})
         documents = docs
     return _collection("collection_index", collection,
                        path=None if path is None else _text("path", os.fspath(path)),
-                       documents=documents, metadata=_attrs(metadata or {}))
+                       documents=documents, metadata=_attrs(_flatten(metadata or {})))
 
 
 def search(*, collection: str, query: str, mode: Optional[str] = None, top_k: Optional[int] = None,
