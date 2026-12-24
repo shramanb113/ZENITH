@@ -99,7 +99,7 @@ export interface Evidence { context: string; sources: Source[]; tokens: number; 
 export function index(request: IndexRequest): Promise<IndexReport>;
 export function search(request: SearchRequest): Promise<Evidence>;
 export function read(request: { collection: string; file?: string; id?: string; startLine?: number; endLine?: number; page?: number; maxTokens?: number }): Promise<{ text: string; startLine: number; endLine: number; page: number; truncated: boolean }>;
-export function remove(request: { collection: string; path?: string; id?: string }): Promise<boolean>;
+export function remove(request: { collection: string; path?: string; file?: string; id?: string }): Promise<boolean>;
 export function close(): Promise<boolean>;
 export function libraryInfo(): { abi: number; version: string };
 export const ABI_VERSION: number;
