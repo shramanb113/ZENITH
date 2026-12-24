@@ -89,6 +89,10 @@ func main() {
 	flag.IntVar(&maxCollections, "max-collections", 1000, "Maximum number of persistent collections")
 	flag.IntVar(&defaultMaxDocs, "collection-max-docs", 1_000_000, "Default per-collection document quota")
 	flag.Parse()
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "zenith-mcp: unknown command %q (commands: install, version; without one it serves MCP on stdin)\n", flag.Arg(0))
+		os.Exit(2)
+	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 

@@ -19,6 +19,11 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
+	if a := os.Getenv("ZENITH_MCP_TEST_ARGS"); a != "" {
+		os.Args = append([]string{"zenith-mcp"}, strings.Fields(a)...)
+		main()
+		return
+	}
 	os.Exit(m.Run())
 }
 
