@@ -131,24 +131,45 @@ func (d *dirList) Set(v string) error {
 	return nil
 }
 
+// embedderArgs returns the server arguments for install's embedder flags.
+func embedderArgs(embedder, url, model string) ([]string, error) {
+	if embedder != "api" && (url != "" || model != "") {
+		return nil, errors.New("--embed-url and --embed-model need --embedder api")
+	}
+	switch embedder {
+	case "":
+		return nil, nil
+	case "ollama", "local", "bm25":
+		return []string{"--embedder", embedder}, nil
+	case "api":
+		if model == "" {
+			return nil, errors.New("--embedder api needs --embed-model")
+		}
+		args := []string{"--embedder", "api"}
+		if url != "" {
+			args = append(args, "--embed-url", url)
+		}
+		return append(args, "--embed-model", model), nil
+	}
+	return nil, fmt.Errorf("unknown --embedder %q (ollama, api, local or bm25)", embedder)
+}
+
 // runInstall is `zenith-mcp install [--client NAME|all] [--global]
-// [--embedder NAME] [--allow-dir DIR]...`.
+// [--embedder NAME] [--embed-url URL] [--embed-model M] [--allow-dir DIR]...`.
 func runInstall(args []string) int {
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
 	client := fs.String("client", "all", "claude-code, cursor, codex, or all")
 	global := fs.Bool("global", false, "write the user-wide config instead of this project's")
-	embedder := fs.String("embedder", "", "embedder the server should use: ollama, local or bm25 (default: the server's own default)")
+	embedder := fs.String("embedder", "", "embedder the server should use: ollama, api, local or bm25 (default: the server's own default)")
+	embedURL := fs.String("embed-url", "", "base URL for --embedder api (default https://api.openai.com)")
+	embedModel := fs.String("embed-model", "", "model for --embedder api (required)")
 	var allow dirList
 	fs.Var(&allow, "allow-dir", "folder index_folder may read (repeatable)")
 	_ = fs.Parse(args)
 
-	var serverArgs []string
-	switch *embedder {
-	case "":
-	case "ollama", "local", "bm25":
-		serverArgs = append(serverArgs, "--embedder", *embedder)
-	default:
-		fmt.Fprintf(os.Stderr, "unknown --embedder %q (ollama, local or bm25)\n", *embedder)
+	serverArgs, err := embedderArgs(*embedder, *embedURL, *embedModel)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
 	for _, d := range allow {
@@ -177,6 +198,10 @@ func runInstall(args []string) int {
 			continue
 		}
 		fmt.Printf("  ok %s: registered ZENITH in %s\n", c, p)
+	}
+	if code == 0 && *embedder == "api" {
+		fmt.Println("The key is not written to any config file: set ZENITH_EMBED_API_KEY in the environment your agent starts from.")
+		fmt.Println("The text of every document and query is sent to that API.")
 	}
 	if code == 0 {
 		fmt.Println("Restart your agent, then ask it to \"use the zenith tools\".")

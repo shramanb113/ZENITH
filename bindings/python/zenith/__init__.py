@@ -262,17 +262,31 @@ class Database:
 
 # ---- Named collections: index(), search(), read(), remove() ----
 
-_config: Dict[str, str] = {}
+_config: Dict[str, Any] = {}
 
 
-def configure(dir: Any = None, embedder: Optional[str] = None) -> None:  # noqa: A002
+def configure(dir: Any = None, embedder: Optional[str] = None,  # noqa: A002
+              api_embedder: Optional[dict] = None) -> None:
     """Where collections live (default ``~/.zenith/sdk``) and which model reads
-    them: ``"ollama"``, ``"keyword"`` or, left out, the bundled one."""
-    _config.clear()
+    them: ``"ollama"``, ``"keyword"`` or, left out, the bundled one.
+
+    ``api_embedder={"model": ..., "url": ...}`` uses an OpenAI-compatible API
+    instead; the key is read from ``ZENITH_EMBED_API_KEY``, and the text of
+    every document and query is sent to the provider.
+    """
+    config: Dict[str, Any] = {}
     if dir is not None:
-        _config["dir"] = os.path.abspath(os.path.expanduser(os.fspath(dir)))
+        config["dir"] = os.path.abspath(os.path.expanduser(os.fspath(dir)))
     if embedder is not None:
-        _config["embedder"] = _text("embedder", embedder)
+        config["embedder"] = _text("embedder", embedder)
+    if api_embedder is not None:
+        if embedder is not None:
+            raise InvalidArgumentError("give either embedder or api_embedder, not both")
+        if not isinstance(api_embedder, dict) or not api_embedder.get("model"):
+            raise InvalidArgumentError('api_embedder must be a dict with at least "model"')
+        config["api_embedder"] = dict(api_embedder)
+    _config.clear()
+    _config.update(config)
 
 
 def _collection(method: str, collection: str, **args: Any) -> Any:

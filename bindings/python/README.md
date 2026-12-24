@@ -27,4 +27,14 @@ db = zenith.open("notes.zdb", api_embedder={"model": "text-embedding-3-small"}) 
 
 Both take `url`, `model`, `query_prefix` and `document_prefix` (`""` for none; left out, the model's own). A key is never sent over plain `http://` to a host other than loopback, unless `api_embedder` has `"allow_insecure_http": True`. A model that fails raises `zenith.EmbeddingError` and stores nothing. The index records the model and refuses to open with another (`EmbedderMismatchError`).
 
+Named collections take the same option, once for the process:
+
+```python
+zenith.configure(api_embedder={"model": "text-embedding-3-small"})
+zenith.index(collection="docs", path="./docs")
+zenith.search(collection="docs", query="how do operators work?")
+```
+
+A collection remembers its model: use a new collection to change it.
+
 `db.semantic` tells you whether meaning-based search is active. Pass `require_semantic=True` to fail instead of silently falling back to keyword-only.

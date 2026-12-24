@@ -1,6 +1,7 @@
 """Remote embedding models, against a local fake server (no real provider)."""
 import json
 import os
+import shutil
 import tempfile
 import threading
 import unittest
@@ -80,6 +81,21 @@ class RemoteModels(unittest.TestCase):
                 db.add("a", "alpha")
             self.assertNotIn(KEY, str(ctx.exception))
             self.assertEqual(len(db), 0)
+
+    def test_configure_takes_the_api_embedder_for_collections(self):
+        self.addCleanup(zenith.configure)
+        # Collections stay open for the life of the process, so Windows keeps their files.
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        zenith.configure(dir=d, api_embedder={"url": self.url, "model": "m"})
+        zenith.index(collection="c", documents=[{"id": "a", "text": "alpha"}])
+        zenith.search(collection="c", query="alpha")
+        self.assertIn("alpha", " ".join(self.server.inputs))
+        self.assertEqual(set(self.server.auth), {"Bearer " + KEY})
+        with self.assertRaises(zenith.InvalidArgumentError):
+            zenith.configure(embedder="ollama", api_embedder={"model": "m"})
+        with self.assertRaises(zenith.InvalidArgumentError):
+            zenith.configure(api_embedder={"url": self.url})
 
     def test_the_key_is_not_an_option(self):
         with self.assertRaises(zenith.InvalidArgumentError) as ctx:

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -133,5 +134,22 @@ func TestInstall_AgainKeepsTheServerArguments(t *testing.T) {
 	z := readJSON(t, p)["mcpServers"].(map[string]any)["zenith"].(map[string]any)
 	if got, _ := z["args"].([]any); len(got) != 2 {
 		t.Errorf("args = %v", z["args"])
+	}
+}
+
+// The api embedder's model and URL are written; the key never is.
+func TestInstall_APIEmbedderArguments(t *testing.T) {
+	got, err := embedderArgs("api", "https://example.test", "m1")
+	want := []string{"--embedder", "api", "--embed-url", "https://example.test", "--embed-model", "m1"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("got %q, %v; want %q", got, err, want)
+	}
+	if got, err := embedderArgs("api", "", "m1"); err != nil || !slices.Equal(got, []string{"--embedder", "api", "--embed-model", "m1"}) {
+		t.Fatalf("default url: got %q, %v", got, err)
+	}
+	for _, bad := range [][3]string{{"api", "", ""}, {"ollama", "u", ""}, {"", "", "m1"}, {"nope", "", ""}} {
+		if _, err := embedderArgs(bad[0], bad[1], bad[2]); err == nil {
+			t.Errorf("%q: want an error", bad)
+		}
 	}
 }
