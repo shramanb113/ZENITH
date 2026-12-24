@@ -319,6 +319,8 @@ func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions
 			Source: parent,
 			Score:  r.Score,
 			Attrs:  index.AttrsToAny(attrs),
+
+			Relevance: rel[r.ID],
 		})
 	}
 	return hits, nil

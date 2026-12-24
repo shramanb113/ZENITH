@@ -273,7 +273,7 @@ func Retrieve(h int64, query, optsJSON string) (string, error) {
 	}
 	cites := make([]map[string]any, len(pc.Citations))
 	for i, c := range pc.Citations {
-		cites[i] = map[string]any{"n": c.N, "id": c.ID, "source": c.Source, "attrs": c.Attrs}
+		cites[i] = map[string]any{"n": c.N, "id": c.ID, "source": c.Source, "attrs": c.Attrs, "relevance": c.Relevance}
 	}
 	return marshal(map[string]any{"context": pc.Text, "citations": cites, "tokens": pc.Tokens, "truncated": pc.Truncated})
 }

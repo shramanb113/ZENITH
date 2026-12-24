@@ -89,7 +89,7 @@ const evidence = await search({
 
 console.log(evidence.context);                      // "[1] ...\n\n[2] ..." ready to put in a prompt
 for (const s of evidence.sources) {
-  console.log(`[${s.n}] ${s.file}:${s.startLine}-${s.endLine}`);
+  console.log(`[${s.n}] ${s.file}`, s.page ? `page ${s.page}` : `lines ${s.startLine}-${s.endLine}`);
 }
 ```
 
@@ -127,7 +127,8 @@ evidence = zenith.search(
 
 print(evidence["context"])                          # "[1] ...\n\n[2] ..." ready to put in a prompt
 for s in evidence["sources"]:
-    print(f"[{s['n']}] {s['file']}:{s['start_line']}-{s['end_line']}")
+    where = f"page {s['page']}" if s["page"] else f"lines {s['start_line']}-{s['end_line']}"
+    print(f"[{s['n']}] {s['file']} {where}")
 ```
 
 ```python
@@ -221,9 +222,10 @@ print([s["id"] for s in recent["sources"]])         # ['INC-204']
       "n": 1,                 // the number in context
       "id": "/repo/services/auth/token.js",
       "file": "/repo/services/auth/token.js",   // null for documents you passed as text
-      "startLine": 1,         // null without a file
+      "startLine": 1,         // null without a file, and for PDFs
       "endLine": 6,
       "page": null,           // set for PDFs, which have pages instead of lines
+      "relevance": 0.82,      // 0 to 1: how likely this passage answers the query
       "metadata": { "service": "authentication" }
     }
   ],
@@ -233,7 +235,8 @@ print([s["id"] for s in recent["sources"]])         # ['INC-204']
 ```
 
 At most one passage is taken from each file. Passages that score far below the best one are left out, so you
-may get fewer than `topK`. **A non-empty result does not prove the answer is in it.**
+may get fewer than `topK`. **A non-empty result does not prove the answer is in it.** Check `relevance`: when every source is low,
+say you did not find it. Pick the cut-off on your own documents.
 
 ## read
 

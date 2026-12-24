@@ -44,7 +44,7 @@ export interface Hit { id: string; score: number; relevance: number; text: strin
 export interface SearchOptions { /** defaults to the limit given to open() (10 if none) */ limit?: number; /** order by this attribute instead of by score; documents without it come last */ sort?: string; /** with sort: largest first */ desc?: boolean; filter?: object; /** hide hits less relevant than this (0-1) */ minRelevance?: number }
 export interface RetrieveOptions { maxTokens?: number; diversity?: number; filter?: object; /** absolute bar: passages less relevant than this are left out; negative keeps every candidate. Omit (or 0) for the default: keep those scoring at least 0.3 of the best, nothing when the best is below 0.05 */ minRelevance?: number; /** most passages taken from one document (default 1; negative: no limit) */ maxPerSource?: number }
 export type BatchDoc = [id: string, text: string] | [id: string, text: string, attrs: Attrs] | { id: string; text: string; attrs?: Attrs };
-export interface Citation { n: number; id: string; source: string; attrs: Attrs | null }
+export interface Citation { n: number; id: string; source: string; attrs: Attrs | null; /** 0-1: how likely the passage answers the query */ relevance: number }
 export interface Context { context: string; citations: Citation[]; tokens: number; truncated: boolean }
 
 export class Database {
@@ -94,7 +94,7 @@ export interface SearchRequest {
   /** Most tokens in context (default 2000). */
   contextBudget?: number;
 }
-export interface Source { n: number; id: string; file: string | null; startLine: number | null; endLine: number | null; page: number | null; metadata: Metadata }
+export interface Source { n: number; id: string; file: string | null; startLine: number | null; endLine: number | null; page: number | null; /** 0-1: how likely the passage answers the query; low on every source means the answer is probably not there */ relevance: number; metadata: Metadata }
 export interface Evidence { context: string; sources: Source[]; tokens: number; truncated: boolean }
 export function index(request: IndexRequest): Promise<IndexReport>;
 export function search(request: SearchRequest): Promise<Evidence>;
