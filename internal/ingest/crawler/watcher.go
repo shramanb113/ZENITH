@@ -170,6 +170,9 @@ func (w *Watcher) indexDir(ctx context.Context, dir string, remember bool) error
 		go func() {
 			defer wg.Done()
 			for path := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
 				if remember {
 					results <- result{w.indexWalked(ctx, path)}
 					continue
@@ -182,6 +185,9 @@ func (w *Watcher) indexDir(ctx context.Context, dir string, remember bool) error
 
 	wg.Wait()
 	close(results)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	for r := range results {
 		if r.err != nil {

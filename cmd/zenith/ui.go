@@ -200,6 +200,9 @@ func scoreColor(ratio float64) string {
 // Call clearProgress() before printing anything else.
 func printProgress(n int64, filename string) {
 	if !colorEnabled {
+		if line := plainProgress(n); line != "" {
+			fmt.Println(line)
+		}
 		return
 	}
 	if len(filename) > 28 {
@@ -211,6 +214,14 @@ func printProgress(n int64, filename string) {
 		cc(fmt.Sprintf("%-30s", filename), cPath),
 	)
 	fmt.Printf("%s\r", line)
+}
+
+// plainProgress is the line piped output gets every hundredth file.
+func plainProgress(n int64) string {
+	if n%100 != 0 {
+		return ""
+	}
+	return fmt.Sprintf("  %d files indexed", n)
 }
 
 // clearProgress erases the progress line so normal output can follow.
