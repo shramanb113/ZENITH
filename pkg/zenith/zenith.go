@@ -253,37 +253,31 @@ func Open(path string, opt ...Option) (*DB, error) {
 	db.docWAL = docWAL
 	walRecords := append(archivedRecords, liveRecords...)
 
-	// Load the gob snapshot. Corruption-resistant: if the gob is unreadable
-	// (but not a version mismatch) and the WAL has records, rebuild from WAL
-	// only. If both are missing/empty, surface the error so the caller knows.
-	gobErr := eng.Load(absPath)
-	if gobErr != nil && !os.IsNotExist(gobErr) {
-		if errors.Is(gobErr, index.ErrIncompatibleVersion) {
+	// Load the last checkpoint. A file that cannot be read is an error, never an
+	// empty index: the WAL holds only what was added since that checkpoint, and
+	// the next checkpoint would delete the rest.
+	if loadErr := eng.Load(absPath); loadErr != nil && !os.IsNotExist(loadErr) {
+		fail := func(err error) (*DB, error) {
 			_ = docWAL.Close()
 			fl.release()
-			return nil, ErrIncompatibleVersion
+			return nil, err
 		}
-		if errors.Is(gobErr, index.ErrEmbedderMismatch) {
-			// Unlike a corrupt gob, this file decodes fine — it was just built
-			// with a different embedder. Loading it anyway (or silently
-			// rebuilding from the WAL) would mix incompatible vector spaces,
-			// so refuse outright rather than falling through to WAL recovery.
-			_ = docWAL.Close()
-			fl.release()
-			return nil, fmt.Errorf("%w: %v", ErrEmbedderMismatch, gobErr)
+		switch {
+		case errors.Is(loadErr, index.ErrIncompatibleVersion):
+			return fail(ErrIncompatibleVersion)
+		case errors.Is(loadErr, index.ErrEmbedderMismatch):
+			return fail(fmt.Errorf("%w: %v", ErrEmbedderMismatch, loadErr))
+		case !o.recoverFromLog:
+			return fail(fmt.Errorf("%w: %v", ErrCorrupt, loadErr))
 		}
-		if len(walRecords) == 0 {
-			// Corrupt gob and no WAL data to recover from — user must rebuild.
-			_ = docWAL.Close()
-			fl.release()
-			return nil, fmt.Errorf("zenith: %w", gobErr)
+		aside, err := moveIndexAside(absPath)
+		if err != nil {
+			return fail(fmt.Errorf("zenith: move the damaged index aside: %w", err))
 		}
-		// Corrupt gob but WAL has records — rebuild from WAL.
-		slog.Warn("zenith: gob corrupt, rebuilding from WAL", "error", gobErr)
+		slog.Warn("zenith: damaged index moved aside; rebuilding from the log only", "error", loadErr, "moved_to", aside)
 	}
 
-	// Replay WAL delta on top of the gob baseline (or as full history if gob
-	// was corrupt). Put records written by this binary carry their embedding
+	// Replay the WAL on top of the checkpoint. Put records written by this binary carry their embedding
 	// alongside the text (see encodeWALValue), so replay re-indexes without
 	// re-embedding every document — the previous behaviour made crash
 	// recovery cost scale with ONNX inference time, not just WAL size.

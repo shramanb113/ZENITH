@@ -11,6 +11,7 @@ import (
 
 type options struct {
 	readOnly bool
+	recoverFromLog     bool // see WithRecoverFromLog
 	embedder           Embedder
 	remote             *remoteModel // WithOllama / WithAPIEmbedder
 	bm25Only           bool
@@ -514,6 +515,17 @@ func SnapshotOptions(opts ...Option) (optionsSnapshot, error) {
 		QueryCacheSemanticThreshold: o.queryCacheSemanticThreshold,
 		ANNThresholdBandPct:         o.annThresholdBandPct,
 	}, nil
+}
+
+// WithRecoverFromLog lets Open proceed when the index files are damaged: it
+// moves them into a new <path>.corrupt-* folder and rebuilds from the
+// write-ahead log, which holds only what was written since the last checkpoint.
+// Without it Open returns ErrCorrupt and changes nothing.
+func WithRecoverFromLog() Option {
+	return func(o *options) error {
+		o.recoverFromLog = true
+		return nil
+	}
 }
 
 // WithReadOnly opens an existing index for searching only. It takes no lock,
