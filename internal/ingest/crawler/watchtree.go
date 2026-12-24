@@ -47,6 +47,9 @@ func (w *Watcher) watchTree(root string) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
+		if path != root && Skipped(d.Name(), true) {
+			return filepath.SkipDir
+		}
 		awaitUnlocked(context.Background(), path) // WalkDir reads it next
 		return w.addDir(path)
 	})

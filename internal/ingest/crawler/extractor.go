@@ -88,6 +88,7 @@ func extractRaw(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("extractor: read %s: %w", path, err)
 	}
+	data = decodeText(data)
 	if looksBinary(data) {
 		return "", fmt.Errorf("%w: looks like a binary file", ErrNotIndexable)
 	}
@@ -98,8 +99,7 @@ func extractRaw(path string) (string, error) {
 }
 
 // looksBinary reports whether data is not text: a NUL byte in its first 8 KB
-// (text never has one; UTF-16 text is the rare exception and would be mangled
-// by this reader anyway).
+// (text never has one once UTF-16 has been decoded).
 func looksBinary(data []byte) bool {
 	head := data
 	if len(head) > 8192 {
@@ -116,7 +116,7 @@ func extractHTML(path string) (string, error) {
 		return "", fmt.Errorf("extractor: read %s: %w", path, err)
 	}
 
-	doc, err := html.Parse(bytes.NewReader(data))
+	doc, err := html.Parse(bytes.NewReader(decodeText(data)))
 	if err != nil {
 		// Fall back to raw if parse fails.
 		return string(data), nil

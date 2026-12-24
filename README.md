@@ -30,10 +30,13 @@ For the meaning part, the recommended setup is `nomic-embed-text` served by [Oll
 
 ## Try it
 
-You need Go 1.25 or newer. For meaning-based search you also need a C compiler (gcc or MinGW) because the model runs through ONNX Runtime. Without one you get everything else, and `zenith doctor` tells you which mode you're in.
+The quickest way is a binary from the [releases page](https://github.com/shramanb113/ZENITH/releases): the built-in model is inside, and you need no Go and no compiler. To build from source you need Go 1.25 or newer, and for the built-in model a C compiler (gcc or MinGW) because it runs through ONNX Runtime. `zenith doctor` tells you which mode you're in.
 
 ```bash
-go install github.com/shramanb113/ZENITH/cmd/zenith@latest
+git clone https://github.com/shramanb113/ZENITH && cd ZENITH
+go run scripts/download_assets.go   # fetches the built-in model
+go install ./cmd/zenith
+# no C compiler? skip the download and use: CGO_ENABLED=0 go install ./cmd/zenith
 zenith install              # puts it on your PATH, safe to re-run
 
 # recommended: meaning search with Ollama
@@ -117,7 +120,8 @@ With an API model, **your document and query text is sent to the provider**. Cha
 ## For coding agents
 
 ```bash
-go install github.com/shramanb113/ZENITH/cmd/zenith-mcp@latest
+# from the clone above (or take zenith-mcp from the releases page)
+go install ./cmd/zenith-mcp
 zenith-mcp install      # registers it with Claude Code, Cursor and Codex, and notes in CLAUDE.md/AGENTS.md when to use it
 ```
 

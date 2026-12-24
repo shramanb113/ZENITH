@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
 	"github.com/shramanb113/ZENITH/internal/ingest/reconcile"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
@@ -112,6 +113,14 @@ func pruneIndex(ctx context.Context, db *zenith.DB, hashes *fileindex.Index, dry
 		}
 	}
 	return res, nil
+}
+
+func pruneSummary(docs, files int, dryRun bool) string {
+	verb := "removed"
+	if dryRun {
+		verb = "would remove"
+	}
+	return fmt.Sprintf("%s %d document%s of %d vanished file%s", verb, docs, plural(int64(docs)), files, plural(int64(files)))
 }
 
 // previewStore lets a sweep find what it would delete without deleting it.
@@ -225,8 +234,12 @@ Run "zenith prune --dry-run" first to see what would be removed.`,
 			fmt.Printf("  %s  nothing to remove, the index matches the files on disk\n\n", green("✓"))
 			return nil
 		}
-		fmt.Printf("  %s  removed %d document%s of %d vanished file%s\n", green("✓"), res.RemovedDocs, plural(int64(res.RemovedDocs)), len(res.GoneSources), plural(int64(len(res.GoneSources))))
-		listShort("removed", res.GoneSources, 8, func(s string) string { return s })
+		fmt.Printf("  %s  %s\n", green("✓"), pruneSummary(res.RemovedDocs, len(res.GoneSources), pruneFlags.dryRun))
+		verb := "removed"
+		if pruneFlags.dryRun {
+			verb = "gone"
+		}
+		listShort(verb, res.GoneSources, 8, func(s string) string { return s })
 		fmt.Println()
 		return nil
 	},
@@ -255,7 +268,7 @@ var rmCmd = &cobra.Command{
 			// URLs are not valid file names, which is not "does not exist".
 			if abs, err := filepath.Abs(a); err == nil {
 				if _, err := os.Stat(abs); err == nil {
-					target = abs
+					target = crawler.TrueCase(abs)
 				}
 			}
 			n, err := removeTarget(context.Background(), db, hashes, target)

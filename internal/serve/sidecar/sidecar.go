@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"fmt"
 	"container/list"
 	"context"
 	"crypto/subtle"
@@ -11,6 +12,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"net"
 	"regexp"
 	"strings"
 	"sync"
@@ -37,6 +40,10 @@ type Config struct {
 	Now        func() time.Time
 	Log        *slog.Logger
 
+	// LocalOnly refuses requests a web page could make: a Host or Origin that
+	// is not this machine. Set it for a server with no key on a loopback
+	// address, which any site the user visits could otherwise reach.
+	LocalOnly bool
 	// Collections serves persistent, multi-tenant collections at
 	// /v1/collections/*. nil (the default) leaves those routes unregistered;
 	// the ephemeral /v1/ns/* routes above are unaffected either way.
@@ -119,7 +126,41 @@ func New(cfg Config) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.Register(mux)
-	return mux
+	if !s.cfg.LocalOnly {
+		return mux
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !localRequest(r) {
+			http.Error(w, "refused: without --key this server answers only requests addressed to and coming from this machine", http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// localRequest reports whether r is addressed to this machine by a loopback
+// name and, when a browser says where it comes from, comes from it too.
+func localRequest(r *http.Request) bool {
+	local := func(host string) bool {
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		host = strings.ToLower(strings.Trim(host, "[]"))
+		if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+			return true
+		}
+		ip := net.ParseIP(host)
+		return ip != nil && ip.IsLoopback()
+	}
+	if !local(r.Host) {
+		return false
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	return err == nil && local(u.Host)
 }
 
 // Register attaches every route this Server serves to mux: the ephemeral
@@ -245,7 +286,11 @@ func (s *Server) guard(h http.HandlerFunc) http.Handler {
 	})
 }
 
+// unknownField is encoding/json's complaint about a field v does not have.
+const unknownField = "json: unknown field "
+
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	// Unknown fields are ignored here: /v1/ns clients send some.
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
@@ -290,7 +335,7 @@ func (s *Server) putDocs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.Docs) == 0 || len(req.Docs) > s.cfg.MaxDocs {
-		writeErr(w, http.StatusBadRequest, "docs must contain 1..MaxDocs entries")
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("docs must contain 1..%d entries", s.cfg.MaxDocs))
 		return
 	}
 	docs := make(map[string]string, len(req.Docs))
@@ -429,7 +474,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		searchOpts = append(searchOpts, zenith.WithFilter(f))
 	}
 	if len(req.Queries) == 0 || len(req.Queries) > s.cfg.MaxQueries {
-		writeErr(w, http.StatusBadRequest, "queries must contain 1..MaxQueries entries")
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("queries must contain 1..%d entries", s.cfg.MaxQueries))
 		return
 	}
 	seen := map[string]bool{}

@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
@@ -68,10 +71,18 @@ Supported formats:
 			}
 		}
 
+		// Stopped with Ctrl-C, what is indexed so far is saved, not lost.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		context.AfterFunc(ctx, stop) // a second Ctrl-C ends it at once
+
 		start := time.Now()
-		sum, err := indexDirectory(context.Background(), db, alog, dir, zattrs, hashes,
+		sum, err := indexDirectory(ctx, db, alog, dir, zattrs, hashes,
 			func(n int64, path string) { printProgress(n, filepath.Base(path)) })
 		clearProgress()
+		if ctx.Err() != nil {
+			return errors.New("index: stopped; the files indexed so far are saved, run the command again to finish")
+		}
 		if err != nil {
 			return fmt.Errorf("index: %w", err)
 		}

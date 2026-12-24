@@ -256,7 +256,7 @@ Use 'zenith watch add' + 'zenith watch start' for persistent watching.`,
 func useHashCache(w *crawler.Watcher, db *zenith.DB, dir string, hashes *fileindex.Index) {
 	held := map[string]bool{}
 	if abs, err := filepath.Abs(dir); err == nil {
-		held = reconcile.IndexedSources(db, abs, pathExists)
+		held = reconcile.IndexedSources(db, crawler.TrueCase(abs), pathExists)
 	}
 	var mu sync.Mutex // guards held
 	w.SetSkipFile(func(p string) bool {
