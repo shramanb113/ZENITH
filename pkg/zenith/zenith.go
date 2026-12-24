@@ -236,6 +236,20 @@ func Open(path string, opt ...Option) (*DB, error) {
 			}
 			return nil, fmt.Errorf("zenith: %w", err)
 		}
+		var logged []wal.Record
+		logs, _ := walArchives(absPath + ".wal")
+		for _, f := range append(logs, absPath+".wal") {
+			// Not ReadFile, which repairs: this open writes nothing. An
+			// unreadable log covers nothing, which is the cautious answer.
+			if r, err := os.Open(f); err == nil {
+				recs, _, _ := wal.Recover(r)
+				r.Close()
+				logged = append(logged, recs...)
+			}
+		}
+		if err := checkOrphanSegments(absPath, logged); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrCorrupt, err)
+		}
 		return db, nil
 	}
 
@@ -290,6 +304,22 @@ func Open(path string, opt ...Option) (*DB, error) {
 	}
 	db.walArchives, db.walSeq = archives, archiveSeq
 	walRecords := append(archivedRecords, liveRecords...)
+
+	if err := checkOrphanSegments(absPath, walRecords); err != nil {
+		var aside string
+		if !o.recoverFromLog {
+			err = fmt.Errorf("%w: %v", ErrCorrupt, err)
+		} else if aside, err = moveIndexAside(absPath); err != nil {
+			err = fmt.Errorf("zenith: move the damaged index aside: %w", err)
+		} else {
+			slog.Warn("zenith: index without a manifest moved aside; rebuilding from the log only", "moved_to", aside)
+		}
+		if err != nil {
+			_ = docWAL.Close()
+			fl.release()
+			return nil, err
+		}
+	}
 
 	// Replay the WAL on top of the checkpoint. Put records written by this binary carry their embedding
 	// alongside the text (see encodeWALValue), so replay re-indexes without
