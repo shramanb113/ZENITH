@@ -119,11 +119,38 @@ func (s *server) run(ctx context.Context, in io.Reader, out io.Writer) error {
 		}
 		return err
 	}
+	// Reading blocks until the client writes, so it has its own goroutine and a
+	// cancelled ctx (SIGTERM) is noticed at once.
+	type input struct {
+		line string
+		err  error
+	}
+	lines := make(chan input)
+	go func() {
+		for {
+			line, err := reader.ReadString('\n')
+			select {
+			case lines <- input{line, err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
 	for {
 		if ctx.Err() != nil || failed() != nil {
 			return finish(nil)
 		}
-		line, err := reader.ReadString('\n')
+		var line string
+		var err error
+		select {
+		case <-ctx.Done():
+			return finish(nil)
+		case in := <-lines:
+			line, err = in.line, in.err
+		}
 		if trimmed := trimSpace(line); trimmed != "" {
 			var req rpcRequest
 			if perr := json.Unmarshal([]byte(trimmed), &req); perr != nil {
