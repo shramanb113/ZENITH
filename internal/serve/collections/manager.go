@@ -123,8 +123,9 @@ type Manager struct {
 	embName string // EmbedderName(cfg.Embedder), computed once
 	rootKey string // filepath.Abs(cfg.Root), for registeredRoots
 
-	mu      sync.Mutex
-	entries map[string]*entry
+	mu       sync.Mutex
+	creating map[string]bool // ids a Create of this Manager is working on
+	entries  map[string]*entry
 	openLRU *list.List // front = most recently used; values are *entry
 	closed  bool
 }
@@ -190,6 +191,8 @@ func New(cfg Config) (*Manager, error) {
 		embName: EmbedderName(cfg.Embedder),
 		rootKey: absRoot,
 		entries: make(map[string]*entry),
+
+		creating: make(map[string]bool),
 		openLRU: list.New(),
 	}
 	if err := m.scan(); err != nil {
@@ -425,6 +428,16 @@ func (m *Manager) awaitMeta(dir string) {
 	}
 }
 
+// noMeta reports whether dir is a folder with no metadata file at all. One that
+// cannot be read is not replaced.
+func noMeta(dir string) bool {
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, metaFileName))
+	return os.IsNotExist(err)
+}
+
 // Create provisions a new collection and returns its info plus its
 // plaintext API key (shown only here and by RotateKey).
 func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
@@ -460,20 +473,44 @@ func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
 		m.mu.Unlock()
 		return Info{}, "", ErrExists
 	}
+	busy := m.creating[id]
+	m.creating[id] = true
 	m.mu.Unlock()
 
 	dir := filepath.Join(m.cfg.Root, id)
+	if busy {
+		m.awaitMeta(dir)
+		return Info{}, "", ErrExists
+	}
+	defer func() {
+		m.mu.Lock()
+		delete(m.creating, id)
+		m.mu.Unlock()
+	}()
+
+	// A folder that is there without metadata may be what a process killed
+	// while creating the collection left; holding the index lock tells.
+	adopting := false
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		if os.IsExist(err) {
-			m.awaitMeta(dir)
+		if !os.IsExist(err) {
+			return Info{}, "", err
+		}
+		m.awaitMeta(dir)
+		if !noMeta(dir) {
 			return Info{}, "", ErrExists
 		}
-		return Info{}, "", err
+		adopting = true
+	}
+	// Never remove a folder this call did not make.
+	remove := func() {
+		if !adopting {
+			os.RemoveAll(dir)
+		}
 	}
 
 	plain, keyHash, err := newKey()
 	if err != nil {
-		os.RemoveAll(dir)
+		remove()
 		return Info{}, "", err
 	}
 
@@ -482,14 +519,23 @@ func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
 	// safe to remove.
 	db, err := openIndex(filepath.Join(dir, "index.db"), m.openOpts(id)...)
 	if err != nil {
+		if adopting {
+			return Info{}, "", ErrExists // locked or damaged: not ours to finish
+		}
 		if !errors.Is(err, zenith.ErrLocked) {
-			os.RemoveAll(dir)
+			remove()
 		}
 		return Info{}, "", err
 	}
 	discard := func() {
 		_ = db.Close()
-		os.RemoveAll(dir)
+		remove()
+	}
+	// Another process may have finished the collection before the lock was ours.
+	// An interrupted creation left no documents, so a folder with some is not one.
+	if !noMeta(dir) || (adopting && db.Count() > 0) {
+		_ = db.Close()
+		return Info{}, "", ErrExists
 	}
 
 	now := m.cfg.Now()
