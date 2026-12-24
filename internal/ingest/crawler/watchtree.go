@@ -7,6 +7,7 @@ package crawler
 // Everywhere else, and when that fails, each directory gets its own watch.
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -46,6 +47,7 @@ func (w *Watcher) watchTree(root string) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
+		awaitUnlocked(context.Background(), path) // WalkDir reads it next
 		return w.addDir(path)
 	})
 }
