@@ -322,7 +322,8 @@ func (m *Manager) acquire(id string) (*entry, error) {
 			return nil, ErrShuttingDown
 		}
 		if !e.deleted && e.db == nil {
-			if m.cfg.Shared && !e.reload() {
+			// Always: another process may have written since, shared or not.
+			if !e.reload() {
 				e.life.Unlock()
 				m.forget(e)
 				return nil, ErrNotFound
@@ -422,6 +423,22 @@ func (m *Manager) With(ctx context.Context, id string, fn func(db *zenith.DB) er
 	return fn(e.db)
 }
 
+// openIndex is replaced in tests.
+var openIndex = zenith.Open
+
+// awaitMeta gives another process that is creating the collection in dir time
+// to finish, so that it can be used as soon as Create says it exists.
+func (m *Manager) awaitMeta(dir string) {
+	if !m.cfg.Shared {
+		return
+	}
+	for deadline := time.Now().Add(min(m.cfg.LockWait, 5*time.Second)); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, err := readMeta(dir); err == nil {
+			return
+		}
+	}
+}
+
 // Create provisions a new collection and returns its info plus its
 // plaintext API key (shown only here and by RotateKey).
 func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
@@ -462,6 +479,7 @@ func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
 	dir := filepath.Join(m.cfg.Root, id)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		if os.IsExist(err) {
+			m.awaitMeta(dir)
 			return Info{}, "", ErrExists
 		}
 		return Info{}, "", err
@@ -473,19 +491,32 @@ func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
 		return Info{}, "", err
 	}
 
+	// The metadata is what other processes find a collection by, so it is
+	// written last: until then nobody else can be using the folder, and it is
+	// safe to remove.
+	db, err := openIndex(filepath.Join(dir, "index.db"), m.openOpts(id)...)
+	if err != nil {
+		if !errors.Is(err, zenith.ErrLocked) {
+			os.RemoveAll(dir)
+		}
+		return Info{}, "", err
+	}
+	discard := func() {
+		_ = db.Close()
+		os.RemoveAll(dir)
+	}
+
 	now := m.cfg.Now()
 	meta := Meta{
 		Version: 1, ID: id, CreatedAt: now, Embedder: m.embName,
 		KeySHA256: keyHash, MaxDocs: maxDocs, MaxBodyBytes: maxBody,
 	}
-	if err := writeMeta(dir, meta); err != nil {
-		os.RemoveAll(dir)
-		return Info{}, "", err
+	if m.isClosed() {
+		discard()
+		return Info{}, "", ErrShuttingDown
 	}
-
-	db, err := zenith.Open(filepath.Join(dir, "index.db"), m.openOpts(id)...)
-	if err != nil {
-		os.RemoveAll(dir)
+	if err := writeMeta(dir, meta); err != nil {
+		discard()
 		return Info{}, "", err
 	}
 
@@ -493,8 +524,7 @@ func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
 	m.mu.Lock()
 	if m.closed { // CloseAll ran meanwhile and will not see this one
 		m.mu.Unlock()
-		_ = db.Close()
-		os.RemoveAll(dir)
+		_ = db.Close() // published, so it may be in use elsewhere: keep it
 		return Info{}, "", ErrShuttingDown
 	}
 	e.elem = m.openLRU.PushFront(e)
@@ -683,6 +713,7 @@ func (m *Manager) RotateKey(id string) (string, error) {
 
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
+	e.reload() // not to save an old document count over a newer one
 	if err := e.setMeta(func(m *Meta) { m.KeySHA256 = hash }); err != nil {
 		return "", err
 	}
@@ -745,7 +776,7 @@ func (m *Manager) Upsert(ctx context.Context, id string, docs map[string]string,
 		return UpsertResult{}, err
 	}
 
-	if err := e.setMeta(func(m *Meta) { m.Dirty = false }); err != nil {
+	if err := e.recount(); err != nil {
 		return UpsertResult{}, err
 	}
 
@@ -766,13 +797,17 @@ func (m *Manager) DeleteDoc(ctx context.Context, id, docID string) error {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 
-	if _, found, _ := e.db.Get(docID); !found {
-		return ErrDocNotFound
-	}
+	// A file is stored as passages only, so its id has no text of its own:
+	// whether anything was removed shows in the count.
+	_, found, _ := e.db.Get(docID)
+	before := e.db.Count()
 	if err := e.db.Delete(ctx, docID); err != nil {
 		return err
 	}
-	if err := e.setMeta(func(m *Meta) { m.DocCount-- }); err != nil {
+	if !found && e.db.Count() == before {
+		return ErrDocNotFound
+	}
+	if err := e.recount(); err != nil {
 		return err
 	}
 	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.metaSnapshot().DocCount))

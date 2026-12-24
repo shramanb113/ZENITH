@@ -9,11 +9,11 @@ func TestPhase3Embedders(t *testing.T) {
 		{
 			ID: "snowflake-arctic-embed-s", Dims: 384, Pooling: PoolCLS,
 			QueryPrefix: "Represent this sentence for searching relevant passages: ",
-			ModelURL:    "https://huggingface.co/Snowflake/snowflake-arctic-embed-s/resolve/main/onnx/model_int8.onnx",
+			ModelURL:    "https://huggingface.co/Snowflake/snowflake-arctic-embed-s/resolve/e596f507467533e48a2e17c007f0e1dacc837b33/onnx/model_int8.onnx",
 		},
 		{
 			ID: "mxbai-embed-xsmall-v1", Dims: 384, Pooling: PoolMean,
-			ModelURL:       "https://huggingface.co/mixedbread-ai/mxbai-embed-xsmall-v1/resolve/main/onnx/model_int8.onnx",
+			ModelURL:       "https://huggingface.co/mixedbread-ai/mxbai-embed-xsmall-v1/resolve/e6ac24e5d6efb8782b59de1647b3ececb4ece94e/onnx/model_int8.onnx",
 			NoTokenTypeIDs: true, HiddenOutput: "token_embeddings",
 		},
 	}

@@ -44,6 +44,11 @@ type Config struct {
 	// is not this machine. Set it for a server with no key on a loopback
 	// address, which any site the user visits could otherwise reach.
 	LocalOnly bool
+	// NoWebPages is for a server with no key on any other address. It refuses
+	// a foreign Origin, and a Host that is a public-looking name, which is what
+	// DNS rebinding sends. Programs calling by IP address or by a one-word
+	// name, such as a compose service, are still answered.
+	NoWebPages bool
 	// CORSOrigins are the web origins (see ParseOrigin) whose pages may call
 	// this server. Ignored without a Key: a keyless server never answers a
 	// web page from elsewhere.
@@ -130,15 +135,15 @@ func New(cfg Config) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.Register(mux)
-	if !s.cfg.LocalOnly {
+	if !s.cfg.LocalOnly && !s.cfg.NoWebPages {
 		if s.cfg.Key != "" && len(s.cfg.CORSOrigins) > 0 {
 			return cors(s.cfg.CORSOrigins, mux)
 		}
 		return mux
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !localRequest(r) {
-			http.Error(w, "refused: without --key this server answers only requests addressed to and coming from this machine", http.StatusForbidden)
+		if !localRequest(r, !s.cfg.LocalOnly) {
+			http.Error(w, "refused: without --key this server answers no web page from elsewhere and no request addressed to it by a name that is not local; set a key", http.StatusForbidden)
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -147,19 +152,29 @@ func (s *Server) Handler() http.Handler {
 
 // localRequest reports whether r is addressed to this machine by a loopback
 // name and, when a browser says where it comes from, comes from it too.
-func localRequest(r *http.Request) bool {
-	local := func(host string) bool {
+// network also lets it be addressed by an IP address or a private name, none of
+// which a public web site can point at this server.
+func localRequest(r *http.Request, network bool) bool {
+	name := func(host string) string {
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h
 		}
-		host = strings.ToLower(strings.Trim(host, "[]"))
+		return strings.ToLower(strings.Trim(host, "[]"))
+	}
+	local := func(host string) bool {
+		host = name(host)
 		if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 			return true
 		}
 		ip := net.ParseIP(host)
 		return ip != nil && ip.IsLoopback()
 	}
-	if !local(r.Host) {
+	private := func(host string) bool {
+		host = name(host)
+		return host != "" && (net.ParseIP(host) != nil || !strings.Contains(host, ".") ||
+			strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal"))
+	}
+	if !local(r.Host) && !(network && private(r.Host)) {
 		return false
 	}
 	origin := r.Header.Get("Origin")
