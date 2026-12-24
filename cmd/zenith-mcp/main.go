@@ -51,12 +51,18 @@ import (
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
-const (
-	serverName    = "zenith-mcp"
-	serverVersion = "0.1.0"
-)
+const serverName = "zenith-mcp"
+
+// serverVersion is set by release builds with -ldflags "-X main.serverVersion=<v>".
+var serverVersion = "0.1.0"
+
+func versionLine() string { return serverName + " " + serverVersion }
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "version") {
+		fmt.Println(versionLine())
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "install" {
 		os.Exit(runInstall(os.Args[2:]))
 	}

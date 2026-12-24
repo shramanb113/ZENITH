@@ -55,3 +55,20 @@ py -m twine upload (Get-ChildItem -Recurse -Filter *.whl).FullName
 
 Linux on ARM, Windows on ARM, musl Linux (Alpine), and glibc older than 2.35
 (Ubuntu 22.04).
+
+## The MCP server, `@zenith-search/mcp`
+
+Its version is in `bindings/mcp-npm/package.json`, and the release tag must be that version with a `v` in front.
+
+1. Run the **release** workflow by hand first: a dry run that publishes nothing.
+2. Push the tag. The workflow attaches `zenith-mcp_*` downloads to the GitHub release.
+3. Download the four `npm-mcp-<platform>` artifacts into one folder, unzipped, and publish from there, the platform
+   packages first. Replace `0.2.0` with the version:
+
+```powershell
+Get-ChildItem -Recurse -Filter zenith-search-mcp-*-*-0.2.0.tgz | ForEach-Object { npm publish $_.FullName --access public }
+```
+
+```powershell
+npm publish (Get-ChildItem -Recurse -Filter zenith-search-mcp-0.2.0.tgz | Select-Object -First 1).FullName --access public
+```

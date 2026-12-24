@@ -1,0 +1,13 @@
+{
+  "name": "@zenith-search/mcp",
+  "version": "0.2.0",
+  "description": "ZENITH MCP server: local search and project memory for coding agents.",
+  "license": "MIT",
+  "bin": { "zenith-mcp": "cli.js" },
+  "engines": { "node": ">=18" },
+  "files": ["cli.js", "README.md"],
+  "keywords": ["mcp", "claude", "cursor", "codex", "search", "retrieval", "memory"],
+  "repository": { "type": "git", "url": "https://github.com/shramanb113/ZENITH" },
+  "publishConfig": { "access": "public" },
+  "scripts": { "test": "node --test test/cli.test.js" }
+}

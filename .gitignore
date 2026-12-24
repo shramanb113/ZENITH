@@ -15,6 +15,7 @@ bench/results/
 # python bindings build output
 bindings/python/dist/
 bindings/node/dist/
+bindings/mcp-npm/dist/
 bindings/python/build/
 bindings/python/*.egg-info/
 bindings/python/zenith/_lib/

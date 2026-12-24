@@ -9,7 +9,7 @@ import (
 // The notices have to name everything that ends up inside the library.
 func TestNoticesCoverTheLibrary(t *testing.T) {
 	t.Chdir("../..")
-	text, err := notices()
+	text, err := notices("./cmd/libzenith")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,5 +27,17 @@ func TestModuleWithoutALicenceFails(t *testing.T) {
 	}
 	if _, err := licences(dir); err == nil {
 		t.Fatal("a module with no licence file was accepted")
+	}
+}
+
+// The server links more than the library does.
+func TestNoticesCoverTheServer(t *testing.T) {
+	t.Chdir("../..")
+	text, err := notices("./cmd/zenith-mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "github.com/prometheus/client_golang") {
+		t.Error("no notice for a module only the server links")
 	}
 }

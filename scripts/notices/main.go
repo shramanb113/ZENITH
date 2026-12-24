@@ -1,7 +1,8 @@
-// Command notices writes the licences of everything linked into libzenith, to
-// be shipped beside the built library:
+// Command notices writes the licences of everything linked into libzenith, or
+// into the command named by -pkg, to be shipped beside what was built:
 //
 //	go run ./scripts/notices -o THIRD_PARTY_NOTICES.txt
+//	go run ./scripts/notices -pkg ./cmd/zenith-mcp -o THIRD_PARTY_NOTICES.txt
 //
 // It fails when a Go dependency has no licence file, so a new dependency cannot
 // ship without one. Run it from the repository root, on the platform the
@@ -48,8 +49,9 @@ SOFTWARE.
 
 func main() {
 	out := flag.String("o", "THIRD_PARTY_NOTICES.txt", "file to write")
+	pkg := flag.String("pkg", "./cmd/libzenith", "package whose dependencies to list")
 	flag.Parse()
-	text, err := notices()
+	text, err := notices(*pkg)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -58,12 +60,12 @@ func main() {
 	}
 }
 
-func notices() (string, error) {
+func notices(pkg string) (string, error) {
 	var b strings.Builder
 	section := func(title, body string) {
 		fmt.Fprintf(&b, "%s\n%s\n%s\n\n%s\n\n", strings.Repeat("=", 78), title, strings.Repeat("=", 78), strings.TrimSpace(body))
 	}
-	b.WriteString("This library includes the following third-party software.\n\n")
+	b.WriteString("This software includes the following third-party software.\n\n")
 
 	section("ONNX Runtime (https://github.com/microsoft/onnxruntime)",
 		"MIT License\n\nCopyright (c) Microsoft Corporation\n\n"+mit+
@@ -80,7 +82,7 @@ func notices() (string, error) {
 	}
 	section("Go runtime and standard library", string(std))
 
-	mods, err := modules()
+	mods, err := modules(pkg)
 	if err != nil {
 		return "", err
 	}
@@ -101,9 +103,9 @@ func notices() (string, error) {
 
 type module struct{ path, version, dir string }
 
-// modules lists the third-party modules linked into libzenith.
-func modules() ([]module, error) {
-	list, err := goOutput("list", "-deps", "-f", `{{with .Module}}{{if not .Main}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}{{end}}`, "./cmd/libzenith")
+// modules lists the third-party modules linked into pkg.
+func modules(pkg string) ([]module, error) {
+	list, err := goOutput("list", "-deps", "-f", `{{with .Module}}{{if not .Main}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}{{end}}`, pkg)
 	if err != nil {
 		return nil, err
 	}
