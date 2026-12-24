@@ -6,15 +6,17 @@ Guidance for AI coding agents (Codex, Cursor, Claude Code and others). It covers
 
 Run `zenith-mcp install` once. It registers an MCP server named `zenith` with Claude Code, Cursor and Codex. Then:
 
+- Index a folder of code or documents: `index_folder` (collection, path). Offered only when the server was installed with `--allow-dir`.
+- Read more around a cited passage: `read_document` (collection, id, start_line, end_line).
 - Store a fact or note: `upsert_document` (collection, id, text, optional attrs). The collection is created on first use.
 - Remove one that is wrong or out of date: `delete_document` (collection, id).
 - Find something: `search_collection` returns ids and scores.
-- Answer a question from stored text: `retrieve` returns numbered passages within a token budget, duplicates removed, with a Sources list. Cite the `[n]` numbers.
+- Answer a question from stored text: `retrieve` returns numbered passages within a token budget, duplicates removed, with a Sources list naming file and lines. Cite the `[n]` numbers.
 - Narrow by metadata with `filter`, e.g. `{"op":"eq","field":"tenant","value":"acme"}`.
 
 Search tolerates typos and matches by sound, so do not "clean" a query before sending it.
 
-Libraries: Go `pkg/zenith`, Python `pip install zenith-search`, any language through `libzenith` (`cmd/libzenith`).
+Libraries: Go `pkg/zenith`, TypeScript and Python ([reference/SDK.md](reference/SDK.md), built from this repo), any language through `libzenith` (`cmd/libzenith`).
 
 ## Working on this repository
 

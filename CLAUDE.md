@@ -142,7 +142,7 @@ Also in the code and **off** unless asked for: per-document and per-file fusion 
 
 ### Deleted files and the MCP delete
 
-`prune`, `index` and the watcher sweep remove a file's documents only when it is certainly gone (`filePresent`, `cmd/zenith/sync.go`); `zenith search` only hides such results. The watcher indexes renamed or moved-in folders; `zenith rm` reads an argument as a path only if the file exists. `zenith index` and `watch run --index-first` skip an unchanged file only if it is in the index and has the sentence vectors it should have. `zenith-mcp` has six tools, including `delete_document`.
+`prune`, `index` and the watcher sweep remove a file's documents only when it is certainly gone (`filePresent`, `cmd/zenith/sync.go`); `zenith search` only hides such results. The watcher indexes renamed or moved-in folders; `zenith rm` reads an argument as a path only if the file exists. `zenith index` and `watch run --index-first` skip an unchanged file only if it is in the index and has the sentence vectors it should have. `zenith-mcp` serves `list_collections`, `search_collection`, `retrieve`, `read_document`, `upsert_document`, `delete_document`, `get_document` and, with `--allow-dir`, `index_folder` (`cmd/zenith-mcp/folder.go`; links below an allowed folder are refused). The Node and Python `index`/`search`/`read`/`remove` calls are one implementation in `internal/capi/collections.go`; a folder is indexed by `DB.AddDir` (`pkg/zenith/dir.go`) for both. Guide: `reference/SDK.md`.
 
 ### Retrieval evaluation
 

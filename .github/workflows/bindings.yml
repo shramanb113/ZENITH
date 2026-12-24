@@ -63,7 +63,7 @@ jobs:
           npm install --no-audit --no-fund
           ZENITH_LIB="${{ runner.temp }}/${{ matrix.lib }}" npm test
 
-      - name: Node package (installed into a clean project and smoke-tested)
+      - name: Node packages (installed into a clean project and smoke-tested)
         shell: bash
         run: cd bindings/node && node build_package.js --lib "${{ runner.temp }}/${{ matrix.lib }}" --plat ${{ matrix.nodeplat }}
 
@@ -73,3 +73,4 @@ jobs:
           path: |
             ${{ runner.temp }}/${{ matrix.lib }}
             bindings/python/dist/*.whl
+            bindings/node/dist/*.tgz

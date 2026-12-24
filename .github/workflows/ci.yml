@@ -99,6 +99,11 @@ jobs:
   # instant is exactly the kind of bug a few rounds can miss.
   durability:
     name: durability / ${{ matrix.os }}
+    # Runs after the matrix, so that one push never asks for three macOS runners
+    # at once: GitHub cancels a job that waits too long for one, and arm64 Macs
+    # are often short.
+    needs: test
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

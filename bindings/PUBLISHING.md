@@ -1,0 +1,62 @@
+# Publishing the Python and Node packages
+
+Nothing here is published yet. Publishing is done by hand, signed in as the
+package owner. A published version can never be re-uploaded, on either registry.
+
+## Once
+
+1. Create an account on [npmjs.com](https://www.npmjs.com), then a free
+   organisation named `zenith-search` (the `@zenith-search/...` packages need it).
+2. Create an account on [pypi.org](https://pypi.org) and an API token.
+
+## Each release
+
+1. Set the same new version in `bindings/node/package.json` and
+   `bindings/python/pyproject.toml`, and merge it.
+2. On GitHub, run the **bindings** workflow (a `v*` tag runs it too).
+3. When all four platforms are green, download the four `libzenith-<platform>`
+   artifacts into one folder, unzipped. It now holds four wheels, four platform
+   tarballs and the main tarball `zenith-search-<version>.tgz`.
+4. Publish to npm from that folder, the platform packages first. Replace
+   `0.1.0` with the version:
+
+```powershell
+npm login
+```
+
+```powershell
+Get-ChildItem -Recurse -Filter zenith-search-*-x64-0.1.0.tgz | ForEach-Object { npm publish $_.FullName --access public }
+```
+
+```powershell
+Get-ChildItem -Recurse -Filter zenith-search-*-arm64-0.1.0.tgz | ForEach-Object { npm publish $_.FullName --access public }
+```
+
+```powershell
+npm publish (Get-ChildItem -Recurse -Filter zenith-search-0.1.0.tgz | Select-Object -First 1).FullName --access public
+```
+
+5. Publish to PyPI (it asks for the token):
+
+```powershell
+py -m pip install twine
+```
+
+```powershell
+py -m twine upload (Get-ChildItem -Recurse -Filter *.whl).FullName
+```
+
+6. Check both in an empty folder: `npm install zenith-search` and
+   `pip install zenith-search`. Then remove the "not on npm or PyPI yet" notes
+   in `README.md`, `reference/SDK.md`, `reference/REFERENCE.md` and `llms.txt`.
+
+## Before the first release
+
+- The packages carry ZENITH's own licence only. The library also contains ONNX
+  Runtime, the gte-small model and Go dependencies; their licence notices need
+  to be added.
+
+## Not covered
+
+Linux on ARM, Windows on ARM, musl Linux (Alpine), and glibc older than 2.35
+(Ubuntu 22.04).

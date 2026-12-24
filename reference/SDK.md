@@ -1,0 +1,315 @@
+# ZENITH from TypeScript and Python
+
+Two calls do most of the work: `index` puts files or text into a named **collection**, and `search` returns the
+passages that answer a question, with the file and line of each. Everything runs on your machine. There is no
+server to start.
+
+| | TypeScript / JavaScript | Python |
+|---|---|---|
+| Put something in | `await index({ collection, path })` | `zenith.index(collection=..., path=...)` |
+| Ask | `await search({ collection, query })` | `zenith.search(collection=..., query=...)` |
+| Read more of a result | `await read({ collection, file, startLine, endLine })` | `zenith.read(collection=..., file=..., start_line=..., end_line=...)` |
+| Take something out | `await remove({ collection, path })` | `zenith.remove(collection=..., path=...)` |
+| Choose folder and model | `configure({ dir, embedder })` | `zenith.configure(dir=..., embedder=...)` |
+| Finish | `await close()` | `zenith.close()` |
+
+The names are the same in both. TypeScript writes them in camelCase (`topK`), Python in snake_case (`top_k`).
+
+## Install
+
+The packages are **not on npm or PyPI yet**. Build them from a clone of the repository. You need Go and a C
+compiler (on Windows, MinGW-w64 from MSYS2).
+
+```powershell
+go run scripts/download_assets.go
+```
+
+```powershell
+$env:CGO_ENABLED = "1"; go build -buildmode=c-shared -o libzenith.dll ./cmd/libzenith
+```
+
+Name the file `libzenith.so` on Linux and `libzenith.dylib` on macOS. Then make the package for your platform
+(`--plat` is `win_amd64` / `win32-x64` here; see [bindings.yml](../.github/workflows/bindings.yml) for the others):
+
+```powershell
+python bindings/python/build_wheel.py --lib libzenith.dll --plat win_amd64
+```
+
+```powershell
+node bindings/node/build_package.js --lib libzenith.dll --plat win32-x64
+```
+
+Each prints what it built. Give the wheel to `pip install`. The Node script builds two files in
+`bindings/node/dist/`; give both to one `npm install`. To work straight from the
+clone instead, set `ZENITH_LIB` to the library's path.
+
+## A first run
+
+The examples below use this folder:
+
+```text
+services/
+  auth/token.js      the token refresh code
+  billing/charge.js
+docs/
+  runbook.md
+```
+
+Each example continues the one before it.
+
+### TypeScript
+
+```ts
+import { configure, index, search, read, remove, close, NotFoundError } from 'zenith-search';
+
+await index({
+  collection: 'engineering',
+  path: './services/auth',
+  metadata: { service: 'authentication' },
+});
+await index({ collection: 'engineering', path: './services/billing', metadata: { service: 'billing' } });
+
+const evidence = await search({
+  query: 'Why does token refresh intermittently return 401?',
+  collection: 'engineering',
+  mode: 'hybrid',
+  topK: 10,
+  filters: { service: 'authentication' },
+  contextBudget: 4000,
+});
+
+console.log(evidence.context);                      // "[1] ...\n\n[2] ..." ready to put in a prompt
+for (const s of evidence.sources) {
+  console.log(`[${s.n}] ${s.file}:${s.startLine}-${s.endLine}`);
+}
+```
+
+Read around the first result:
+
+```ts
+const hit = evidence.sources[0];
+const around = await read({
+  collection: 'engineering',
+  file: hit.file!,
+  startLine: Math.max(1, hit.startLine! - 20),
+  endLine: hit.endLine! + 20,
+});
+console.log(around.text);
+```
+
+### Python
+
+```python
+import zenith
+
+zenith.index(collection="engineering", path="./services/auth",
+             metadata={"service": "authentication"})
+zenith.index(collection="engineering", path="./services/billing",
+             metadata={"service": "billing"})
+
+evidence = zenith.search(
+    query="Why does token refresh intermittently return 401?",
+    collection="engineering",
+    mode="hybrid",
+    top_k=10,
+    filters={"service": "authentication"},
+    context_budget=4000,
+)
+
+print(evidence["context"])                          # "[1] ...\n\n[2] ..." ready to put in a prompt
+for s in evidence["sources"]:
+    print(f"[{s['n']}] {s['file']}:{s['start_line']}-{s['end_line']}")
+```
+
+```python
+hit = evidence["sources"][0]
+around = zenith.read(
+    collection="engineering",
+    file=hit["file"],
+    start_line=max(1, hit["start_line"] - 20),
+    end_line=hit["end_line"] + 20,
+)
+print(around["text"])
+```
+
+## index
+
+Give **one** of `path` or `documents`.
+
+| Option | Meaning |
+|---|---|
+| `collection` | Name: letters, digits, `.` `-` `_`, up to 64. Created on first use |
+| `path` | A file or a folder. Text, code, Markdown, HTML and PDF |
+| `documents` | A list of `{ id, text, metadata }` for text that is not in files |
+| `metadata` | Attached to everything this call adds, for `filters` |
+
+It returns `{ added, updated, unchanged, removed, failed }`.
+
+**Run it again after changes.** On a folder, new and changed files are indexed and deleted files are dropped.
+Unchanged files are skipped. Changing `metadata` counts as a change.
+
+Folder indexing skips hidden files and folders (so `.env` and `.git` stay out), `node_modules`, `vendor`,
+`venv`, `__pycache__`, symbolic links and images.
+
+Text that is not in files:
+
+```ts
+await index({
+  collection: 'engineering',
+  documents: [
+    { id: 'INC-204', text: 'Clock skew made fresh tokens look expired.', metadata: { service: 'authentication', year: 2026 } },
+    { id: 'INC-198', text: 'Billing retried a charge twice.', metadata: { service: 'billing', year: 2025 } },
+  ],
+});
+```
+
+```python
+zenith.index(collection="engineering", documents=[
+    {"id": "INC-204", "text": "Clock skew made fresh tokens look expired.",
+     "metadata": {"service": "authentication", "year": 2026}},
+    {"id": "INC-198", "text": "Billing retried a charge twice.",
+     "metadata": {"service": "billing", "year": 2025}},
+])
+```
+
+## search
+
+| Option | Meaning |
+|---|---|
+| `collection`, `query` | Required |
+| `topK` / `top_k` | Most passages to return |
+| `contextBudget` / `context_budget` | Most tokens in `context`, at about 4 characters a token. Default 2000 |
+| `filters` | Only results whose metadata matches |
+| `mode` | `'hybrid'`, the default and the only value. For keywords only, see [Models](#models) |
+
+**Filters.** A value means *equals*, a list means *any of*, `{ gte, lte }` means a range. All fields must match.
+
+```ts
+const recent = await search({
+  collection: 'engineering',
+  query: 'expired tokens',
+  filters: { service: ['authentication', 'billing'], year: { gte: 2026 } },
+});
+console.log(recent.sources.map((s) => s.id));       // ['INC-204']
+```
+
+```python
+recent = zenith.search(
+    collection="engineering",
+    query="expired tokens",
+    filters={"service": ["authentication", "billing"], "year": {"gte": 2026}},
+)
+print([s["id"] for s in recent["sources"]])         # ['INC-204']
+```
+
+**What comes back** (Python uses `start_line` and `end_line`):
+
+```jsonc
+{
+  "context": "[1] export function refreshToken(...) { ... }\n\n[2] ...",
+  "sources": [
+    {
+      "n": 1,                 // the number in context
+      "id": "/repo/services/auth/token.js",
+      "file": "/repo/services/auth/token.js",   // null for documents you passed as text
+      "startLine": 1,         // null without a file
+      "endLine": 6,
+      "page": null,           // set for PDFs, which have pages instead of lines
+      "metadata": { "service": "authentication" }
+    }
+  ],
+  "tokens": 71,
+  "truncated": false          // true when something was left out to fit the budget
+}
+```
+
+At most one passage is taken from each file. Passages that score far below the best one are left out, so you
+may get fewer than `topK`. **A non-empty result does not prove the answer is in it.**
+
+## read
+
+| Option | Meaning |
+|---|---|
+| `file` or `id` | One of the two, as `sources` gave it |
+| `startLine`, `endLine` | 1-based, inclusive. Left out: the start and the end |
+| `page` | For a PDF |
+| `maxTokens` / `max_tokens` | Default 2000. The text is cut after a whole line |
+
+Returns `{ text, startLine, endLine, page, truncated }`. It reads what was indexed, not the file on disk. If
+`truncated`, ask again from `endLine + 1`.
+
+## remove
+
+By `path` (a file or folder, even one already deleted) or by `id`.
+
+```ts
+await remove({ collection: 'engineering', id: 'INC-198' });
+await remove({ collection: 'engineering', path: './services/billing' });
+```
+
+```python
+zenith.remove(collection="engineering", id="INC-198")
+zenith.remove(collection="engineering", path="./services/billing")
+```
+
+## Models
+
+| `embedder` | What reads your text | Needs |
+|---|---|---|
+| left out | gte-small, built into the library | Nothing |
+| `'ollama'` | `nomic-embed-text` on your Ollama | `ollama pull nomic-embed-text`, Ollama running on localhost |
+| `'keyword'` | No model: word matching only | Nothing |
+
+A collection remembers its model. Use the same setting every time, or index into a new collection name. Call
+`configure` before the other functions; `dir` is where collections are stored (default `~/.zenith/sdk`).
+
+```ts
+configure({ embedder: 'ollama' });
+await index({ collection: 'engineering-ollama', path: './docs' });
+console.log((await search({ collection: 'engineering-ollama', query: 'what to do when logins fail' })).context);
+```
+
+```python
+zenith.configure(embedder="ollama")
+zenith.index(collection="engineering-ollama", path="./docs")
+print(zenith.search(collection="engineering-ollama", query="what to do when logins fail")["context"])
+```
+
+## Errors
+
+Mistakes are reported, not ignored: a misspelled option, a collection that does not exist, a bad filter.
+
+| Error | When |
+|---|---|
+| `InvalidArgumentError` | A wrong option or value. (In Python a misspelled option name raises `TypeError`) |
+| `NotFoundError` | No such collection, document or path |
+| `LockedError` | Another process has this collection open |
+| `EmbedderMismatchError` | The collection was built with a different model |
+| `EmbeddingError` | Ollama did not answer. Nothing was stored by that call, except the files a folder run had already finished |
+
+```ts
+try {
+  await search({ collection: 'nothing-here', query: 'x' });
+} catch (e) {
+  if (e instanceof NotFoundError) console.log('index something first');
+  else throw e;
+}
+await close();
+```
+
+```python
+try:
+    zenith.search(collection="nothing-here", query="x")
+except zenith.NotFoundError:
+    print("index something first")
+zenith.close()
+```
+
+## Good to know
+
+- **One process per collection.** Two programs cannot have the same collection open at once. `close()` releases it.
+- **The first call is slow** (a second or two) while the model loads. Indexing a large folder takes minutes.
+- A `search` usually takes under a second or two on a laptop.
+- These collections are separate from the ones the MCP server (`zenith-mcp`) serves.
+- For one index file that you manage yourself, the lower-level `open()` / `db.add()` / `db.retrieve()` API is
+  still there: see [bindings/node](../bindings/node/README.md) and [bindings/python](../bindings/python/README.md).

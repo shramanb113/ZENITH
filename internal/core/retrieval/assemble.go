@@ -24,6 +24,8 @@ type Hit struct {
 type Budget struct {
 	MaxTokens int
 	Count     func(string) int
+	// MaxPassages caps how many hits are included; 0 is no limit.
+	MaxPassages int
 }
 
 // Citation ties a number in the context text back to its hit.
@@ -63,6 +65,9 @@ func Assemble(hits []Hit, b Budget) Context {
 	var sb strings.Builder
 	sepCost := count("\n\n")
 	for _, h := range hits {
+		if b.MaxPassages > 0 && len(out.Citations) == b.MaxPassages {
+			break
+		}
 		body := strings.TrimSpace(h.Text)
 		if body == "" {
 			continue

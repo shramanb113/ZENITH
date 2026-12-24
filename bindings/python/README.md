@@ -2,6 +2,8 @@
 
 Embedded hybrid search for Python. Keyword, typo-tolerant, phonetic and semantic search in one index, no server to run.
 
+**Most people want `index` and `search`** on named collections: see the [TypeScript and Python guide](../../reference/SDK.md). What follows is the lower-level API for one index file you manage yourself.
+
 ```python
 import zenith
 

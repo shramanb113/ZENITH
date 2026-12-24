@@ -1,6 +1,6 @@
 package main
 
-// Tool surface exposed to MCP clients: five small, well-documented tools
+// Tool surface exposed to MCP clients: small, well-documented tools
 // backed directly by internal/serve/collections.Manager (no HTTP hop — this
 // binary embeds the collection engine in-process, matching ZENITH's
 // "zero-infra" pitch: there is no separate `zenith serve` to run first).
@@ -17,7 +17,18 @@ import (
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
+// toolOptions is what the server was started with.
+type toolOptions struct {
+	// AllowDirs are the folders index_folder may read. With none the tool is
+	// not offered.
+	AllowDirs []string
+}
+
 func buildTools(mgr *collections.Manager) ([]toolDef, map[string]toolHandler) {
+	return buildToolsWith(mgr, toolOptions{})
+}
+
+func buildToolsWith(mgr *collections.Manager, o toolOptions) ([]toolDef, map[string]toolHandler) {
 	tools := []toolDef{
 		{
 			Name:        "list_collections",
@@ -126,6 +137,12 @@ func buildTools(mgr *collections.Manager) ([]toolDef, map[string]toolHandler) {
 		"delete_document":   handleDeleteDocument(mgr),
 		"get_document":      handleGetDocument(mgr),
 	}
+	tools = append(tools, readDocumentTool)
+	handlers["read_document"] = handleReadDocument(mgr)
+	if len(o.AllowDirs) > 0 {
+		tools = append(tools, indexFolderTool)
+		handlers["index_folder"] = handleIndexFolder(mgr, o.AllowDirs)
+	}
 	return tools, handlers
 }
 
@@ -186,7 +203,11 @@ func handleSearchCollection(mgr *collections.Manager) toolHandler {
 		var b strings.Builder
 		fmt.Fprintf(&b, "%d result(s):\n", len(results))
 		for i, r := range results {
-			fmt.Fprintf(&b, "%d. %s (relevance=%.2f, score=%.4f)\n", i+1, r.ID, r.Relevance, r.Score)
+			fmt.Fprintf(&b, "%d. %s (relevance=%.2f, score=%.4f)", i+1, r.ID, r.Relevance, r.Score)
+			if at := zenith.Location(r.Attrs); at != "" {
+				fmt.Fprintf(&b, " %s", at)
+			}
+			b.WriteByte('\n')
 		}
 		return b.String(), false
 	}
@@ -337,7 +358,10 @@ func handleRetrieve(mgr *collections.Manager) toolHandler {
 		b.WriteString(pc.Text)
 		b.WriteString("\n\nSources:\n")
 		for _, c := range pc.Citations {
-			src := c.Source
+			src := zenith.Location(c.Attrs)
+			if src == "" {
+				src = c.Source
+			}
 			if src == "" {
 				src = c.ID
 			}

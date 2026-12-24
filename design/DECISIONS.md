@@ -857,6 +857,16 @@ A chosen remote model is never replaced: a failed request is an error, not a qui
 
 ---
 
+## Phase 4: agents and the SDKs index folders and cite lines
+
+**Decided.** `zenith-mcp` reads only folders named with `--allow-dir`, and refuses any link below them. `index`, `search`, `read` and `remove` in Node and Python are written once, in Go. `read` answers from the index, not the disk. A passage cut to length is the exact stored text, and its line numbers are narrowed to it.
+
+**Why.** An agent could only paste text in, so it could not search a repository. Passages cut to length had lost their line breaks and cited more lines than they quoted.
+
+**Costs.** SDK collections and MCP collections are separate. Kept line breaks count against the token budget, and the effect on the retrieval scores is not measured. **Revisit** sharing collections after launch.
+
+---
+
 ## A note on how this was built
 
 Every component in ZENITH was written from scratch. The WAL, the skip-list, the SSTable compactor, the BK-tree, the FST dictionary, the RRF ranker, the ONNX tokenizer, the WordPiece implementation, the mean pooling step — all of it. Nothing was outsourced to an embedded key-value store or a vector database library.

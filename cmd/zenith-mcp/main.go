@@ -5,8 +5,9 @@
 //
 // It embeds internal/serve/collections.Manager directly: there is no separate
 // `zenith serve` process to run first and no network hop. Point an MCP
-// client at this binary and it gets six tools — list_collections,
-// search_collection, retrieve, upsert_document, delete_document, get_document —
+// client at this binary and it gets list_collections, search_collection,
+// retrieve, read_document, upsert_document, delete_document, get_document and,
+// with --allow-dir, index_folder —
 // backed by durable, on-disk collections under --collections-dir (default
 // ~/.zenith/mcp-collections). This is the "zero infra" version of the
 // collections API from CLAUDE.md's internal/serve/sidecar section: the same
@@ -66,7 +67,9 @@ func main() {
 		modelsDirFlag  string
 		maxCollections int
 		defaultMaxDocs int
+		allowDirs      dirList
 	)
+	flag.Var(&allowDirs, "allow-dir", "Folder the index_folder tool may read (repeatable; without it the tool is not offered)")
 	flag.StringVar(&collectionsDir, "collections-dir", defaultCollectionsDir(), "Root directory for persistent collections")
 	flag.StringVar(&embedderKind, "embedder", "auto", "auto|local (ONNX, falls back to deterministic if unavailable), ollama, api (OpenAI-compatible; key in ZENITH_EMBED_API_KEY), deterministic (hash-based, non-semantic), or bm25 (lexical only, no vectors)")
 	var remote embedding.RemoteConfig
@@ -107,7 +110,7 @@ func main() {
 
 	logger.Info("zenith-mcp ready", "collections_dir", collectionsDir, "embedder", embName)
 
-	tools, handlers := buildTools(mgr)
+	tools, handlers := buildToolsWith(mgr, toolOptions{AllowDirs: allowDirs})
 	srv := &server{name: serverName, version: serverVersion, tools: tools, handlers: handlers}
 
 	runErr := srv.run(ctx, os.Stdin, os.Stdout)

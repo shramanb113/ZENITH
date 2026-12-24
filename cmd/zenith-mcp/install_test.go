@@ -82,3 +82,56 @@ func TestInstall_UnknownClientIsRefused(t *testing.T) {
 		t.Fatal("want an error")
 	}
 }
+
+func TestInstall_WritesTheServerArguments(t *testing.T) {
+	want := []string{"--embedder", "ollama", "--allow-dir", `C:\my repos\a`}
+	home := t.TempDir()
+	env := installEnv{Cwd: t.TempDir(), Home: home, Exe: "zenith-mcp", Args: want}
+
+	p, err := install("claude-code", env, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := readJSON(t, p)["mcpServers"].(map[string]any)["zenith"].(map[string]any)
+	got, _ := z["args"].([]any)
+	if len(got) != len(want) || got[3] != want[3] {
+		t.Errorf("json args = %v", z["args"])
+	}
+
+	p, err = install("codex", env, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	if !strings.Contains(string(b), `args = ['--embedder', 'ollama', '--allow-dir', 'C:\my repos\a']`) {
+		t.Errorf("config.toml = %s", b)
+	}
+	// An existing codex entry is left alone, so new arguments cannot be
+	// silently dropped.
+	env.Args = []string{"--embedder", "bm25"}
+	if _, err := install("codex", env, true); err == nil {
+		t.Error("new arguments for an existing codex entry: want an error")
+	}
+	// An apostrophe cannot be written in a TOML literal string.
+	env = installEnv{Home: t.TempDir(), Exe: "zenith-mcp", Args: []string{"--allow-dir", "/home/o'neil"}}
+	p, err = install("codex", env, true)
+	if b, _ = os.ReadFile(p); err != nil || !strings.Contains(string(b), `"/home/o'neil"`) {
+		t.Errorf("apostrophe: %v %s", err, b)
+	}
+}
+
+func TestInstall_AgainKeepsTheServerArguments(t *testing.T) {
+	env := installEnv{Cwd: t.TempDir(), Exe: "zenith-mcp", Args: []string{"--embedder", "ollama"}}
+	if _, err := install("claude-code", env, false); err != nil {
+		t.Fatal(err)
+	}
+	env.Args = nil
+	p, err := install("claude-code", env, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := readJSON(t, p)["mcpServers"].(map[string]any)["zenith"].(map[string]any)
+	if got, _ := z["args"].([]any); len(got) != 2 {
+		t.Errorf("args = %v", z["args"])
+	}
+}

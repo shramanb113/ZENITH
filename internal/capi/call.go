@@ -3,6 +3,7 @@ package capi
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // Call is the single entry point behind the C ABI. method names the
@@ -35,6 +36,10 @@ func Call(method, argsJSON string) (reply string) {
 	attrs := string(a.Attrs)
 	if attrs == "null" {
 		attrs = ""
+	}
+
+	if strings.HasPrefix(method, "collection_") {
+		return reply2(callCollection(method, opts))
 	}
 
 	switch method {

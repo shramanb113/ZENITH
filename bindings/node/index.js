@@ -185,7 +185,93 @@ class Database {
 
 function open(file, options) { return new Database(file, options); }
 
+// ---- Named collections: index(), search(), read(), remove() ----
+
+let config = {};
+
+/** Refuses an option name that is not in names, so that a typo is not silently ignored. */
+function options(what, o, names) {
+  if (typeof o !== 'object' || o === null || Array.isArray(o)) throw new InvalidArgumentError(`${what}() takes one object`);
+  const out = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (!names.includes(k)) throw new InvalidArgumentError(`${what}(): unknown option "${k}"; it takes ${names.join(', ')}`);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+/** Where collections live and which model reads them: { dir, embedder: 'ollama' | 'keyword' }. */
+function configure(o = {}) {
+  config = options('configure', o, ['dir', 'embedder']);
+  if (config.dir !== undefined) config.dir = path.resolve(text('dir', config.dir));
+}
+
+const SNAKE = { topK: 'top_k', contextBudget: 'context_budget', startLine: 'start_line', endLine: 'end_line', maxTokens: 'max_tokens' };
+
+async function collectionCall(method, o) {
+  const args = { ...config };
+  for (const [k, v] of Object.entries(o)) args[SNAKE[k] || k] = v;
+  text('collection', args.collection);
+  return native.callAsync(method, { options: args });
+}
+
+async function index(o) {
+  const a = options('index', o, ['collection', 'path', 'documents', 'metadata']);
+  if (a.metadata !== undefined) a.metadata = attrs(a.metadata) || undefined;
+  if (a.documents !== undefined) {
+    a.documents = Array.from(a.documents, (d, i) => {
+      const doc = options(`index documents[${i}]`, d, ['id', 'text', 'metadata']);
+      const out = { id: text('id', doc.id), text: text('text', doc.text) };
+      const md = attrs(doc.metadata);
+      if (md) out.metadata = md;
+      return out;
+    });
+  }
+  return collectionCall('collection_index', a);
+}
+
+async function search(o) {
+  const a = options('search', o, ['collection', 'query', 'mode', 'topK', 'filters', 'contextBudget']);
+  text('query', a.query);
+  if (a.topK !== undefined) positiveInt('topK', a.topK);
+  if (a.contextBudget !== undefined) positiveInt('contextBudget', a.contextBudget);
+  const r = await collectionCall('collection_search', a);
+  r.sources = r.sources.map(({ start_line: startLine, end_line: endLine, ...s }) => ({ ...s, startLine, endLine }));
+  return r;
+}
+
+async function read(o) {
+  const { file, ...a } = options('read', o, ['collection', 'file', 'id', 'startLine', 'endLine', 'page', 'maxTokens']);
+  if ((file === undefined) === (a.id === undefined)) throw new InvalidArgumentError('read() needs file or id, not both');
+  if (file !== undefined) a.id = file;
+  const { start_line: startLine, end_line: endLine, ...span } = await collectionCall('collection_read', a);
+  return { ...span, startLine, endLine };
+}
+
+async function remove(o) {
+  return collectionCall('collection_remove', options('remove', o, ['collection', 'path', 'id']));
+}
+
+/** Close every collection opened by the functions above. */
+async function close() {
+  return native.callAsync('collection_close', {});
+}
+
+// Written one by one: `import { NotFoundError } from "zenith-search"` only finds
+// names that Node can read without running this file.
 module.exports = {
-  open, Database, libraryInfo: native.libraryInfo, ABI_VERSION: native.ABI_VERSION,
-  ...errors,
+  configure, index, search, read, remove, close, open, Database,
 };
+module.exports.libraryInfo = native.libraryInfo;
+module.exports.ABI_VERSION = native.ABI_VERSION;
+module.exports.ZenithError = errors.ZenithError;
+module.exports.InvalidArgumentError = errors.InvalidArgumentError;
+module.exports.NotFoundError = errors.NotFoundError;
+module.exports.ClosedError = errors.ClosedError;
+module.exports.LockedError = errors.LockedError;
+module.exports.SemanticUnavailableError = errors.SemanticUnavailableError;
+module.exports.EmbedderMismatchError = errors.EmbedderMismatchError;
+module.exports.IncompatibleVersionError = errors.IncompatibleVersionError;
+module.exports.IndexFullError = errors.IndexFullError;
+module.exports.EmbeddingError = errors.EmbeddingError;
+module.exports.LibraryError = errors.LibraryError;

@@ -15,6 +15,7 @@ type installEnv struct {
 	Cwd  string // project directory (project-scoped configs)
 	Home string // user's home directory (global configs)
 	Exe  string // command the agent should run
+	Args []string
 }
 
 var installClients = []string{"claude-code", "cursor", "codex"}
@@ -30,22 +31,22 @@ func install(client string, env installEnv, global bool) (string, error) {
 		if global {
 			p = filepath.Join(env.Home, ".claude.json")
 		}
-		return p, mergeMCPJSON(p, env.Exe)
+		return p, mergeMCPJSON(p, env.Exe, env.Args)
 	case "cursor":
 		base := env.Cwd
 		if global {
 			base = env.Home
 		}
 		p := filepath.Join(base, ".cursor", "mcp.json")
-		return p, mergeMCPJSON(p, env.Exe)
+		return p, mergeMCPJSON(p, env.Exe, env.Args)
 	case "codex":
 		p := filepath.Join(env.Home, ".codex", "config.toml")
-		return p, mergeCodexTOML(p, env.Exe)
+		return p, mergeCodexTOML(p, env.Exe, env.Args)
 	}
 	return "", fmt.Errorf("unknown client %q (choose one of: %s)", client, strings.Join(installClients, ", "))
 }
 
-func mergeMCPJSON(path, exe string) error {
+func mergeMCPJSON(path, exe string, args []string) error {
 	root := map[string]any{}
 	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) > 0 {
 		if err := json.Unmarshal(b, &root); err != nil {
@@ -58,7 +59,12 @@ func mergeMCPJSON(path, exe string) error {
 	if servers == nil {
 		servers = map[string]any{}
 	}
-	servers["zenith"] = map[string]any{"command": exe, "args": []string{}}
+	entry := map[string]any{"command": exe, "args": append([]string{}, args...)}
+	// Running install again with no flags keeps the ones already there.
+	if old, ok := servers["zenith"].(map[string]any); ok && len(args) == 0 && old["args"] != nil {
+		entry["args"] = old["args"]
+	}
+	servers["zenith"] = entry
 	root["mcpServers"] = servers
 	out, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
@@ -70,33 +76,84 @@ func mergeMCPJSON(path, exe string) error {
 	return os.WriteFile(path, append(out, '\n'), 0o644)
 }
 
-func mergeCodexTOML(path, exe string) error {
+func mergeCodexTOML(path, exe string, args []string) error {
 	existing := ""
 	if b, err := os.ReadFile(path); err == nil {
 		existing = string(b)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	quoted := make([]string, len(args))
+	for i, a := range args {
+		quoted[i] = tomlString(a)
+	}
+	argsLine := "args = [" + strings.Join(quoted, ", ") + "]"
 	if strings.Contains(existing, "[mcp_servers.zenith]") {
+		if len(args) > 0 && !strings.Contains(existing, argsLine) {
+			return fmt.Errorf("%s already has a zenith entry: set %s there yourself", path, argsLine)
+		}
 		return nil
 	}
 	if existing != "" && !strings.HasSuffix(existing, "\n") {
 		existing += "\n"
 	}
-	// A TOML literal string (single quotes) takes Windows backslashes as-is.
-	block := fmt.Sprintf("\n[mcp_servers.zenith]\ncommand = '%s'\nargs = []\n", exe)
+	block := "\n[mcp_servers.zenith]\ncommand = " + tomlString(exe) + "\n" + argsLine + "\n"
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(path, []byte(existing+block), 0o644)
 }
 
-// runInstall is `zenith-mcp install [--client NAME|all] [--global]`.
+// tomlString quotes s as a TOML literal string, which takes Windows
+// backslashes as they are, or as a basic string when s holds an apostrophe.
+func tomlString(s string) string {
+	if !strings.Contains(s, "'") {
+		return "'" + s + "'"
+	}
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// dirList collects a repeated folder flag as absolute paths.
+type dirList []string
+
+func (d *dirList) String() string { return strings.Join(*d, ", ") }
+
+func (d *dirList) Set(v string) error {
+	abs, err := filepath.Abs(v)
+	if err != nil {
+		return err
+	}
+	if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+		return fmt.Errorf("%s is not a folder", v)
+	}
+	*d = append(*d, abs)
+	return nil
+}
+
+// runInstall is `zenith-mcp install [--client NAME|all] [--global]
+// [--embedder NAME] [--allow-dir DIR]...`.
 func runInstall(args []string) int {
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
 	client := fs.String("client", "all", "claude-code, cursor, codex, or all")
 	global := fs.Bool("global", false, "write the user-wide config instead of this project's")
+	embedder := fs.String("embedder", "", "embedder the server should use: ollama, local or bm25 (default: the server's own default)")
+	var allow dirList
+	fs.Var(&allow, "allow-dir", "folder index_folder may read (repeatable)")
 	_ = fs.Parse(args)
+
+	var serverArgs []string
+	switch *embedder {
+	case "":
+	case "ollama", "local", "bm25":
+		serverArgs = append(serverArgs, "--embedder", *embedder)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown --embedder %q (ollama, local or bm25)\n", *embedder)
+		return 2
+	}
+	for _, d := range allow {
+		serverArgs = append(serverArgs, "--allow-dir", d)
+	}
 
 	exe, err := os.Executable()
 	if err != nil {
@@ -105,7 +162,7 @@ func runInstall(args []string) int {
 	}
 	cwd, _ := os.Getwd()
 	home, _ := os.UserHomeDir()
-	env := installEnv{Cwd: cwd, Home: home, Exe: exe}
+	env := installEnv{Cwd: cwd, Home: home, Exe: exe, Args: serverArgs}
 
 	targets := installClients
 	if *client != "all" {

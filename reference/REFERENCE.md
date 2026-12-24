@@ -980,12 +980,25 @@ go install github.com/shramanb113/ZENITH/cmd/zenith-mcp@latest
 zenith-mcp install            # registers ZENITH with Claude Code, Cursor and Codex
 ```
 
-`zenith-mcp install --client cursor --global` targets one client or the user-wide config. Your agent then has six tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `get_document`, `list_collections`. `delete_document` takes `collection` and `id`, deletes that one document, and reports an error if it does not exist. See [AGENTS.md](../AGENTS.md), the [Claude Code skill](../integrations/claude-code/skills/zenith/SKILL.md), the [Cursor rule](../integrations/cursor/zenith.mdc) and [llms.txt](../llms.txt).
+`zenith-mcp install --client cursor --global` targets one client or the user-wide config. Your agent then has `upsert_document`, `delete_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `read_document`, `get_document`, `list_collections` and, with `--allow-dir`, `index_folder`.
+
+| Flag (`zenith-mcp` and `zenith-mcp install`) | Meaning |
+|---|---|
+| `--allow-dir DIR` (repeatable) | Folders `index_folder` may read. Without it the tool is not offered. Links below a folder are refused |
+| `--embedder ollama\|local\|bm25` | Which model reads the text. Left out: the built-in model |
+
+- `index_folder(collection, path)` indexes the text files and PDFs under `path`; run again, it updates changed files and drops deleted ones. Hidden files, dependency folders and links are skipped.
+- `retrieve` and `search_collection` name each file passage as `path:first-last` or `path, page N`.
+- `read_document(collection, id, start_line?, end_line?, page?, max_tokens?)` reads from the index, so it matches what was cited.
+
+`delete_document` takes `collection` and `id`, deletes that one document, and reports an error if it does not exist. See [AGENTS.md](../AGENTS.md), the [Claude Code skill](../integrations/claude-code/skills/zenith/SKILL.md), the [Cursor rule](../integrations/cursor/zenith.mdc) and [llms.txt](../llms.txt).
 
 ## From any language
 
+TypeScript and Python have their own guide, with `index`, `search`, `read` and `remove`: [SDK.md](SDK.md).
+
 ```python
-import zenith            # pip install zenith-search
+import zenith            # built from bindings/python; not on PyPI yet
 with zenith.open("notes.zdb") as db:
     db.add("a", "Kubernetes operators guide", lang="en")
     print(db.retrieve("how do operators work?")["context"])

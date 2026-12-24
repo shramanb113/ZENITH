@@ -4,12 +4,12 @@
 
 ## Use it from an AI agent (MCP)
 - Install: `zenith-mcp install` registers ZENITH with Claude Code, Cursor and Codex in one step.
-- Tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve`, `get_document`, `list_collections`.
+- Tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve`, `read_document`, `get_document`, `list_collections`, and `index_folder` when installed with `--allow-dir <folder>`.
 - Prefer `retrieve` when you need text to answer from; cite its [n] numbers.
 
 ## Use it from code
 - Go: `go get github.com/shramanb113/ZENITH/pkg/zenith`
-- Python: `pip install zenith-search` (`zenith.open(path).add(...)`, `.search(...)`, `.retrieve(...)`)
+- TypeScript and Python: `index`, `search`, `read`, `remove` on named collections ([guide](reference/SDK.md)). Built from this repo; not on npm or PyPI yet.
 - Any language: build `libzenith` (C ABI, two functions: `zenith_call`, `zenith_free`) or call the HTTP API.
 
 ## Docs

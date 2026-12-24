@@ -68,6 +68,36 @@ export class Database {
 }
 
 export function open(file?: string | URL, options?: OpenOptions): Database;
+
+/** Where collections live (default ~/.zenith/sdk) and which model reads them (default: the bundled one). */
+export function configure(options?: { dir?: string; embedder?: 'ollama' | 'keyword' }): void;
+export type Metadata = Attrs;
+export interface IndexRequest {
+  collection: string;
+  /** A file or a folder. Give path or documents. */
+  path?: string;
+  documents?: Iterable<{ id: string; text: string; metadata?: Metadata }>;
+  metadata?: Metadata;
+}
+export interface IndexReport { added: number; updated: number; unchanged: number; removed: number; failed: string[] }
+export interface SearchRequest {
+  collection: string;
+  query: string;
+  mode?: 'hybrid';
+  /** Most passages returned. */
+  topK?: number;
+  /** A value means equals, a list any of, {gte, lte} a range. All must match. */
+  filters?: Record<string, string | number | boolean | Array<string | number | boolean> | { gte?: number; lte?: number }>;
+  /** Most tokens in context (default 2000). */
+  contextBudget?: number;
+}
+export interface Source { n: number; id: string; file: string | null; startLine: number | null; endLine: number | null; page: number | null; metadata: Metadata }
+export interface Evidence { context: string; sources: Source[]; tokens: number; truncated: boolean }
+export function index(request: IndexRequest): Promise<IndexReport>;
+export function search(request: SearchRequest): Promise<Evidence>;
+export function read(request: { collection: string; file?: string; id?: string; startLine?: number; endLine?: number; page?: number; maxTokens?: number }): Promise<{ text: string; startLine: number; endLine: number; page: number; truncated: boolean }>;
+export function remove(request: { collection: string; path?: string; id?: string }): Promise<boolean>;
+export function close(): Promise<boolean>;
 export function libraryInfo(): { abi: number; version: string };
 export const ABI_VERSION: number;
 

@@ -8,5 +8,6 @@ When the user asks you to remember something, find stored notes, or answer from 
 - Store: `upsert_document` with a stable id.
 - Remove: `delete_document` with that id.
 - Answer from stored text: `retrieve`, then cite the `[n]` numbers.
+- Index a folder: `index_folder`. Read more around a cited passage: `read_document`.
 - Find ids only: `search_collection`.
 - Filter with `attrs`, not by editing the query.

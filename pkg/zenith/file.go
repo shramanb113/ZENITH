@@ -24,6 +24,7 @@ type fileOptions struct {
 	attrs  Attrs
 	warn   func(error)
 	maxNew *int
+	stamp  string // set by AddDir
 }
 
 // FileID names the file inside the index. The default is its absolute path.
@@ -140,6 +141,9 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 			a[k] = v
 		}
 		a["source"] = o.source
+		if o.stamp != "" {
+			a[dirStamp] = o.stamp
+		}
 		ia, err := toIndexAttrs(a)
 		if err != nil {
 			return 0, fmt.Errorf("zenith: %w", err)

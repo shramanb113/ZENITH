@@ -35,6 +35,7 @@ __version__ = "0.1.0"
 ABI_VERSION = _native.ABI_VERSION
 
 __all__ = [
+    "configure", "index", "search", "read", "remove", "close",
     "open", "Database", "library_info", "ABI_VERSION", "__version__",
     "ZenithError", "InvalidArgumentError", "NotFoundError", "ClosedError", "LockedError",
     "SemanticUnavailableError", "EmbedderMismatchError", "IncompatibleVersionError",
@@ -257,6 +258,83 @@ class Database:
 
     def __repr__(self) -> str:
         return f"<zenith.Database {'closed' if self._h is None else 'open'}>"
+
+
+# ---- Named collections: index(), search(), read(), remove() ----
+
+_config: Dict[str, str] = {}
+
+
+def configure(dir: Any = None, embedder: Optional[str] = None) -> None:  # noqa: A002
+    """Where collections live (default ``~/.zenith/sdk``) and which model reads
+    them: ``"ollama"``, ``"keyword"`` or, left out, the bundled one."""
+    _config.clear()
+    if dir is not None:
+        _config["dir"] = os.path.abspath(os.path.expanduser(os.fspath(dir)))
+    if embedder is not None:
+        _config["embedder"] = _text("embedder", embedder)
+
+
+def _collection(method: str, collection: str, **args: Any) -> Any:
+    options = dict(_config, collection=_text("collection", collection))
+    options.update({k: v for k, v in args.items() if v is not None})
+    return _native.call(method, options=options)
+
+
+def index(*, collection: str, path: Any = None, documents: Optional[Iterable[Any]] = None,
+          metadata: Optional[dict] = None) -> Dict[str, Any]:
+    """Index a file, a folder, or ``documents=[{"id", "text", "metadata"}]``.
+
+    Running it again on a folder updates changed files and drops deleted ones.
+    Returns ``{"added", "updated", "unchanged", "removed", "failed"}``.
+    """
+    if documents is not None:
+        docs = []
+        for i, d in enumerate(documents):
+            if not isinstance(d, dict) or set(d) - {"id", "text", "metadata"}:
+                raise InvalidArgumentError(f"documents[{i}] must be a dict with id, text and optionally metadata")
+            docs.append({"id": _text("id", d.get("id")), "text": _text("text", d.get("text")),
+                         "metadata": _attrs(d.get("metadata") or {})})
+        documents = docs
+    return _collection("collection_index", collection,
+                       path=None if path is None else _text("path", os.fspath(path)),
+                       documents=documents, metadata=_attrs(metadata or {}))
+
+
+def search(*, collection: str, query: str, mode: Optional[str] = None, top_k: Optional[int] = None,
+           filters: Optional[dict] = None, context_budget: Optional[int] = None) -> Dict[str, Any]:
+    """Evidence for a question: ``{"context", "sources", "tokens", "truncated"}``.
+
+    Each source has ``n`` (its number in ``context``), ``id``, ``file``,
+    ``start_line``, ``end_line``, ``page`` and ``metadata``. In ``filters`` a
+    value means equals, a list any of, ``{"gte", "lte"}`` a range.
+    """
+    for name, value in (("top_k", top_k), ("context_budget", context_budget)):
+        if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
+            raise InvalidArgumentError(f"{name} must be a positive integer")
+    return _collection("collection_search", collection, query=_text("query", query), mode=mode,
+                       top_k=top_k, filters=filters, context_budget=context_budget)
+
+
+def read(*, collection: str, file: Optional[str] = None, id: Optional[str] = None,  # noqa: A002
+         start_line: Optional[int] = None, end_line: Optional[int] = None,
+         page: Optional[int] = None, max_tokens: Optional[int] = None) -> Dict[str, Any]:
+    """Read lines of an indexed file or document, by ``file`` or ``id``."""
+    if (file is None) == (id is None):
+        raise InvalidArgumentError("read() needs file or id, not both")
+    return _collection("collection_read", collection, id=_text("id", file if id is None else id),
+                       start_line=start_line, end_line=end_line, page=page, max_tokens=max_tokens)
+
+
+def remove(*, collection: str, path: Any = None, id: Optional[str] = None) -> None:  # noqa: A002
+    """Remove a document by ``id``, or a file or folder by ``path``."""
+    _collection("collection_remove", collection,
+                path=None if path is None else _text("path", os.fspath(path)), id=id)
+
+
+def close() -> None:
+    """Close every collection opened by the functions above."""
+    _native.call("collection_close")
 
 
 def open(path: Any = ":memory:", **options: Any) -> Database:  # noqa: A001

@@ -37,6 +37,9 @@ const (
 type RetrieveOptions struct {
 	// MaxTokens bounds the returned text. Default 2000.
 	MaxTokens int
+	// MaxPassages caps how many passages are returned. 0 means as many as fit
+	// in MaxTokens.
+	MaxPassages int
 	// CountTokens measures text in your model's tokens. Default: characters/4.
 	CountTokens func(string) int
 	// Candidates is how many search hits are considered before diversification
@@ -214,13 +217,21 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	if err != nil {
 		return PromptContext{}, err
 	}
+	whole := make(map[string]string, len(hits))
+	for _, h := range hits {
+		whole[h.ID] = h.Text
+	}
 	if hits, err = db.sentenceStep(ctx, query, hits, ro); err != nil {
 		return PromptContext{}, err
+	}
+	quoteExactly(hits, whole)
+	for i := range hits {
+		hits[i].Text = plainNewlines(hits[i].Text)
 	}
 	hits = retrieval.CapPerSource(hits, ro.MaxPerSource)
 	hits = retrieval.DropNearDuplicates(hits, ro.DuplicateThreshold, nil)
 	hits = retrieval.Diversify(hits, len(hits), ro.Diversity, nil)
-	return retrieval.Assemble(hits, retrieval.Budget{MaxTokens: ro.MaxTokens, Count: ro.CountTokens}), nil
+	return retrieval.Assemble(hits, retrieval.Budget{MaxTokens: ro.MaxTokens, Count: ro.CountTokens, MaxPassages: ro.MaxPassages}), nil
 }
 
 // Count returns how many documents are currently indexed.

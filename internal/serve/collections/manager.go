@@ -955,6 +955,39 @@ func (m *Manager) CloseAll() error {
 	return errors.Join(errs...)
 }
 
+// AddDir adds, updates and removes the files of a folder in collection id (see
+// zenith.DB.AddDir). Their passages count towards the document quota.
+func (m *Manager) AddDir(ctx context.Context, id, dir string) (zenith.DirReport, error) {
+	e, err := m.acquire(id)
+	if err != nil {
+		return zenith.DirReport{}, err
+	}
+	defer e.life.RUnlock()
+
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+
+	// Marked inexact until written again, as in AddFile.
+	oldCount := e.meta.DocCount
+	e.meta.Dirty = true
+	if err := writeMeta(e.dir, e.meta); err != nil {
+		e.meta.Dirty = false
+		return zenith.DirReport{}, err
+	}
+	before := e.db.Count()
+	rep, addErr := e.db.AddDir(ctx, dir, zenith.FileMaxNew(max(e.meta.MaxDocs-oldCount, 0)))
+	e.meta.DocCount = oldCount + e.db.Count() - before
+	e.meta.Dirty = false
+	if err := writeMeta(e.dir, e.meta); err != nil && addErr == nil {
+		return rep, err
+	}
+	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.meta.DocCount))
+	if errors.Is(addErr, zenith.ErrIndexFull) {
+		return rep, ErrQuota
+	}
+	return rep, addErr
+}
+
 // AddFile adds or replaces a file in collection id (see zenith.DB.AddFile).
 // Its passages count towards the collection's document quota; replacing a file
 // counts only the difference.

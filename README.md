@@ -70,20 +70,26 @@ for _, r := range results {
 
 ## From Python or Node
 
-```python
-import zenith
+One call to index, one to ask. TypeScript:
 
-with zenith.open("notes.zdb") as db:
-    db.add_file("handbook.pdf")                      # reads the PDF, keeps page numbers
-    db.add_many([("a", "Refunds are accepted within thirty days."),
-                 ("b", "Contact Smith in accounting about invoices.")])
-    for hit in db.search("what is the refund window?", min_relevance=0.5):
-        print(hit["relevance"], hit["attrs"].get("page"), hit["text"][:80])
-    ctx = db.retrieve("what is the refund window?", max_tokens=300)
-    print(ctx["context"])
+```ts
+import { index, search } from 'zenith-search';
+
+await index({ collection: 'engineering', path: './services' });
+
+const evidence = await search({
+  collection: 'engineering',
+  query: 'Why does token refresh intermittently return 401?',
+  topK: 10,
+  contextBudget: 4000,
+});
+evidence.context;   // numbered passages for a prompt
+evidence.sources;   // file, startLine and endLine of each
 ```
 
-Node has the same shape (`addFile`, `addMany`, `retrieve`, `search`). Both load the same native library, so behaviour is identical. They are built from this repo (`bindings/python`, `bindings/node`) and are not on PyPI or npm yet.
+Python is the same in snake_case: `zenith.index(...)`, `zenith.search(..., top_k=10, context_budget=4000)`.
+
+**[The full TypeScript and Python guide](reference/SDK.md)** covers filters, reading more of a result, removing, Ollama and errors. The packages are built from this repo and are not on PyPI or npm yet. The lower-level `open()` / `add()` / `retrieve()` API, for one index file you manage yourself, is still there.
 
 Any other language can load `libzenith`, which is two C functions: `zenith_call(method, json)` and `zenith_free(reply)`.
 
@@ -109,7 +115,13 @@ go install github.com/shramanb113/ZENITH/cmd/zenith-mcp@latest
 zenith-mcp install      # registers it with Claude Code, Cursor and Codex
 ```
 
-That gives an agent six tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve`, `get_document` and `list_collections`. See [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt).
+To let it index your code and documents, name the folders it may read, and optionally use Ollama:
+
+```bash
+zenith-mcp install --allow-dir ~/projects/myapp --embedder ollama
+```
+
+The agent gets `index_folder` (only with `--allow-dir`), `retrieve` (passages with file and lines), `read_document` (read more around them), `search_collection`, `upsert_document`, `get_document`, `delete_document` and `list_collections`. See [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt).
 
 ## Things worth knowing
 

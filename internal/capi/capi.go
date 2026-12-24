@@ -318,11 +318,16 @@ func AddFile(h int64, path, id, attrsJSON string) (int, error) {
 		opts = append(opts, zenith.FileID(id))
 	}
 	n, err := db.AddFile(context.Background(), path, opts...)
+	return n, fileError(path, err)
+}
+
+// fileError gives AddFile's errors the codes the bindings switch on.
+func fileError(path string, err error) error {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return 0, fmt.Errorf("%w: file %s", errNotFound, path)
+		return fmt.Errorf("%w: file %s", errNotFound, path)
 	case errors.Is(err, crawler.ErrNotIndexable), errors.Is(err, crawler.ErrUnsupported):
-		return 0, fmt.Errorf("%w: %v", errBadArg, err)
+		return fmt.Errorf("%w: %v", errBadArg, err)
 	}
-	return n, err
+	return err
 }
