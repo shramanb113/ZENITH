@@ -358,7 +358,7 @@ func (db *DB) add(ctx context.Context, id, text string, attrs index.Attrs) (err 
 	return db.commit(ctx, []index.BatchDoc{{ID: id, Text: text, Attrs: attrs}}, commitOptions{})
 }
 
-// AddBatch indexes all documents in docs in a single FST rebuild pass.
+// AddBatch indexes all documents in docs.
 // More efficient than calling Add in a loop for large inputs.
 // NOT atomic — if AddBatch returns an error, some documents may already
 // be indexed. Documents are processed in sorted ID order for deterministic results.
