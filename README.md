@@ -89,6 +89,8 @@ It runs several kinds of search on every query and blends the results.
 
 ## From Go
 
+`go get github.com/shramanb113/ZENITH/pkg/zenith` builds keyword-only, with `CGO_ENABLED=0`. The model files are not part of the Go module, so for the built-in model clone the repository, run `go run scripts/download_assets.go`, and point your `go.mod` at the clone with a `replace` directive.
+
 ```go
 db, err := zenith.Open("notes.db")
 if err != nil {

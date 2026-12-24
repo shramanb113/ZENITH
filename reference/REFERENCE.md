@@ -82,11 +82,15 @@ On Linux/macOS: `sudo apt install gcc` / `xcode-select --install`. If no C compi
 
 ### Install
 
+Download a prebuilt archive (below), or build from a clone, which needs Go and a C compiler:
+
 ```bash
-go install github.com/shramanb113/ZENITH/cmd/zenith@latest
+git clone https://github.com/shramanb113/ZENITH && cd ZENITH
+go run scripts/download_assets.go   # the model and ONNX Runtime
+CGO_ENABLED=1 go build ./cmd/zenith
 ```
 
-One command. No setup step. The embedding model is embedded in the binary — ZENITH is ready immediately.
+The model is then part of the binary. `go install` cannot build it, because the model files are not part of the Go module. Without a compiler, `CGO_ENABLED=0 go install github.com/shramanb113/ZENITH/cmd/zenith@latest` gives the keyword-only build.
 
 **Prebuilt binaries.** Each version tag publishes archives with checksums (built by `.github/workflows/release.yml`) so you need no Go toolchain and no C compiler:
 
@@ -174,7 +178,9 @@ This kills any running nerve process, removes `~/.zenith/nerve/`, and recovers t
 ### Install
 
 ```bash
-go get github.com/shramanb113/ZENITH/pkg/zenith
+CGO_ENABLED=0 go get github.com/shramanb113/ZENITH/pkg/zenith   # keyword only
+# With the built-in model: clone the repository, run `go run scripts/download_assets.go`,
+# and point your go.mod at the clone with a `replace` directive.
 ```
 
 ### Usage
@@ -976,9 +982,11 @@ Every component has a clear boundary and a reason to exist. See [design/DECISION
 ## For AI agents (Claude Code, Cursor, Codex)
 
 ```bash
-go install github.com/shramanb113/ZENITH/cmd/zenith-mcp@latest
+npm install -g @zenith-search/mcp
 zenith-mcp install            # registers ZENITH with Claude Code, Cursor and Codex
 ```
+
+Without npm, take a `zenith-mcp_...` archive from the [releases page](https://github.com/shramanb113/ZENITH/releases), or build from a clone as above with `./cmd/zenith-mcp`.
 
 `zenith-mcp install --client cursor --global` targets one client or the user-wide config. Your agent then has `upsert_document`, `delete_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `read_document`, `get_document`, `list_collections` and, with `--allow-dir`, `index_folder`.
 
