@@ -131,6 +131,12 @@ func (w *Watcher) indexDir(ctx context.Context, dir string, remember bool) error
 			slog.Warn("crawler: walk error", "path", path, "error", err)
 			return nil
 		}
+		if path != dir && Skipped(d.Name(), d.IsDir()) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if d.IsDir() {
 			if remember {
 				w.noteWalked(path) // before its entries are read
@@ -293,6 +299,10 @@ func (w *Watcher) SetAfterRemove(fn func(absPath string)) {
 func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 	path := event.Name
 	ext := strings.ToLower(filepath.Ext(path))
+
+	if event.Has(fsnotify.Create|fsnotify.Write) && w.skippedBelow(path) {
+		return
+	}
 
 	switch {
 	case event.Has(fsnotify.Create):

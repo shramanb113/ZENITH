@@ -28,10 +28,6 @@ type DirReport struct {
 // dirStamp is the passage attribute AddDir recognises its own files by.
 const dirStamp = "_filehash"
 
-// skippedDirs are folders of dependencies and build output. Folders and files
-// whose name starts with a dot are skipped too.
-var skippedDirs = map[string]bool{"node_modules": true, "vendor": true, "__pycache__": true, "venv": true}
-
 // AddDir adds every text file and PDF under dir with AddFile, each under its
 // absolute path. Running it again adds what is new, replaces what changed and
 // removes what was deleted. Hidden files and folders, dependency folders,
@@ -99,15 +95,15 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 			unread = append(unread, path)
 			return nil
 		}
-		hidden := path != root && strings.HasPrefix(d.Name(), ".")
+		skipped := path != root && crawler.Skipped(d.Name(), d.IsDir())
 		if d.IsDir() {
-			if hidden || (path != root && skippedDirs[d.Name()]) {
+			if skipped {
 				return fs.SkipDir
 			}
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(path))
-		if hidden || !d.Type().IsRegular() || !files.Supports(ext) || files.IsImageExt(ext) {
+		if skipped || !d.Type().IsRegular() || !files.Supports(ext) || files.IsImageExt(ext) {
 			return nil
 		}
 		seen[path] = true

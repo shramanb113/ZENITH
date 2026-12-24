@@ -432,6 +432,8 @@ zenith index --embedder ollama ~/Documents
 zenith index --db my-index.db ~/Projects
 ```
 
+`index` and `watch` leave out hidden files and folders (those starting with a dot, which often hold credentials) and `node_modules`, `vendor`, `venv` and `__pycache__`. The folder you name is read even if it is hidden. `.gitignore` is not read, and `dist` or `target` are indexed.
+
 **Flags:**
 ```
 --db           string   Index database file             (default: ~/.zenith/zenith.db)
