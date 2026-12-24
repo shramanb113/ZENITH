@@ -280,7 +280,7 @@ func (m *Manager) openOpts(id string) []zenith.Option {
 }
 
 // acquire returns e with e.life held for read, opening its db lazily if
-// necessary. The caller must call e.life.RUnlock() when done.
+// necessary. The caller must call m.release(e) when done.
 // layoutSample bounds the documents checked for an old layout on open.
 const layoutSample = 1000
 
@@ -359,6 +359,18 @@ func (m *Manager) lookup(id string) (*entry, error) {
 	return e, nil
 }
 
+// release ends a use of e. A collection in use cannot be closed, so the open
+// cap is applied again here.
+func (m *Manager) release(e *entry) {
+	e.life.RUnlock()
+	m.mu.Lock()
+	over := !m.closed && m.openLRU.Len() > m.cfg.MaxOpen
+	m.mu.Unlock()
+	if over {
+		go m.enforceMaxOpen()
+	}
+}
+
 func (e *entry) metaSnapshot() Meta {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
@@ -371,7 +383,7 @@ func (m *Manager) With(ctx context.Context, id string, fn func(db *zenith.DB) er
 	if err != nil {
 		return err
 	}
-	defer e.life.RUnlock()
+	defer m.release(e)
 	return fn(e.db)
 }
 
@@ -544,7 +556,7 @@ func (m *Manager) infoFromEntry(e *entry) Info {
 
 	e.life.RLock()
 	open := e.db != nil
-	e.life.RUnlock()
+	m.release(e)
 
 	m.mu.Lock()
 	lastUsed := e.lastUsed
@@ -564,7 +576,7 @@ func (m *Manager) Stat(id string) (Info, error) {
 		return Info{}, err
 	}
 	info := m.infoFromEntry(e)
-	e.life.RUnlock()
+	m.release(e)
 
 	info.DiskBytes = dirSize(e.dir)
 	info.WALBytes = walSize(e.dir)
@@ -609,7 +621,7 @@ func (m *Manager) RotateKey(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer e.life.RUnlock()
+	defer m.release(e)
 
 	plain, hash, err := newKey()
 	if err != nil {
@@ -635,7 +647,7 @@ func (m *Manager) CheckKey(id, presented string) bool {
 		return false
 	}
 	meta := e.metaSnapshot()
-	e.life.RUnlock()
+	m.release(e)
 	return keyMatches(presented, meta.KeySHA256)
 }
 
@@ -646,7 +658,7 @@ func (m *Manager) MaxBody(id string) (int64, error) {
 		return 0, err
 	}
 	meta := e.metaSnapshot()
-	e.life.RUnlock()
+	m.release(e)
 	return meta.MaxBodyBytes, nil
 }
 
@@ -657,7 +669,7 @@ func (m *Manager) Upsert(ctx context.Context, id string, docs map[string]string,
 	if err != nil {
 		return UpsertResult{}, err
 	}
-	defer e.life.RUnlock()
+	defer m.release(e)
 
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
@@ -706,7 +718,7 @@ func (m *Manager) DeleteDoc(ctx context.Context, id, docID string) error {
 	if err != nil {
 		return err
 	}
-	defer e.life.RUnlock()
+	defer m.release(e)
 
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
@@ -732,7 +744,7 @@ func (m *Manager) GetDoc(ctx context.Context, id, docID string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	defer e.life.RUnlock()
+	defer m.release(e)
 
 	text, found, err := e.db.Get(docID)
 	if err != nil {
@@ -754,7 +766,7 @@ func (m *Manager) GetDocAttrs(ctx context.Context, id, docID string) (zenith.Att
 	if err != nil {
 		return nil, err
 	}
-	defer e.life.RUnlock()
+	defer m.release(e)
 
 	_, found, err := e.db.Get(docID)
 	if err != nil {
@@ -836,14 +848,15 @@ func (m *Manager) evict(reason string, selector func() []*entry) {
 			e.db = nil
 			closed++
 		}
-		e.life.Unlock()
-
+		// Before the lock goes: a reopen after it would push a new element,
+		// and removing that one would leave an open collection uncounted.
 		m.mu.Lock()
 		if e.elem != nil {
 			m.openLRU.Remove(e.elem)
 			e.elem = nil
 		}
 		m.mu.Unlock()
+		e.life.Unlock()
 	}
 	if closed > 0 {
 		metrics.CollectionLifecycleTotal.WithLabelValues(reason).Add(float64(closed))
@@ -962,7 +975,7 @@ func (m *Manager) AddDir(ctx context.Context, id, dir string) (zenith.DirReport,
 	if err != nil {
 		return zenith.DirReport{}, err
 	}
-	defer e.life.RUnlock()
+	defer m.release(e)
 
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
@@ -996,7 +1009,7 @@ func (m *Manager) AddFile(ctx context.Context, id, path string, opts ...zenith.F
 	if err != nil {
 		return UpsertResult{}, err
 	}
-	defer e.life.RUnlock()
+	defer m.release(e)
 
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()

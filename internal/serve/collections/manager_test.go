@@ -607,3 +607,34 @@ func TestManager_ConcurrentDeleteVsUse(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+// A collection in use cannot be closed. The cap must be applied again when its
+// use ends, or the manager stays over it until another collection is opened.
+func TestManager_LRUCapAppliesAfterBusyVictim(t *testing.T) {
+	m, _ := newTestManager(t, func(c *Config) { c.MaxOpen = 1 })
+	ctx := context.Background()
+	if _, _, err := m.Create("c1", CreateOptions{}); err != nil {
+		t.Fatalf("Create c1: %v", err)
+	}
+	err := m.With(ctx, "c1", func(*zenith.DB) error {
+		if _, _, err := m.Create("c2", CreateOptions{}); err != nil {
+			return err
+		}
+		m.enforceMaxOpen() // finds c1, the least recently used, busy
+		time.Sleep(200 * time.Millisecond) // let Create's own pass run while c1 is busy
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("With c1: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, open := m.Counts(); open <= 1 {
+			return
+		} else if time.Now().After(deadline) {
+			t.Fatalf("open count never dropped to MaxOpen, still %d", open)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
