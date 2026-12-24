@@ -41,7 +41,16 @@ jobs:
         env: { CGO_ENABLED: "1" }
 
       - name: Build libzenith
-        run: go build -buildmode=c-shared -o ${{ runner.temp }}/${{ matrix.lib }} ./cmd/libzenith
+        shell: bash
+        run: |
+          # The library reports the version of the packages that ship it.
+          version=$(node -p "require('./bindings/node/package.json').version")
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match bindings/node version ${version}"; exit 1
+          fi
+          go build -buildmode=c-shared \
+            -ldflags "-X github.com/shramanb113/ZENITH/internal/capi.Version=${version}" \
+            -o "${{ runner.temp }}/${{ matrix.lib }}" ./cmd/libzenith
         # The wheel's platform tag promises this oldest macOS.
         env: { CGO_ENABLED: "1", MACOSX_DEPLOYMENT_TARGET: "${{ matrix.mactarget }}" }
 

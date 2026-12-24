@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/serve/collections"
@@ -146,8 +148,9 @@ func handleReadDocument(mgr *collections.Manager) toolHandler {
 		var span zenith.Span
 		var found bool
 		err := mgr.With(ctx, req.Collection, func(db *zenith.DB) error {
+			o := zenith.ReadOptions{StartLine: req.StartLine, EndLine: req.EndLine, Page: req.Page, MaxTokens: req.MaxTokens}
 			var err error
-			span, found, err = db.ReadRange(req.ID, zenith.ReadOptions{StartLine: req.StartLine, EndLine: req.EndLine, Page: req.Page, MaxTokens: req.MaxTokens})
+			req.ID, span, found, err = readCited(db, req.ID, o)
 			return err
 		})
 		if err != nil {
@@ -168,4 +171,33 @@ func handleReadDocument(mgr *collections.Manager) toolHandler {
 		}
 		return head + ":\n" + span.Text, false
 	}
+}
+
+// citedLines is the "path:42-47" form sources are cited in.
+var citedLines = regexp.MustCompile(`^(.+):(\d+)-(\d+)$`)
+
+// readCited reads id, which may also be written with forward slashes or as a
+// citation with its lines. An id stored under exactly that name wins, and so do
+// lines given in o. It returns the id that was read.
+func readCited(db *zenith.DB, id string, o zenith.ReadOptions) (string, zenith.Span, bool, error) {
+	read := func(id string, o zenith.ReadOptions) (string, zenith.Span, bool, error) {
+		span, found, err := db.ReadRange(id, o)
+		// filepath.FromSlash changes nothing outside Windows.
+		if native := filepath.FromSlash(id); err == nil && !found && native != id {
+			if span, found, err = db.ReadRange(native, o); found {
+				id = native
+			}
+		}
+		return id, span, found, err
+	}
+	at, span, found, err := read(id, o)
+	m := citedLines.FindStringSubmatch(id)
+	if err != nil || found || m == nil {
+		return at, span, found, err
+	}
+	if o.StartLine == 0 && o.EndLine == 0 {
+		o.StartLine, _ = strconv.Atoi(m[2])
+		o.EndLine, _ = strconv.Atoi(m[3])
+	}
+	return read(m[1], o)
 }

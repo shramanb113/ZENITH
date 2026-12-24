@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/shramanb113/ZENITH/internal/core/chunkid"
 	"github.com/shramanb113/ZENITH/internal/serve/collections"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
@@ -147,7 +148,7 @@ func buildToolsWith(mgr *collections.Manager, o toolOptions) ([]toolDef, map[str
 }
 
 func handleListCollections(mgr *collections.Manager) toolHandler {
-	return func(_ context.Context, _ json.RawMessage) (string, bool) {
+	return func(ctx context.Context, _ json.RawMessage) (string, bool) {
 		list := mgr.List()
 		if len(list) == 0 {
 			return "No collections exist yet. upsert_document creates one automatically on first use.", false
@@ -157,10 +158,37 @@ func handleListCollections(mgr *collections.Manager) toolHandler {
 		fmt.Fprintf(&b, "%d collection(s):\n", len(list))
 		for _, c := range list {
 			fmt.Fprintf(&b, "- %s: %d document(s), embedder=%s, created=%s\n",
-				c.ID, c.DocCount, c.Embedder, c.CreatedAt.Format("2006-01-02T15:04:05Z07:00"))
+				c.ID, documentCount(ctx, mgr, c), c.Embedder, c.CreatedAt.Format("2006-01-02T15:04:05Z07:00"))
 		}
 		return b.String(), false
 	}
+}
+
+// documentCount counts a file added in passages once. The collection's own
+// DocCount counts every passage, which is what its quota is measured in; it is
+// reported if the collection cannot be opened.
+func documentCount(ctx context.Context, mgr *collections.Manager, c collections.Info) int {
+	n := c.DocCount
+	_ = mgr.With(ctx, c.ID, func(db *zenith.DB) error {
+		files := map[string]bool{}
+		plain := 0
+		for _, id := range db.IDs("") {
+			if ref, ok := chunkid.Parse(id); ok {
+				attrs, err := db.GetAttrs(id)
+				if err != nil {
+					return err
+				}
+				if zenith.FileOf(attrs) != "" {
+					files[ref.Doc] = true
+					continue
+				}
+			}
+			plain++
+		}
+		n = plain + len(files)
+		return nil
+	})
+	return n
 }
 
 func handleSearchCollection(mgr *collections.Manager) toolHandler {
