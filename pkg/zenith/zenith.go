@@ -703,7 +703,8 @@ func (db *DB) Get(id string) (text string, found bool, err error) {
 	return db.joinParts(id)
 }
 
-// Delete removes a document from the index. Idempotent — deleting a
+// Delete removes a document from the index, including the passages AddFile cut
+// from the file of that id. Idempotent — deleting a
 // non-existent id returns nil.
 func (db *DB) Delete(ctx context.Context, id string) (err error) {
 	if db == nil {
@@ -732,11 +733,7 @@ func (db *DB) Delete(ctx context.Context, id string) (err error) {
 		return ErrReadOnly
 	}
 
-	ids := db.storedIDs(id)
-	if len(ids) == 0 {
-		ids = []string{id}
-	}
-	return db.removeLocked(ctx, ids)
+	return db.removeLocked(ctx, db.deletionIDs(id))
 }
 
 // WAL Put-record Value tags. walValueHasVector (1) is the P0-4 layout

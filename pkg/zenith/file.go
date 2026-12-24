@@ -214,6 +214,18 @@ func (db *DB) RemoveFile(ctx context.Context, id string) (n int, err error) {
 	return len(documentIDs(stored, "")), nil
 }
 
+// deletionIDs lists what deleting the document id removes: what is stored under
+// it, the passages AddFile cut from a file of that id, or else id itself.
+// Caller holds db.mu exclusively.
+func (db *DB) deletionIDs(id string) []string {
+	ids := append(db.staleLocked(id, id, nil), db.storedIDs(id)...)
+	if len(ids) == 0 {
+		return []string{id}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
 // dropFile removes what AddFile stored for a file that no longer holds anything.
 func (db *DB) dropFile(ctx context.Context, id, source string) error {
 	db.mu.Lock()
