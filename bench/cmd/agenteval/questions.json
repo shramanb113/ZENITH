@@ -1,0 +1,491 @@
+{
+ "commit": "da16a71",
+ "questions": [
+  {
+   "id": "q01",
+   "kind": "code",
+   "question": "In rank fusion of the keyword and meaning result lists, what is the default value of the k constant, and what was it tuned on?",
+   "answer": "k = 20, tuned on MS MARCO dev (6,980 ground truths / 300 queries).",
+   "evidence": [
+    {
+     "file": "internal/core/config/config.go",
+     "start": 92,
+     "end": 98,
+     "contains": "RRFConstant and VectorWeight were tuned"
+    },
+    {
+     "file": "internal/core/config/config.go",
+     "start": 98,
+     "end": 98,
+     "contains": "RRFConstant:    20.0"
+    }
+   ]
+  },
+  {
+   "id": "q02",
+   "kind": "code",
+   "question": "How much more does the meaning-based list count than the keyword list by default, and does that change for a longer query?",
+   "answer": "Weight 2.0 by default (keyword list 1.0); raised to 8 for queries of three or more words.",
+   "evidence": [
+    {
+     "file": "internal/core/config/config.go",
+     "start": 100,
+     "end": 100,
+     "contains": "VectorWeight:   2.0"
+    },
+    {
+     "file": "pkg/zenith/relevance.go",
+     "start": 314,
+     "end": 319,
+     "contains": "const questionVectorWeight = 8"
+    }
+   ]
+  },
+  {
+   "id": "q03",
+   "kind": "code",
+   "question": "From how many documents does search stop scanning every vector and use an approximate graph index by default?",
+   "answer": "20,000 documents.",
+   "evidence": [
+    {
+     "file": "internal/core/index/ann_glue.go",
+     "start": 14,
+     "end": 14,
+     "contains": "defaultANNMinDocs = 20_000"
+    }
+   ]
+  },
+  {
+   "id": "q04",
+   "kind": "code",
+   "question": "When the approximate vector graph is used, how many neighbours does it return to fusion and how wide is its candidate list?",
+   "answer": "It returns 300 (annK) with a candidate width of 400 (annEF).",
+   "evidence": [
+    {
+     "file": "internal/core/index/ann_glue.go",
+     "start": 34,
+     "end": 36,
+     "contains": "annK = 300"
+    }
+   ]
+  },
+  {
+   "id": "q05",
+   "kind": "code",
+   "question": "A search computes the query's embedding while keyword matching runs. What happens if the embedding takes very long?",
+   "answer": "After 100 ms (embedHoldMax) the search releases the read lock, waits for the embedding, and redoes the keyword phase.",
+   "evidence": [
+    {
+     "file": "internal/core/index/search.go",
+     "start": 34,
+     "end": 34,
+     "contains": "const embedHoldMax = 100 * time.Millisecond"
+    }
+   ]
+  },
+  {
+   "id": "q06",
+   "kind": "code",
+   "question": "How large may the library's write-ahead log grow before it is checkpointed automatically?",
+   "answer": "64 MiB.",
+   "evidence": [
+    {
+     "file": "pkg/zenith/zenith.go",
+     "start": 822,
+     "end": 822,
+     "contains": "var defaultWALCheckpointThreshold"
+    }
+   ]
+  },
+  {
+   "id": "q07",
+   "kind": "code",
+   "question": "What limits are placed on how deeply a search filter may be nested and how many nodes it may have?",
+   "answer": "Depth at most 16 and at most 512 nodes.",
+   "evidence": [
+    {
+     "file": "internal/core/index/filterspec.go",
+     "start": 87,
+     "end": 88,
+     "contains": "MaxFilterDepth = 16"
+    }
+   ]
+  },
+  {
+   "id": "q08",
+   "kind": "code",
+   "question": "For a range condition on a metadata field, when does the attribute index give up and leave the work to a full predicate scan?",
+   "answer": "When the field has more than 8,192 distinct values (rangeScanMax).",
+   "evidence": [
+    {
+     "file": "internal/core/index/attrindex.go",
+     "start": 120,
+     "end": 120,
+     "contains": "const rangeScanMax = 8192"
+    },
+    {
+     "file": "internal/core/index/attrindex.go",
+     "start": 138,
+     "end": 140,
+     "contains": "if len(m) > rangeScanMax"
+    }
+   ]
+  },
+  {
+   "id": "q09",
+   "kind": "code",
+   "question": "The server's document journal has three tagged value formats. What does the newest one add?",
+   "answer": "Sentence-group vectors (with a grouping version and count, float16) in front of the earlier value.",
+   "evidence": [
+    {
+     "file": "internal/core/index/journal.go",
+     "start": 24,
+     "end": 29,
+     "contains": "v3 puts sentence-group vectors"
+    }
+   ]
+  },
+  {
+   "id": "q10",
+   "kind": "code",
+   "question": "While watching a folder, a saved file briefly reads as empty. How long does the watcher wait before treating it as really emptied?",
+   "answer": "250 ms.",
+   "evidence": [
+    {
+     "file": "internal/ingest/crawler/seen.go",
+     "start": 18,
+     "end": 18,
+     "contains": "const emptySettle"
+    }
+   ]
+  },
+  {
+   "id": "q11",
+   "kind": "code",
+   "question": "On Windows, what does the folder watcher do when a newly moved-in file is still held open by another process, and for how long?",
+   "answer": "It retries opening it with growing delays while the error is a sharing violation, for up to 1 second.",
+   "evidence": [
+    {
+     "file": "internal/ingest/crawler/busy.go",
+     "start": 15,
+     "end": 15,
+     "contains": "const busyWait = time.Second"
+    },
+    {
+     "file": "internal/ingest/crawler/busy.go",
+     "start": 19,
+     "end": 33,
+     "contains": "func awaitUnlocked"
+    },
+    {
+     "file": "internal/ingest/crawler/busy_windows.go",
+     "start": 9,
+     "end": 9,
+     "contains": "ERROR_SHARING_VIOLATION"
+    }
+   ]
+  },
+  {
+   "id": "q12",
+   "kind": "code",
+   "question": "Which folders does adding a whole directory through the library skip?",
+   "answer": "Hidden (dot) files and folders, and node_modules, vendor, __pycache__ and venv (symbolic links and images are skipped too).",
+   "evidence": [
+    {
+     "file": "pkg/zenith/dir.go",
+     "start": 33,
+     "end": 33,
+     "contains": "var skippedDirs"
+    },
+    {
+     "file": "pkg/zenith/dir.go",
+     "start": 102,
+     "end": 107,
+     "contains": "hidden := path != root"
+    }
+   ]
+  },
+  {
+   "id": "q13",
+   "kind": "code",
+   "question": "If I choose the Ollama embedding option and give no URL or model, what is used?",
+   "answer": "http://localhost:11434 and nomic-embed-text.",
+   "evidence": [
+    {
+     "file": "internal/ai/embedding/remote.go",
+     "start": 41,
+     "end": 42,
+     "contains": "defaultOllamaURL   = "
+    }
+   ]
+  },
+  {
+   "id": "q14",
+   "kind": "code",
+   "question": "Which embedding model is compiled into the program by default, and how many dimensions do its vectors have?",
+   "answer": "gte-small, 384 dimensions.",
+   "evidence": [
+    {
+     "file": "internal/ai/modelspec/spec.go",
+     "start": 211,
+     "end": 211,
+     "contains": "const DefaultID = \"gte-small\""
+    },
+    {
+     "file": "internal/ai/modelspec/spec.go",
+     "start": 94,
+     "end": 96,
+     "contains": "ID:          \"gte-small\""
+    }
+   ]
+  },
+  {
+   "id": "q15",
+   "kind": "code",
+   "question": "If reranking is switched on without naming a model, which cross-encoder is used?",
+   "answer": "ms-marco-MiniLM-L-6-v2.",
+   "evidence": [
+    {
+     "file": "internal/ai/modelspec/spec.go",
+     "start": 272,
+     "end": 272,
+     "contains": "const DefaultRerankerID"
+    }
+   ]
+  },
+  {
+   "id": "q16",
+   "kind": "code",
+   "question": "When asking the library for prompt context without options, what token budget applies and how many search hits are considered first?",
+   "answer": "2,000 tokens, and 30 candidates.",
+   "evidence": [
+    {
+     "file": "pkg/zenith/retrieve.go",
+     "start": 38,
+     "end": 39,
+     "contains": "// MaxTokens bounds the returned text. Default 2000."
+    },
+    {
+     "file": "pkg/zenith/retrieve.go",
+     "start": 45,
+     "end": 47,
+     "contains": "// Candidates is how many search hits"
+    }
+   ]
+  },
+  {
+   "id": "q17",
+   "kind": "code",
+   "question": "By default, how many passages from the same document can appear in retrieved context?",
+   "answer": "1.",
+   "evidence": [
+    {
+     "file": "pkg/zenith/retrieve.go",
+     "start": 27,
+     "end": 27,
+     "contains": "defaultMaxPerSource  = 1"
+    }
+   ]
+  },
+  {
+   "id": "q18",
+   "kind": "code",
+   "question": "Under the default settings of context retrieval, when are weak passages dropped relative to the best one, and when is nothing returned at all?",
+   "answer": "A passage is kept if its relevance is at least 0.3 of the best; nothing is returned if the best is below 0.05. (The relative floor applies only when the best is at least 0.3, FloorFrom.)",
+   "evidence": [
+    {
+     "file": "pkg/zenith/retrieve.go",
+     "start": 29,
+     "end": 31,
+     "contains": "defaultRelativeFloor = 0.3"
+    }
+   ]
+  },
+  {
+   "id": "q19",
+   "kind": "code",
+   "question": "Long documents are cut into parts before embedding. How large are the parts, in tokens, and does it depend on the model?",
+   "answer": "Up to 400 tokens; 200 for a model that reads fewer (short window). Never more than the model reads.",
+   "evidence": [
+    {
+     "file": "pkg/zenith/chunking.go",
+     "start": 27,
+     "end": 28,
+     "contains": "wideChunkTokens    = 400"
+    },
+    {
+     "file": "pkg/zenith/chunking.go",
+     "start": 41,
+     "end": 41,
+     "contains": "MaxTokens int  // tokens per part"
+    }
+   ]
+  },
+  {
+   "id": "q20",
+   "kind": "code",
+   "question": "The MCP server can embed through an OpenAI-compatible API. Where does it read the API key from?",
+   "answer": "The ZENITH_EMBED_API_KEY environment variable.",
+   "evidence": [
+    {
+     "file": "cmd/zenith-mcp/main.go",
+     "start": 149,
+     "end": 149,
+     "contains": "remote.APIKey = os.Getenv(\"ZENITH_EMBED_API_KEY\")"
+    }
+   ]
+  },
+  {
+   "id": "q21",
+   "kind": "code",
+   "question": "Under what condition does the MCP server offer the tool that indexes a folder from disk?",
+   "answer": "Only when started with -allow-dir (at least one allowed folder).",
+   "evidence": [
+    {
+     "file": "cmd/zenith-mcp/main.go",
+     "start": 78,
+     "end": 78,
+     "contains": "flag.Var(&allowDirs, \"allow-dir\""
+    }
+   ]
+  },
+  {
+   "id": "q22",
+   "kind": "code",
+   "question": "What text is put in front of queries and of documents when embedding with the default Ollama model?",
+   "answer": "\"search_query: \" for queries and \"search_document: \" for documents.",
+   "evidence": [
+    {
+     "file": "internal/ai/embedding/remote.go",
+     "start": 92,
+     "end": 93,
+     "contains": "return \"search_query: \", \"search_document: \""
+    }
+   ]
+  },
+  {
+   "id": "q23",
+   "kind": "code",
+   "question": "How does the on-disk approximate-nearest-neighbour sidecar file identify itself, and is it trusted as the source of truth?",
+   "answer": "Magic \"ZANN\" (with version, parameters, embedder identity, CRC). It is only a hint: ignored or repaired if it does not match the documents.",
+   "evidence": [
+    {
+     "file": "internal/core/ann/persist.go",
+     "start": 31,
+     "end": 31,
+     "contains": "fileMagic   = \"ZANN\""
+    },
+    {
+     "file": "CLAUDE.md",
+     "start": 165,
+     "end": 165,
+     "contains": "**ANN sidecar**"
+    }
+   ]
+  },
+  {
+   "id": "q24",
+   "kind": "code",
+   "question": "What identifier does the system give to the second image found on page 3 of a document called manual?",
+   "answer": "manual#p3#img2",
+   "evidence": [
+    {
+     "file": "internal/core/chunkid/chunkid.go",
+     "start": 30,
+     "end": 30,
+     "contains": "return fmt.Sprintf(\"%s#p%d#img%d\""
+    }
+   ]
+  },
+  {
+   "id": "q25",
+   "kind": "code",
+   "question": "Writes to the document journal and to the persistent embedding cache use different disk-sync behaviour. What is the difference and why?",
+   "answer": "The journal syncs every write (pebble.Sync) because it is the record of the data; the cache uses pebble.NoSync since a lost entry only costs a re-embed.",
+   "evidence": [
+    {
+     "file": "internal/store/storage/storage_engine.go",
+     "start": 134,
+     "end": 152,
+     "contains": "// Put durably records key"
+    },
+    {
+     "file": "internal/store/storage/storage_engine.go",
+     "start": 348,
+     "end": 352,
+     "contains": "// PutEmbedding stores vec under key"
+    }
+   ]
+  },
+  {
+   "id": "q26",
+   "kind": "docs",
+   "question": "Why was the separate Python process for machine learning removed?",
+   "answer": "It required Python and large packages (slow setup), meant two processes that both had to stay up, added IPC latency per embedding, and contradicted the single-binary promise.",
+   "evidence": [
+    {
+     "file": "design/DECISIONS.md",
+     "start": 76,
+     "end": 90,
+     "contains": "## The Python sidecar that had to go"
+    }
+   ]
+  },
+  {
+   "id": "q27",
+   "kind": "docs",
+   "question": "Two builds of an index over the same data once ranked some queries differently. What was the cause and the fix?",
+   "answer": "AddBatch embedded in random map order and the int8 model's output depends on batch mates; the batch is now sorted by id.",
+   "evidence": [
+    {
+     "file": "design/EVAL.md",
+     "start": 75,
+     "end": 80,
+     "contains": "## Reproducibility"
+    }
+   ]
+  },
+  {
+   "id": "q28",
+   "kind": "docs",
+   "question": "When the weight of the meaning list for questions was chosen, what was the selection rule and what caution is noted about it?",
+   "answer": "Smallest worst-case loss against the best value on any set; 8 was first chosen on the book sets so they favour it, and public sets prefer 2 on recall.",
+   "evidence": [
+    {
+     "file": "design/EVAL.md",
+     "start": 112,
+     "end": 119,
+     "contains": "**Kept: 8.**"
+    }
+   ]
+  },
+  {
+   "id": "q29",
+   "kind": "docs",
+   "question": "On the planted long-fact questions, how much did storing sentence-group vectors help with each of the two embedders?",
+   "answer": "Ollama nomic-embed-text 6 -> 26 of 27; bundled gte-small 8 -> 26 of 27.",
+   "evidence": [
+    {
+     "file": "design/EVAL.md",
+     "start": 251,
+     "end": 252,
+     "contains": "| Ollama `nomic-embed-text` | .722 -> .736"
+    }
+   ]
+  },
+  {
+   "id": "q30",
+   "kind": "docs",
+   "question": "Which files should I copy together to move an index to another machine?",
+   "answer": "The index file plus its siblings: the .wal, the segment files and the fuzzy dictionary (and other sidecars).",
+   "evidence": [
+    {
+     "file": "README.md",
+     "start": 135,
+     "end": 135,
+     "contains": "**One file, no daemon.**"
+    }
+   ]
+  }
+ ]
+}
