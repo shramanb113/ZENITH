@@ -317,6 +317,10 @@ func (m *Manager) acquire(id string) (*entry, error) {
 		e.life.RUnlock()
 
 		e.life.Lock()
+		if m.isClosed() { // closed while this call waited its turn
+			e.life.Unlock()
+			return nil, ErrShuttingDown
+		}
 		if !e.deleted && e.db == nil {
 			if m.cfg.Shared && !e.reload() {
 				e.life.Unlock()
@@ -487,6 +491,12 @@ func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
 
 	e := &entry{id: id, dir: dir, db: db, meta: meta, lastUsed: now}
 	m.mu.Lock()
+	if m.closed { // CloseAll ran meanwhile and will not see this one
+		m.mu.Unlock()
+		_ = db.Close()
+		os.RemoveAll(dir)
+		return Info{}, "", ErrShuttingDown
+	}
 	e.elem = m.openLRU.PushFront(e)
 	m.entries[id] = e
 	m.mu.Unlock()
@@ -967,6 +977,12 @@ func (m *Manager) Counts() (total, open int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.entries), m.openLRU.Len()
+}
+
+func (m *Manager) isClosed() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.closed
 }
 
 // CloseAll closes every open collection and releases the root registration.
