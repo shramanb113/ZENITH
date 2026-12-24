@@ -148,7 +148,7 @@ func TestMSMARCORecallDiag(t *testing.T) {
 
 			eng.inverted.RLock()
 			eng.phonetics.RLock()
-			kwScores := eng.lexicalPass(plainTerms(raw), eng.config.PhoneticWeight)
+			kwScores, _ := eng.lexicalPass(context.Background(), plainTerms(raw), eng.config.PhoneticWeight)
 			eng.phonetics.RUnlock()
 			eng.inverted.RUnlock()
 

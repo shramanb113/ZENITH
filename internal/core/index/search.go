@@ -33,6 +33,21 @@ func (e *Engine) SearchWithFilter(ctx context.Context, query string, pred Predic
 // slow embedder (a network call) must never be waited for with the lock held.
 const embedHoldMax = 100 * time.Millisecond
 
+// Query limits. Lexical matching costs grow with the number of words and, for
+// typo matching, with the square of a word's length.
+const (
+	// MaxQueryBytes is the longest query any search accepts.
+	MaxQueryBytes = 32 << 10
+	// maxQueryTerms bounds the terms matched lexically; later ones still count
+	// towards the query's embedding.
+	maxQueryTerms = 512
+	// maxFuzzyRunes is the longest word that is typo-matched.
+	maxFuzzyRunes = 64
+)
+
+// ErrQueryTooLong is returned for a query over MaxQueryBytes.
+var ErrQueryTooLong = fmt.Errorf("index: query is longer than %d bytes", MaxQueryBytes)
+
 type queryEmbedding struct {
 	vec []float32
 	err error
@@ -64,6 +79,9 @@ func (e *Engine) lexicalPhase(ctx context.Context, query string, f *Filter, phon
 		if qt.Weight <= 0 {
 			continue
 		}
+		if len(terms) == maxQueryTerms {
+			break
+		}
 		terms = append(terms, qt)
 		rawTokens = append(rawTokens, t.Term)
 	}
@@ -78,9 +96,12 @@ func (e *Engine) lexicalPhase(ctx context.Context, query string, f *Filter, phon
 
 	e.inverted.RLock()
 	e.phonetics.RLock()
-	keywordScores = e.lexicalPass(terms, phoneticWeight)
+	keywordScores, err = e.lexicalPass(ctx, terms, phoneticWeight)
 	e.phonetics.RUnlock()
 	e.inverted.RUnlock()
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	e.filterCandidates(f.pred(), keywordScores)
 
 	// BM25 over the literal query terms is needed by every fusion below and by
@@ -213,6 +234,9 @@ func (e *Engine) SearchFiltered(ctx context.Context, query string, f *Filter) ([
 func (e *Engine) SearchFilteredWeighted(ctx context.Context, query string, f *Filter, w Weights) ([]SearchResponse, error) {
 	if err := w.Validate(); err != nil {
 		return nil, err
+	}
+	if len(query) > MaxQueryBytes {
+		return nil, ErrQueryTooLong
 	}
 	if w.Group == nil {
 		w.GroupTag, w.GroupAgg = "", AggMax
@@ -483,11 +507,14 @@ func (e *Engine) expandTokens(rawTokens []string) []string {
 // lexicalPass scores candidate documents by edge-n-gram coverage, phonetic
 // code and fuzzy (edit-distance) matches of the query tokens. Posting lists
 // are read from the delta and every segment (see eachFragDoc).
-func (e *Engine) lexicalPass(queryTerms []ranking.WeightedTerm, phoneticWeight float64) map[uint64]float64 {
+func (e *Engine) lexicalPass(ctx context.Context, queryTerms []ranking.WeightedTerm, phoneticWeight float64) (map[uint64]float64, error) {
 	keywordScores := make(map[uint64]float64)
 	cap := e.prefixCap()
 
 	for _, qt := range queryTerms {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		token := qt.Term
 		Q := len(token)
 
@@ -527,7 +554,7 @@ func (e *Engine) lexicalPass(queryTerms []ranking.WeightedTerm, phoneticWeight f
 			}
 		}
 	}
-	return keywordScores
+	return keywordScores, nil
 }
 
 // fuzzyMatches returns vocabulary terms within FuzzyMaxDist edits of token.
@@ -536,7 +563,7 @@ func (e *Engine) lexicalPass(queryTerms []ranking.WeightedTerm, phoneticWeight f
 // falls back to the BK-tree, which returns the identical set and distances.
 func (e *Engine) fuzzyMatches(token string) []analysis.FuzzyMatch {
 	d := e.fuzzyDist(token)
-	if d <= 0 {
+	if d <= 0 || utf8.RuneCountInString(token) > maxFuzzyRunes {
 		return nil
 	}
 	var m []analysis.FuzzyMatch

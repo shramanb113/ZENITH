@@ -1372,6 +1372,9 @@ func (p *explainPlan) hit(e *Engine, id uint64, has func(string) bool, lexical f
 // unbounded Explain wrapper that used to sit here had no callers and was
 // removed as dead code.
 func (e *Engine) ExplainFiltered(ctx context.Context, query string, f *Filter) ([]string, []ExplainHit, error) {
+	if len(query) > MaxQueryBytes {
+		return nil, nil, ErrQueryTooLong
+	}
 	e.ensureFST()
 	pred := f.pred()
 	e.mu.RLock()
@@ -1427,6 +1430,9 @@ func (e *Engine) ExplainFiltered(ctx context.Context, query string, f *Filter) (
 // Unknown or deleted IDs, duplicates, and documents failing f (nil = no
 // restriction) are skipped.
 func (e *Engine) ExplainIDs(ctx context.Context, query string, ids []string, f *Filter) ([]string, []ExplainHit, error) {
+	if len(query) > MaxQueryBytes {
+		return nil, nil, ErrQueryTooLong
+	}
 	e.ensureFST()
 	pred := f.pred()
 	// The embedder is fixed at construction, so the query can be embedded
