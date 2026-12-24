@@ -306,3 +306,47 @@ func TestChroma_NativeAndChromaRoutesShareOneCollection(t *testing.T) {
 		t.Fatalf("native get after chroma add: want 200, got %d %v", resp.StatusCode, body)
 	}
 }
+
+// A delete removes what its where clause names and nothing more.
+func TestChroma_DeleteWhereNeverRemovesMore(t *testing.T) {
+	ts := newChromaTest(t, nil)
+	doAny(t, ts, "POST", "/api/v1/collections", map[string]any{"name": "docs"}, nil)
+	resp, out := doAny(t, ts, "POST", "/api/v1/collections/docs/add", map[string]any{
+		"ids":       []string{"a", "b", "c"},
+		"documents": []string{"one", "two", "three"},
+		"metadatas": []map[string]any{{"n": 1}, {"n": 2}, {"n": 3}},
+	}, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("add: %d %v", resp.StatusCode, out)
+	}
+	for _, where := range []string{
+		`{"$and":[]}`, `{"$or":[]}`, `{"$and":[{}]}`,
+		`{"n":{"$ne":null}}`, `{"n":{"$ne":{"x":1}}}`, `{"n":null}`,
+		`{"n":{"$nin":[]}}`, `{"n":{"$nin":[null]}}`, `{"n":{"$in":[]}}`,
+	} {
+		resp, out := doAny(t, ts, "POST", "/api/v1/collections/docs/delete",
+			map[string]any{"where": json.RawMessage(where)}, nil)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: status %d %v, want 400", where, resp.StatusCode, out)
+		}
+	}
+	left := func() float64 {
+		_, out := doAny(t, ts, "GET", "/api/v1/collections/docs/count", nil, nil)
+		return out.(float64)
+	}
+	if n := left(); n != 3 {
+		t.Fatalf("%v documents left after refused deletes, want 3", n)
+	}
+	for _, c := range []struct {
+		where string
+		left  float64
+	}{
+		{`{"n":{"$lt":1}}`, 3}, {`{"n":{"$gt":3}}`, 3}, {`{"n":{"$lt":2}}`, 2}, {`{"n":{"$gt":2}}`, 1},
+	} {
+		doAny(t, ts, "POST", "/api/v1/collections/docs/delete",
+			map[string]any{"where": json.RawMessage(c.where)}, nil)
+		if n := left(); n != c.left {
+			t.Fatalf("after %s: %v documents left, want %v", c.where, n, c.left)
+		}
+	}
+}
