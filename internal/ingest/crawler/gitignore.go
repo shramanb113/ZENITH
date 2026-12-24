@@ -89,15 +89,25 @@ func (g *Ignorer) load(dir string) []ignoreRule {
 	return rules
 }
 
+// trimTrailingBlanks drops what ends a line, but not a blank that a backslash
+// escapes.
+func trimTrailingBlanks(line string) string {
+	trimmed := strings.TrimRight(line, " \r\t")
+	escapes := len(trimmed) - len(strings.TrimRight(trimmed, `\`))
+	if escapes%2 == 1 && len(trimmed) < len(line) {
+		return line[:len(trimmed)+1]
+	}
+	return trimmed
+}
+
 func parseIgnoreLine(line string) (r ignoreRule, ok bool) {
-	line = strings.TrimRight(strings.TrimPrefix(line, "\ufeff"), " \r\t")
+	line = trimTrailingBlanks(strings.TrimPrefix(line, "\ufeff"))
 	if line == "" || strings.HasPrefix(line, "#") {
 		return r, false
 	}
 	if rest, neg := strings.CutPrefix(line, "!"); neg {
 		r.negate, line = true, rest
 	}
-	line = strings.TrimPrefix(line, `\`)
 	if rest, dir := strings.CutSuffix(line, "/"); dir {
 		r.dirOnly, line = true, rest
 	}
@@ -115,6 +125,12 @@ func parseIgnoreLine(line string) (r ignoreRule, ok bool) {
 	}
 	for i := 0; i < len(line); i++ {
 		switch c := line[i]; {
+		case c == '\\':
+			// The next byte stands for itself. One outside ASCII does anyway.
+			if i+1 < len(line) && line[i+1] < 0x80 {
+				re.WriteString(regexp.QuoteMeta(line[i+1 : i+2]))
+				i++
+			}
 		case strings.HasPrefix(line[i:], "**/"):
 			re.WriteString("(?:.*/)?")
 			i += 2
