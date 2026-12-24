@@ -239,8 +239,9 @@ Each passage gets one vector per group of sentences when it is added (`SENTENCE_
 `Retrieve` uses them by default, with `FloorFrom` 0.3 and `SentenceTrim` 10; `SentenceRank` is off.
 **Ollama (`nomic-embed-text`) is the primary variant; the bundled `gte-small` is the fallback.**
 
-Measured at `c8bafd3` (branch `phase3-sentence-groups`), before the Phase 3 branches were merged. A
-re-measurement of the merged branch is running; replace these numbers when it finishes. First 100
+Measured at `c8bafd3` (branch `phase3-sentence-groups`) and measured again at `fbdfcb1` after all
+Phase 3 branches were merged: every query scored the same on all three sets with both embedders, and
+the long facts found were the same. First 100
 queries of each choosing split (SciFact `train`, NFCorpus `dev`, restic `dev`), `Retrieve` nDCG@10,
 "without" (`-floor-from -1 -sentence-trim -1 -sentence-rank -1`, no group vectors) -> "with" (the
 defaults). Long facts are the three planted-fact sets, 9 questions each.
@@ -259,6 +260,27 @@ Limits:
   that a search embeds only the query) is not merged. It found 24 of 27 long facts on Ollama; the
   bar was 25.
 - Indexes built before this have no group vectors. `zenith index` re-indexes them.
+
+### Questions the corpus cannot answer (merged branch, Ollama)
+
+`bench/cmd/unanswerable`, 100 questions per pair, at the default `EmptyBelow` 0.05. "Empty" is
+`Retrieve` returning nothing.
+
+| questions -> corpus | answerable | empty |
+|---|---|---|
+| long facts -> long facts | yes (9) | 0% |
+| SciFact -> SciFact | yes | 0% |
+| NFCorpus -> NFCorpus | yes | 4% |
+| SciFact -> long facts | no | 74% |
+| NFCorpus -> long facts | no | 47% |
+| NFCorpus -> SciFact | no | 9% |
+| SciFact -> NFCorpus | no | 0% |
+| SciFact -> restic code | no | 80% |
+| NFCorpus -> restic code | no | 61% |
+
+So `Retrieve` often returns passages for a question the corpus cannot answer, above all when the
+topics are close. No single `EmptyBelow` value fixes it for every corpus: at 0.1 a third of the
+answerable long facts come back empty. Callers must not read a non-empty result as "the answer is here".
 
 ## Phase 3 baseline
 
