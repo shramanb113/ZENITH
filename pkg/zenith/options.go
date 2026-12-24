@@ -11,6 +11,7 @@ import (
 
 type options struct {
 	readOnly bool
+	embedErr           error // why the bundled model did not load
 	recoverFromLog     bool // see WithRecoverFromLog
 	embedder           Embedder
 	remote             *remoteModel // WithOllama / WithAPIEmbedder

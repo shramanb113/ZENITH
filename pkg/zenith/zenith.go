@@ -139,12 +139,15 @@ func Open(path string, opt ...Option) (*DB, error) {
 
 	semantic := embedderIsSemantic(emb)
 	if o.requireSemantic && !semantic {
+		if o.embedErr != nil {
+			return nil, fmt.Errorf("%w: %v", ErrSemanticUnavailable, o.embedErr)
+		}
 		return nil, ErrSemanticUnavailable
 	}
 	if !semantic && !o.bm25Only {
 		// One clear line at Open instead of a warning per document later:
 		// search still works, but only on keywords, typos and phonetics.
-		slog.Warn("zenith: no embedding model available; running keyword-only (build with CGO_ENABLED=1 or pass WithEmbedder). Use WithRequireSemantic() to make this an error.")
+		slog.Warn("zenith: no embedding model available; running keyword-only (build with CGO_ENABLED=1 or pass WithEmbedder). Use WithRequireSemantic() to make this an error.", "error", o.embedErr)
 	}
 
 	cfg := config.DefaultConfig()
@@ -1236,7 +1239,8 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 		// entirely — pure lexical (BM25 + n-gram + fuzzy) search only.
 		return &nullEmbedder{}, nil
 	}
-	if shared, err := sharedLocalEmbedder("", ""); err == nil {
+	shared, err := sharedLocalEmbedder("", "")
+	if err == nil {
 		localEmb, err := withWindow(shared, o.chunking.Window)
 		if err != nil {
 			return nil, fmt.Errorf("zenith: %w", err)
@@ -1248,6 +1252,7 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 		}
 		return localEmb, nil
 	}
+	o.embedErr = err // why, for Open to report
 	return embedding.NewDeterministicEmbedder(384), nil
 }
 
