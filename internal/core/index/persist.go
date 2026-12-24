@@ -115,6 +115,30 @@ func (e *Engine) FinishCheckpoint(path string) error {
 	return nil
 }
 
+// Bind commits an empty manifest at path if the engine has no file yet, so that
+// the embedder's identity is on disk before a caller journals vectors.
+func (e *Engine) Bind(path string) error {
+	e.mu.RLock()
+	bound := e.dbPath != ""
+	e.mu.RUnlock()
+	if bound {
+		return nil
+	}
+	e.saveMu.Lock()
+	defer e.saveMu.Unlock()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	path = pathutil.Clean(path)
+	if adopting, err := e.bindLocked(path); err != nil || !adopting {
+		return err
+	}
+	if err := e.commitManifestLocked(); err != nil {
+		e.dbPath = ""
+		return err
+	}
+	return nil
+}
+
 // bindLocked binds the engine to path on the first flush, refusing to replace a
 // readable old-format index. adopting reports whether this call bound it.
 func (e *Engine) bindLocked(path string) (adopting bool, err error) {

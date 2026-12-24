@@ -335,7 +335,12 @@ func (db *DB) writeLocked(ctx context.Context, writes []docWrite, atomic bool) e
 	}
 
 	if db.docWAL != nil && len(flat) > 0 {
-		var err error
+		// The log carries vectors but not which model made them: the manifest
+		// does, so there is one before the first record.
+		err := db.engine.Bind(db.path)
+		if err != nil {
+			return fmt.Errorf("zenith: %w", err)
+		}
 		switch {
 		case atomic || len(flat) == 1 && flat[0].Op == wal.OpTypeDelete:
 			if len(flat) == 1 {
