@@ -13,6 +13,7 @@ import (
 
 const (
 	githubReleasesURL = "https://api.github.com/repos/shramanb113/ZENITH/releases/latest"
+	releasesPage      = "https://github.com/shramanb113/ZENITH/releases/latest"
 	installTarget     = "github.com/shramanb113/ZENITH/cmd/zenith@latest"
 )
 
@@ -26,11 +27,12 @@ var goInstallFn = runGoInstall
 var updateCmd = &cobra.Command{
 	Use:   "update",
 	Short: "Update ZENITH to the latest release",
-	Long: `Checks GitHub for a newer release and runs:
-  go install github.com/shramanb113/ZENITH/cmd/zenith@latest
+	Long: `Checks GitHub for a newer release.
 
-Requires go in PATH. Index data is preserved. Python files from previous
-versions are cleaned up automatically on first run of the new binary.`,
+A build with the built-in model is updated by downloading the new release:
+go install cannot build it, because the model files are not in the Go module.
+A keyword-only build (CGO_ENABLED=0) is updated with go install, which needs
+go in PATH. Index data is preserved either way.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runUpdate()
 	},
@@ -54,6 +56,12 @@ func runUpdate() error {
 		if version == "dev" {
 			fmt.Printf("  %s\n\n", muted("development build — skipping version comparison"))
 		}
+	}
+
+	if hasBuiltInModel {
+		printDivider()
+		printFooter("download the new release: "+releasesPage, "go install would replace this with a keyword-only build")
+		return nil
 	}
 
 	fmt.Printf("  %s  go install %s\n\n", muted("running"), muted(installTarget))
@@ -108,6 +116,6 @@ func runGoInstall() error {
 	cmd.Stderr = os.Stderr
 	// Bypass the Go module proxy so the install always fetches the latest
 	// commit directly from GitHub instead of a potentially stale cached version.
-	cmd.Env = append(os.Environ(), "GOPROXY=direct", "GONOSUMDB=*")
+	cmd.Env = append(os.Environ(), "GOPROXY=direct", "GONOSUMDB=*", "CGO_ENABLED=0")
 	return cmd.Run()
 }
