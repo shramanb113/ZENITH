@@ -32,3 +32,5 @@ design/CODEBASE_REVIEW.md
 design/AGENT_RETRIEVAL*.md
 design/SENTENCE_VECTORS.md
 design/RELEVANCE_EXPERIMENTS.md
+bindings/langchain/node_modules/
+bindings/langchain/package-lock.json
