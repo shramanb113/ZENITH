@@ -124,6 +124,9 @@ func (w *Watcher) IndexDir(ctx context.Context, dir string) error {
 // indexDir is IndexDir; with remember set, the folders and files it covers are
 // noted so that their queued events do not index them again.
 func (w *Watcher) indexDir(ctx context.Context, dir string, remember bool) error {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = TrueCase(abs)
+	}
 	// Collect all supported files first, then dispatch in parallel.
 	var files []string
 	if err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
@@ -217,6 +220,7 @@ func (w *Watcher) WatchMultiple(ctx context.Context, dirs []string) error {
 		if err != nil {
 			return err
 		}
+		dir = TrueCase(dir)
 		if err := w.watchTree(dir); err != nil {
 			return err
 		}

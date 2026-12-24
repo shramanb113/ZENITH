@@ -64,6 +64,7 @@ func indexDirectory(ctx context.Context, db *zenith.DB, alog *activitylog.Logger
 	if err != nil {
 		return sum, err
 	}
+	abs = crawler.TrueCase(abs)
 
 	held := reconcile.IndexedSources(db, abs, pathExists)
 
@@ -153,7 +154,7 @@ func syncStale(ctx context.Context, db *zenith.DB, dirs []string) (removedFiles 
 		if err != nil {
 			continue
 		}
-		res, err := reconcile.Sweep(ctx, db, abs, pathExists)
+		res, err := reconcile.Sweep(ctx, db, crawler.TrueCase(abs), pathExists)
 		if err != nil {
 			continue
 		}

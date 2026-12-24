@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
 	"github.com/shramanb113/ZENITH/internal/ingest/reconcile"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
@@ -267,7 +268,7 @@ var rmCmd = &cobra.Command{
 			// URLs are not valid file names, which is not "does not exist".
 			if abs, err := filepath.Abs(a); err == nil {
 				if _, err := os.Stat(abs); err == nil {
-					target = abs
+					target = crawler.TrueCase(abs)
 				}
 			}
 			n, err := removeTarget(context.Background(), db, hashes, target)
