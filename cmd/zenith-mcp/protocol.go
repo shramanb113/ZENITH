@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
 )
 
 const (
@@ -69,34 +70,97 @@ type server struct {
 	handlers map[string]toolHandler
 }
 
+// writeTools change a collection. They run one at a time, in the order they
+// arrived; everything else is answered without waiting for them.
+var writeTools = map[string]bool{"upsert_document": true, "delete_document": true, "index_folder": true}
+
 // run reads newline-delimited JSON-RPC requests from in and writes
 // responses to out until in is exhausted or ctx is done. It returns nil on
 // a clean EOF (the client closed stdin, the normal shutdown signal for an
-// MCP stdio server).
+// MCP stdio server), after the calls still running have answered.
 func (s *server) run(ctx context.Context, in io.Reader, out io.Writer) error {
 	reader := bufio.NewReaderSize(in, 1<<20)
-	w := bufio.NewWriter(out)
+	var (
+		mu       sync.Mutex // the writer and werr
+		werr     error
+		calls    sync.WaitGroup
+		w        = bufio.NewWriter(out)
+		writes   = make(chan func(), 1024)
+		searches = make(chan struct{}, 8)
+	)
+	answer := func(req rpcRequest) {
+		resp := s.dispatch(ctx, req)
+		if resp == nil {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if err := writeResponse(w, *resp); err != nil && werr == nil {
+			werr = err
+		}
+	}
+	failed := func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		return werr
+	}
+	calls.Add(1)
+	go func() {
+		defer calls.Done()
+		for f := range writes {
+			f()
+		}
+	}()
+	finish := func(err error) error {
+		close(writes)
+		calls.Wait()
+		if werr := failed(); werr != nil {
+			return werr
+		}
+		return err
+	}
 	for {
-		if ctx.Err() != nil {
-			return nil
+		if ctx.Err() != nil || failed() != nil {
+			return finish(nil)
 		}
 		line, err := reader.ReadString('\n')
-		trimmed := trimSpace(line)
-		if trimmed != "" {
-			resp := s.handleLine(ctx, trimmed)
-			if resp != nil {
-				if werr := writeResponse(w, *resp); werr != nil {
-					return werr
+		if trimmed := trimSpace(line); trimmed != "" {
+			var req rpcRequest
+			if perr := json.Unmarshal([]byte(trimmed), &req); perr != nil {
+				mu.Lock()
+				if e := writeResponse(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: codeParseError, Message: "parse error: " + perr.Error()}}); e != nil && werr == nil {
+					werr = e
 				}
+				mu.Unlock()
+			} else if req.Method != "tools/call" {
+				answer(req)
+			} else if writeTools[toolName(req.Params)] {
+				writes <- func() { answer(req) }
+			} else {
+				searches <- struct{}{}
+				calls.Add(1)
+				go func() {
+					defer calls.Done()
+					defer func() { <-searches }()
+					answer(req)
+				}()
 			}
 		}
 		if err != nil {
 			if err == io.EOF {
-				return nil
+				err = nil
 			}
-			return err
+			return finish(err)
 		}
 	}
+}
+
+func toolName(params json.RawMessage) string {
+	var p struct {
+		Name string `json:"name"`
+	}
+	_ = json.Unmarshal(params, &p)
+	return p.Name
 }
 
 func trimSpace(s string) string {
@@ -124,17 +188,6 @@ func writeResponse(w *bufio.Writer, resp rpcResponse) error {
 		return err
 	}
 	return w.Flush()
-}
-
-// handleLine parses and dispatches one request line. It returns nil for a
-// notification (no "id" field) — JSON-RPC notifications get no response,
-// even an error one.
-func (s *server) handleLine(ctx context.Context, line string) *rpcResponse {
-	var req rpcRequest
-	if err := json.Unmarshal([]byte(line), &req); err != nil {
-		return &rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: codeParseError, Message: "parse error: " + err.Error()}}
-	}
-	return s.dispatch(ctx, req)
 }
 
 func errResp(id any, code int, msg string) *rpcResponse {
