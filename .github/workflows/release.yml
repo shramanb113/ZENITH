@@ -73,6 +73,10 @@ jobs:
       - name: Fetch model and ONNX runtime
         run: go run scripts/download_assets.go
 
+      - name: The assets are compiled in
+        run: go test ./internal/ai/localembedder -run TestAssetsBundled
+        env: { CGO_ENABLED: "1", ZENITH_REQUIRE_BUNDLE: "1" }
+
       - name: Build
         shell: bash
         env:

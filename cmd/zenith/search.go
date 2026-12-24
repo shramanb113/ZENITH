@@ -113,7 +113,7 @@ With --facets and no query, it counts over every document in the index.`,
 		}
 		db, alog, teardown, err := buildDB(dbOpts...)
 		if err != nil {
-			return fmt.Errorf("engine init: %w", err)
+			return err
 		}
 		defer teardown()
 

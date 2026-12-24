@@ -39,7 +39,7 @@ func checkGraph(t *testing.T, path string, inputs []string, output string, shape
 	if err != nil {
 		t.Fatal(err)
 	}
-	lib, err := extractToTemp(ortLibBytes, ortLibFilename)
+	lib, err := ortLibPath()
 	if err != nil {
 		t.Fatal(err)
 	}

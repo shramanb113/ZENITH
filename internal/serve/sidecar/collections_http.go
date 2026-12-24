@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/shramanb113/ZENITH/internal/core/analysis"
+	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 	"github.com/shramanb113/ZENITH/internal/serve/collections"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
@@ -352,10 +354,10 @@ func (s *Server) deleteCollectionDoc(w http.ResponseWriter, r *http.Request) {
 func (s *Server) searchCollection(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {
-		Queries []struct {
-			ID   string `json:"id"`
-			Text string `json:"text"`
-		} `json:"queries"`
+		Queries []queryIn `json:"queries"`
+		// Query is the short form of one query; the answer is then that
+		// query's result itself.
+		Query string `json:"query"`
 		Limit       int             `json:"limit"`
 		MinSemantic float64         `json:"min_semantic"`
 		Filter      json.RawMessage `json:"filter"`
@@ -369,16 +371,22 @@ func (s *Server) searchCollection(w http.ResponseWriter, r *http.Request) {
 		writeColErr(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	if len(req.Filter) > 0 && string(req.Filter) != "null" {
-		f, err := zenith.FilterFromJSON(req.Filter)
-		if err != nil {
-			writeColErr(w, http.StatusBadRequest, "invalid_request", "invalid filter: "+strings.TrimPrefix(err.Error(), "zenith: "))
+	if opt, ok, err := parseFilter(req.Filter); err != nil {
+		writeColErr(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	} else if ok {
+		searchOpts = append(searchOpts, opt)
+	}
+	single := req.Query != ""
+	if single {
+		if len(req.Queries) > 0 {
+			writeColErr(w, http.StatusBadRequest, "invalid_request", `give either "query" or "queries"`)
 			return
 		}
-		searchOpts = append(searchOpts, zenith.WithFilter(f))
+		req.Queries = []queryIn{{ID: "query", Text: req.Query}}
 	}
 	if len(req.Queries) == 0 || len(req.Queries) > s.cfg.MaxQueries {
-		writeColErr(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("queries must contain 1..%d entries", s.cfg.MaxQueries))
+		writeColErr(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf(`queries must contain 1..%d entries (or send one as {"query": "..."})`, s.cfg.MaxQueries))
 		return
 	}
 	seen := make(map[string]bool, len(req.Queries))
@@ -400,7 +408,8 @@ func (s *Server) searchCollection(w http.ResponseWriter, r *http.Request) {
 
 	start := time.Now()
 	out := make(map[string]queryOut, len(req.Queries))
-	spansFor := memoSpans(r.Context(), s.cfg.Collections, id, s.ana)
+	docs := memoDocs(r.Context(), s.cfg.Collections, id, s.ana)
+	spansFor := func(docID string) map[string]span { return docs(docID).spans }
 	for _, q := range req.Queries {
 		res, facets, err := s.cfg.Collections.SearchWithFacets(r.Context(), id, q.Text, facetFields, facetTopK,
 			append([]zenith.SearchOption{zenith.Explain(), zenith.Limit(req.Offset + limit)}, searchOpts...)...)
@@ -409,10 +418,17 @@ func (s *Server) searchCollection(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		qo := buildQueryOut(skip(res, req.Offset), spansFor, req.MinSemantic)
+		for i := range qo.Hits {
+			qo.Hits[i].Text = passageText(docs(qo.Hits[i].ID).text, qo.Hits[i].Attrs)
+		}
 		qo.Facets = facetsOut(facets)
 		out[q.ID] = qo
 	}
 	s.cfg.Log.Info("collection searched", "id", id, "queries", len(req.Queries), "ms", time.Since(start).Milliseconds())
+	if single {
+		writeJSON(w, http.StatusOK, out["query"])
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": out})
 }
 
@@ -426,24 +442,41 @@ func (s *Server) statCollection(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, info)
 }
 
-// memoSpans returns a spansFor function (see buildQueryOut) that resolves a
-// collection document's term spans by fetching its text and analysing it at
-// most once per document, no matter how many queries or matched terms in
-// this request reference it.
-func memoSpans(ctx context.Context, mgr *collections.Manager, colID string, ana *analysis.StandardAnalyzer) func(docID string) map[string]span {
-	cache := make(map[string]map[string]span)
-	return func(docID string) map[string]span {
+type docMemo struct {
+	text  string
+	spans map[string]span
+}
+
+// memoDocs returns a lookup of a collection document's text and term spans,
+// fetching and analysing each document at most once, no matter how many
+// queries or matched terms in this request reference it.
+func memoDocs(ctx context.Context, mgr *collections.Manager, colID string, ana *analysis.StandardAnalyzer) func(docID string) docMemo {
+	cache := make(map[string]docMemo)
+	return func(docID string) docMemo {
 		if m, ok := cache[docID]; ok {
 			return m
 		}
-		text, err := mgr.GetDoc(ctx, colID, docID)
-		var m map[string]span
-		if err == nil {
-			m = firstSpans(ana, text)
+		var m docMemo
+		if text, err := mgr.GetDoc(ctx, colID, docID); err == nil {
+			m = docMemo{text, firstSpans(ana, text)}
 		}
 		cache[docID] = m
 		return m
 	}
+}
+
+// passageText is the part of doc a hit is about: for a document stored in
+// parts, the best part, which the hit's attributes place; else all of it.
+func passageText(doc string, attrs map[string]any) string {
+	if _, part := attrs["_part"]; !part {
+		return doc
+	}
+	start, ok1 := attrs["_start"].(float64)
+	end, ok2 := attrs["_end"].(float64)
+	if ok1 && ok2 && start >= 0 && start <= end && int(end) <= len(doc) {
+		return doc[int(start):int(end)]
+	}
+	return doc
 }
 
 // firstSpans returns, for each analysed term in text, the character span of
@@ -482,31 +515,61 @@ func (s *Server) retrieveCollection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var opts []zenith.SearchOption
-	if len(req.Filter) > 0 && string(req.Filter) != "null" {
-		f, err := zenith.FilterFromJSON(req.Filter)
-		if err != nil {
-			writeColErr(w, http.StatusBadRequest, "invalid_request", "invalid filter: "+strings.TrimPrefix(err.Error(), "zenith: "))
-			return
-		}
-		opts = append(opts, zenith.WithFilter(f))
+	if opt, ok, err := parseFilter(req.Filter); err != nil {
+		writeColErr(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	} else if ok {
+		opts = append(opts, opt)
 	}
-	pc, err := s.cfg.Collections.Retrieve(r.Context(), id, req.Query,
-		zenith.RetrieveOptions{MaxTokens: req.MaxTokens, Diversity: req.Diversity, MinRelevance: req.MinRel, MaxPerSource: req.PerSource}, opts...)
+	// Citations carry no text, and cutting it out of the context by its "[n] "
+	// marks is unsafe: a document may hold such a mark itself. So keep each
+	// piece as the assembler measures it; the last one numbered n is the one
+	// it put in.
+	pieces := map[int]string{}
+	ro := zenith.RetrieveOptions{MaxTokens: req.MaxTokens, Diversity: req.Diversity, MinRelevance: req.MinRel, MaxPerSource: req.PerSource,
+		CountTokens: func(s string) int {
+			if mark, body, ok := strings.Cut(s, " "); ok {
+				if n, err := strconv.Atoi(strings.Trim(mark, "[]")); err == nil && mark == fmt.Sprintf("[%d]", n) {
+					pieces[n] = body
+				}
+			}
+			return retrieval.ApproxTokens(s)
+		}}
+	pc, err := s.cfg.Collections.Retrieve(r.Context(), id, req.Query, ro, opts...)
 	if err != nil {
 		s.colErr(w, err)
 		return
 	}
-	type cite struct {
-		N      int            `json:"n"`
-		ID     string         `json:"id"`
-		Source string         `json:"source"`
-		Attrs  map[string]any `json:"attrs,omitempty"`
-	}
 	cites := make([]cite, len(pc.Citations))
 	for i, c := range pc.Citations {
-		cites[i] = cite{N: c.N, ID: c.ID, Source: c.Source, Attrs: c.Attrs}
+		cites[i] = citeOf(c, pieces[c.N])
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"context": pc.Text, "citations": cites, "tokens": pc.Tokens, "truncated": pc.Truncated,
 	})
+}
+
+// cite is one numbered passage of a /retrieve answer.
+type cite struct {
+	N         int     `json:"n"`
+	ID        string  `json:"id"`
+	Source    string  `json:"source"`
+	Text      string  `json:"text"`
+	Relevance float64 `json:"relevance"`
+	// StartLine, EndLine and Page are null when the passage has none.
+	StartLine any            `json:"start_line"`
+	EndLine   any            `json:"end_line"`
+	Page      any            `json:"page"`
+	Attrs     map[string]any `json:"attrs,omitempty"`
+}
+
+func citeOf(c zenith.Citation, text string) cite {
+	out := cite{N: c.N, ID: c.ID, Source: c.Source, Text: text, Relevance: c.Relevance,
+		StartLine: c.Attrs["_line"], EndLine: c.Attrs["_line_end"], Page: c.Attrs["_page"], Attrs: c.Attrs}
+	// A page's lines are lines of the text extracted from it, which a reader of
+	// the document cannot use.
+	if out.Page != nil {
+		out.StartLine, out.EndLine = nil, nil
+	}
+	return out
 }

@@ -49,6 +49,7 @@ var serveFlags struct {
 	metricsAddr string
 
 	queryCacheRedisAddr string
+	corsOrigins         []string
 }
 
 var serveCmd = &cobra.Command{
@@ -66,6 +67,9 @@ moment of a kill are still lost, same as any other crash-safe system.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		serveFlags.key = serveKey(serveFlags.key)
 		setupLogger()
+		if _, err := corsOrigins(serveFlags.corsOrigins, serveFlags.http, serveFlags.key); err != nil {
+			return err
+		}
 		if serveFlags.http != "" {
 			addr, err := server.ResolveListenAddr(serveFlags.http, serveFlags.bind)
 			if err != nil {
@@ -121,7 +125,7 @@ moment of a kill are still lost, same as any other crash-safe system.`,
 			if cache != nil {
 				_ = cache.Close()
 			}
-			return fmt.Errorf("engine init: %w", err)
+			return openError(cliFlags.dbPath, err)
 		}
 		if !db.Semantic() {
 			slog.Warn("semantic search is OFF: no embedding model is available, results are keyword-only")
@@ -191,6 +195,7 @@ func init() {
 	serveCmd.Flags().StringVarP(&serveFlags.port, "port", "p", "8080", "gRPC listen port")
 	serveCmd.Flags().StringVar(&serveFlags.http, "http", "", "Serve the HTTP/JSON namespace sidecar on this address (e.g. :7700) instead of gRPC")
 	serveCmd.Flags().StringVar(&serveFlags.key, "key", "", "Shared secret: X-Zenith-Key on HTTP /v1/*, x-zenith-key metadata on gRPC (default $ZENITH_KEY)")
+	serveCmd.Flags().StringArrayVar(&serveFlags.corsOrigins, "cors-origin", nil, "Web origin whose pages may call the HTTP server, e.g. https://app.example.com (repeatable; needs --key)")
 	serveCmd.Flags().StringVar(&serveFlags.synonyms, "synonyms", "", "Synonyms file merged into query expansion (HTTP mode)")
 	serveCmd.Flags().StringVar(&serveFlags.bind, "bind", "127.0.0.1", "Interface for the gRPC port and for --http values without a host (use 0.0.0.0 inside containers)")
 	serveCmd.Flags().BoolVar(&serveFlags.allowUnauthed, "allow-unauthenticated", false, "Allow listening on a non-loopback address with no --key")
@@ -209,6 +214,30 @@ func init() {
 // auth of its own — collection ids can appear in its labels — so a
 // non-loopback address needs the same --key/--allow-unauthenticated
 // exposure check as the main server.
+// corsOrigins checks --cors-origin: HTTP only, explicit origins only, and
+// never without a key, which is all that would stand between a page and the
+// data.
+func corsOrigins(list []string, httpAddr, key string) ([]string, error) {
+	if len(list) == 0 {
+		return nil, nil
+	}
+	if httpAddr == "" {
+		return nil, errors.New("--cors-origin applies to --http only")
+	}
+	if key == "" {
+		return nil, errors.New("--cors-origin needs --key (or ZENITH_KEY): a server without a key answers no other web page")
+	}
+	out := make([]string, len(list))
+	for i, s := range list {
+		origin, err := sidecar.ParseOrigin(s)
+		if err != nil {
+			return nil, fmt.Errorf("--cors-origin: %w", err)
+		}
+		out[i] = origin
+	}
+	return out, nil
+}
+
 // serveKey is the shared secret: --key, else $ZENITH_KEY. The variable is not
 // the flag's default, which --help prints.
 func serveKey(flag string) string {
@@ -301,7 +330,12 @@ func runHTTP(addr string) error {
 		return err
 	}
 
+	origins, err := corsOrigins(serveFlags.corsOrigins, addr, serveFlags.key)
+	if err != nil {
+		return err
+	}
 	srv := sidecar.New(sidecar.Config{
+		CORSOrigins: origins,
 		LocalOnly: serveFlags.key == "" && loopbackAddr(addr),
 		Key: serveFlags.key, Version: version, Model: model, Embedder: emb, Synonyms: synHash, Collections: mgr,
 		QueryCacheSize:              cliFlags.queryCacheSize,

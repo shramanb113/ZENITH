@@ -9,7 +9,6 @@ require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/kljensen/snowball v0.10.0
-	github.com/ledongthuc/pdf v0.0.0-20250511090121-5959a4027728
 	github.com/otiai10/gosseract/v2 v2.4.1
 	github.com/prometheus/client_golang v1.24.1
 	github.com/redis/go-redis/v9 v9.7.0
@@ -58,7 +57,3 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20251029180050-ab9386a59fda // indirect
 )
 
-// ZENITH fork: patches Value.Reader()'s applyFilter to pass through
-// DCTDecode/CCITTFaxDecode/JBIG2Decode/JPXDecode image-codec streams
-// instead of panicking — see third_party/ledongthuc_pdf/README.md.
-replace github.com/ledongthuc/pdf => ./third_party/ledongthuc_pdf

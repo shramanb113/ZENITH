@@ -80,7 +80,9 @@ console.log(found.context);
 | `collection`, `query` | Required |
 | `topK` | Most passages to return |
 | `contextBudget` | Most tokens in `context`, at about 4 characters a token. Default 2000 |
-| `filters` | A value means *equals*, a list *any of*, `{ gte, lte }` a range. All fields must match |
+| `filters` | A value means *equals*, a list *any of*, `{ gte, lte }` a range, `{ not }` *none of*, `{ exists }` has the field. All fields must match |
+| `minRelevance` | Leave out passages less relevant than this (0 to 1). Negative keeps every candidate |
+| `maxPerSource` | Most passages from one file or document. Default 1; negative: no limit |
 
 ```ts
 const recent = await search({
@@ -91,11 +93,11 @@ const recent = await search({
 console.log(recent.sources.map((s) => s.id));       // ['INC-204']
 ```
 
-It returns `{ context, sources, tokens, truncated }`. Each source has `n` (its number in `context`), `id`,
-`file`, `startLine`, `endLine`, `page` (PDFs) and `metadata`. `file` and the line numbers are `null` for
+It returns `{ context, sources, tokens, truncated }`. Each source has `n` (its number in `context`), `text`, `id`,
+`relevance`, `file`, `startLine`, `endLine`, `page` (PDFs) and `metadata`. `file` and the line numbers are `null` for
 documents you passed as text.
 
-At most one passage is taken from each file, and weak matches are left out, so you may get fewer than `topK`.
+By default one passage is taken from each file, and weak matches are left out, so you may get fewer than `topK`.
 A non-empty result does not prove the answer is in it.
 
 ### Use it with a model
@@ -239,7 +241,8 @@ Each has a stable `.code`.
 
 ## Good to know
 
-- One process per collection at a time. `close()` releases it.
+- One process per collection at a time. `close()` releases it. What `index` has returned from is saved even without it.
+- npm 11 may warn that the `koffi` install script was not approved. The package comes with its prebuilt binary; if loading it fails, run `npm approve-scripts koffi` and reinstall.
 - The first call takes a second or two while the model loads. Indexing a large folder takes minutes.
 - **Platforms:** Windows x64, macOS (Apple silicon 11+, Intel 10.15+), Linux x64 with glibc 2.35+ (Ubuntu 22.04+).
   Alpine and ARM Linux are not supported yet.
@@ -258,9 +261,13 @@ db.add('a', 'Kubernetes operators guide', { lang: 'en' });
 db.search('kubernetse');                              // typo-tolerant
 const { context, citations } = db.retrieve('how do operators work?');
 await db.searchAsync('operators');                    // off the event loop
+await db.addManyAsync([['b', 'Helm charts']]);        // so are writes, and addFileAsync
 db.close();
 ```
 
+- `db.addFile(path, { id })` cuts a file into passages, and `db.delete(id)` removes them all.
+- In a passage's `attrs`, `_line` and `_line_end` are its lines, `page` its PDF page, and `source` the file's full
+  path on this machine: take it out before sending results to a model or a browser.
 - Another model: `zenith.open(path, { ollama: { model: 'nomic-embed-text' } })`, or
   `{ apiEmbedder: { model: 'text-embedding-3-small' } }` for an OpenAI-compatible API (`url`, `queryPrefix`,
   `documentPrefix` too). With an API, **the text of every document and query is sent to the provider**. The key is

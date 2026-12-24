@@ -137,7 +137,7 @@ var watchStartCmd = &cobra.Command{
 
 		db, alog, teardown, err := buildDB(zenith.WithCheckpointInterval(boot.LiveCheckpoint))
 		if err != nil {
-			return fmt.Errorf("engine init: %w", err)
+			return err
 		}
 		defer teardown()
 		if stale, checked := db.StaleLayout(layoutSample); stale > 0 {
@@ -206,7 +206,7 @@ Use 'zenith watch add' + 'zenith watch start' for persistent watching.`,
 
 		db, alog, teardown, err := buildDB(zenith.WithCheckpointInterval(boot.LiveCheckpoint))
 		if err != nil {
-			return fmt.Errorf("engine init: %w", err)
+			return err
 		}
 		defer teardown()
 		if n := syncStale(context.Background(), db, []string{dir}); n > 0 {
