@@ -581,7 +581,7 @@ Versions before 0.2 kept documents in a Pebble journal. Opening an index with `-
 zenith serve            # start gRPC server (127.0.0.1:8080; --bind 0.0.0.0 + --key to expose)
 zenith serve --port 9090
 zenith version          # print version
-zenith update           # update to latest release
+zenith update           # check for a newer release and where to get it
 zenith install          # put this binary on your PATH
 zenith doctor           # diagnose install problems (--json for a shareable report)
 zenith uninstall        # remove binary/PATH/auto-start (index kept; --purge deletes it)
