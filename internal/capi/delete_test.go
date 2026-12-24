@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+func TestAddFileOnAFolderSaysWhatToDo(t *testing.T) {
+	h, err := Open(":memory:", `{"bm25_only":true}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer Close(h)
+	if _, err := AddFile(h, t.TempDir(), "", ""); codeOf(err) != "invalid_argument" || !strings.Contains(err.Error(), "folder") {
+		t.Fatalf("AddFile on a folder: %v", err)
+	}
+}
+
 // Deleting a file's id removes its passages, whether the caller chose the id or
 // it is the path.
 func TestDeleteRemovesAddedFile(t *testing.T) {

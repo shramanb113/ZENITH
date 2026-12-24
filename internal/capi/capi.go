@@ -320,6 +320,9 @@ func AddFile(h int64, path, id, attrsJSON string) (int, error) {
 	if id != "" {
 		opts = append(opts, zenith.FileID(id))
 	}
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		return 0, badArg("%s is a folder; add_file reads one file (to index a folder, use the collection call index with a path)", path)
+	}
 	n, err := db.AddFile(context.Background(), path, opts...)
 	return n, fileError(path, err)
 }
