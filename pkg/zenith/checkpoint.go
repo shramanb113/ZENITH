@@ -29,6 +29,11 @@ import (
 
 const walArchiveInfix = ".old-"
 
+// Archives are numbered above walSeqFloor. v0.2.0 does not keep the manifest's
+// wal_covered and numbers from 1 again when it finds no archive, so only a
+// number above the floor can be trusted to be covered by it.
+const walSeqFloor = 1_000_000_000
+
 // ckptTestHook, when set by a test, is called at the named stages of a
 // checkpoint ("after-rotate", "after-flush") so a test can snapshot the
 // directory exactly as a crash at that moment would leave it.
@@ -181,13 +186,14 @@ func (db *DB) checkpointSyncLocked() error {
 }
 
 // walOpenArchives is used by Open: it reads the archives a crash left behind.
-// Archives numbered up to covered are already in the committed segments, and
-// replaying them would undo later writes: they are deleted, not read. maxSeq is
-// never below covered, so new archives are numbered past it.
+// Archives numbered above walSeqFloor and up to covered are already in the
+// committed segments, and replaying them would undo later writes: they are
+// deleted, not read. maxSeq is never below covered or the floor, so new
+// archives are numbered past both.
 func walOpenArchives(walPath string, covered int) (files []string, records []wal.Record, maxSeq int, err error) {
 	all, maxSeq := walArchives(walPath)
 	for _, f := range all {
-		if n, _ := strconv.Atoi(f[strings.LastIndex(f, walArchiveInfix)+len(walArchiveInfix):]); n <= covered {
+		if n, _ := strconv.Atoi(f[strings.LastIndex(f, walArchiveInfix)+len(walArchiveInfix):]); n > walSeqFloor && n <= covered {
 			if err := fsx.Remove(f); err != nil && !os.IsNotExist(err) {
 				slog.Warn("zenith: could not remove an archived WAL that is already applied", "file", f, "error", err)
 			}
@@ -200,5 +206,5 @@ func walOpenArchives(walPath string, covered int) (files []string, records []wal
 		files = append(files, f)
 		records = append(records, recs...)
 	}
-	return files, records, max(maxSeq, covered), nil
+	return files, records, max(maxSeq, covered, walSeqFloor), nil
 }
