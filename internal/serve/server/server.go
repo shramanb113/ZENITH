@@ -296,7 +296,11 @@ func (s *ZenithServer) DeleteDocument(
 
 	if err := s.DB.Delete(ctx, req.GetId()); err != nil {
 		msg := fmt.Sprintf("delete failed: %v", err)
-		return &zenithproto.DeleteDocumentResponse{Status: false, Message: msg}, status.Error(codes.Internal, msg)
+		code := codes.Internal
+		if zenith.IsInvalidInput(err) {
+			code = codes.InvalidArgument
+		}
+		return &zenithproto.DeleteDocumentResponse{Status: false, Message: msg}, status.Error(code, msg)
 	}
 
 	s.logger().Log("DELETE", req.GetId())

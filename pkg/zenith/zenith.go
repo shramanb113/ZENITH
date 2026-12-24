@@ -300,11 +300,15 @@ func Open(path string, opt ...Option) (*DB, error) {
 			case wal.OpTypePut:
 				body, groups := splitWALGroups(r.Value)
 				text, vec, attrs := decodeWALValue(body)
-				_ = eng.AddDoc(context.Background(), index.BatchDoc{
+				if err := eng.AddDoc(context.Background(), index.BatchDoc{
 					ID: string(r.Key), Text: text, Vector: vec, Attrs: attrs, Groups: groups,
-				})
+				}); err != nil {
+					slog.Warn("zenith: could not replay a write from the log", "id", string(r.Key), "error", err)
+				}
 			case wal.OpTypeDelete:
-				_ = eng.Remove(context.Background(), string(r.Key))
+				if err := eng.Remove(context.Background(), string(r.Key)); err != nil {
+					slog.Warn("zenith: could not replay a delete from the log", "id", string(r.Key), "error", err)
+				}
 			}
 		}
 	}

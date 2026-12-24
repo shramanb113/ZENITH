@@ -770,6 +770,9 @@ func (e *Engine) removeInternal(ctx context.Context, originalID string) error {
 	h := fnv.New64a()
 	h.Write([]byte(originalID))
 	internalID := h.Sum64()
+	if !e.isDoc(internalID, originalID) {
+		return nil // another id with the same hash holds the slot
+	}
 
 	e.inverted.Lock()
 	e.vectors.Lock()
@@ -873,7 +876,17 @@ func (e *Engine) GetText(originalID string) (string, bool) {
 	h.Write([]byte(originalID))
 	internalID := h.Sum64()
 
+	if !e.isDoc(internalID, originalID) {
+		return "", false
+	}
 	return e.textOf(internalID)
+}
+
+// isDoc reports whether the document filed under id is originalID's, or there is
+// none. Ids are 64-bit hashes. Engine.mu held.
+func (e *Engine) isDoc(id uint64, originalID string) bool {
+	held := e.origID(id)
+	return held == "" || held == originalID
 }
 
 // Count returns the number of documents currently held in the index.

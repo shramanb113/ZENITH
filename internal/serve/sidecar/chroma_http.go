@@ -49,6 +49,7 @@ package sidecar
 //     credential to carry one.
 
 import (
+	"crypto/subtle"
 	"context"
 	"errors"
 	"fmt"
@@ -92,7 +93,7 @@ func writeChromaErr(w http.ResponseWriter, code int, msg string) {
 // Chroma's wire protocol carries no such credential.
 func (s *Server) chromaGuard(h http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.Key != "" && r.Header.Get("X-Chroma-Token") != s.cfg.Key {
+		if s.cfg.Key != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Chroma-Token")), []byte(s.cfg.Key)) != 1 {
 			writeChromaErr(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
@@ -547,6 +548,21 @@ func chromaIncludesOne(include []string, want string) bool {
 // and {"$and"|"$or": [...]} at any nesting level. See the file-level
 // comment for what's deliberately not translated.
 func chromaWhereToFilter(where map[string]any) (zenith.Filter, error) {
+	nodes := 0
+	return chromaWhere(where, 1, &nodes)
+}
+
+// A where document has the limits of ZENITH's own JSON filters.
+const (
+	chromaMaxDepth = 16
+	chromaMaxNodes = 512
+)
+
+func chromaWhere(where map[string]any, depth int, nodes *int) (zenith.Filter, error) {
+	*nodes += 1 + len(where)
+	if depth > chromaMaxDepth || *nodes > chromaMaxNodes {
+		return zenith.Filter{}, fmt.Errorf("chroma: where is too deep or too large (limits: depth %d, %d clauses)", chromaMaxDepth, chromaMaxNodes)
+	}
 	var clauses []zenith.Filter
 	for key, val := range where {
 		switch key {
@@ -561,7 +577,7 @@ func chromaWhereToFilter(where map[string]any) (zenith.Filter, error) {
 				if !ok {
 					return zenith.Filter{}, fmt.Errorf("chroma: %q entries must be objects", key)
 				}
-				f, err := chromaWhereToFilter(sm)
+				f, err := chromaWhere(sm, depth+1, nodes)
 				if err != nil {
 					return zenith.Filter{}, err
 				}
