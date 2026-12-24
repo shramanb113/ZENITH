@@ -18,22 +18,22 @@ package owner. A published version can never be re-uploaded, on either registry.
    artifacts into one folder, unzipped. It now holds four wheels, four platform
    tarballs and the main tarball `zenith-search-<version>.tgz`.
 4. Publish to npm from that folder, the platform packages first. Replace
-   `0.1.0` with the version:
+   `0.2.0` with the version:
 
 ```powershell
 npm login
 ```
 
 ```powershell
-Get-ChildItem -Recurse -Filter zenith-search-*-x64-0.1.0.tgz | ForEach-Object { npm publish $_.FullName --access public }
+Get-ChildItem -Recurse -Filter zenith-search-*-x64-0.2.0.tgz | ForEach-Object { npm publish $_.FullName --access public }
 ```
 
 ```powershell
-Get-ChildItem -Recurse -Filter zenith-search-*-arm64-0.1.0.tgz | ForEach-Object { npm publish $_.FullName --access public }
+Get-ChildItem -Recurse -Filter zenith-search-*-arm64-0.2.0.tgz | ForEach-Object { npm publish $_.FullName --access public }
 ```
 
 ```powershell
-npm publish (Get-ChildItem -Recurse -Filter zenith-search-0.1.0.tgz | Select-Object -First 1).FullName --access public
+npm publish (Get-ChildItem -Recurse -Filter zenith-search-0.2.0.tgz | Select-Object -First 1).FullName --access public
 ```
 
 5. Publish to PyPI (it asks for the token):

@@ -31,7 +31,7 @@ from .errors import (
     ZenithError,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 ABI_VERSION = _native.ABI_VERSION
 
 __all__ = [
