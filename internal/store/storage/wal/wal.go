@@ -19,6 +19,10 @@ import (
 
 // Write Ahead Log
 
+// ErrBroken is returned by appends to a log that holds a failed write which
+// could not be cut out. A checkpoint (Rotate or Reset) starts a clean log.
+var ErrBroken = errors.New("wal: an earlier failed write could not be removed from the log")
+
 type SyncMode int
 
 const (
@@ -39,6 +43,7 @@ type WAL struct {
 	buf         *bufio.Writer
 	byteWritten uint64
 	path        string
+	broken      bool // see ErrBroken; guarded by mu
 }
 
 type OpType byte
@@ -224,6 +229,10 @@ func (w *WAL) Append(ctx context.Context, r *Record) (uint64, error) {
 	}
 
 	w.mu.Lock()
+	if w.broken {
+		w.mu.Unlock()
+		return 0, ErrBroken
+	}
 
 	start := w.byteWritten
 	r.Seq = w.seq.Add(1)
@@ -269,9 +278,11 @@ func (w *WAL) abortAppendLocked(start uint64, records uint64) {
 	w.seq.Add(^(records - 1))
 	w.byteWritten = start
 	w.buf.Reset(w.file)
-	if err := w.file.Truncate(int64(start)); err == nil {
-		w.file.Seek(int64(start), io.SeekStart)
+	err := w.file.Truncate(int64(start))
+	if err == nil {
+		_, err = w.file.Seek(int64(start), io.SeekStart)
 	}
+	w.broken = w.broken || err != nil
 }
 
 // Recover reads all valid records from file, returning:
@@ -483,6 +494,9 @@ func (w *WAL) AppendBatch(ctx context.Context, records []*Record) ([]uint64, err
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.broken {
+		return nil, ErrBroken
+	}
 
 	start := w.byteWritten
 	seqs := make([]uint64, len(records))
@@ -550,6 +564,7 @@ func (w *WAL) Reset() error {
 	}
 	w.buf.Reset(w.file)
 	w.byteWritten = 0
+	w.broken = false
 	w.seq.Store(0)
 	return nil
 }

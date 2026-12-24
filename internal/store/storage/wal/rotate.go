@@ -53,6 +53,7 @@ func (w *WAL) Rotate(archivePath string) error {
 	w.file = nf
 	w.buf.Reset(nf)
 	w.byteWritten = 0
+	w.broken = false
 	syncDir(filepath.Dir(w.path))
 	return nil
 }
