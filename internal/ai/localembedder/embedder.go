@@ -17,6 +17,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/ai/modelspec"
@@ -185,6 +187,12 @@ func (e *Embedder) EmbedQuery(_ context.Context, text string) ([]float32, error)
 }
 
 func (e *Embedder) embedOne(text string) ([]float32, error) {
+	return e.embed(text, e.model.infer)
+}
+
+type inferFunc func(inputIDs, attnMask, typeIDs []int64, batchSize, seqLen, hiddenSize int) ([]float32, error)
+
+func (e *Embedder) embed(text string, infer inferFunc) ([]float32, error) {
 	ids := e.tok.encodeIDs(text, e.window)
 	seqLen := seqLenFor(len(ids), e.window)
 
@@ -196,51 +204,62 @@ func (e *Embedder) embedOne(text string) ([]float32, error) {
 		flatMask[i] = 1
 	}
 
-	hidden, err := e.model.infer(flatIDs, flatMask, flatTypeIDs, 1, seqLen, e.hiddenDims())
+	hidden, err := infer(flatIDs, flatMask, flatTypeIDs, 1, seqLen, e.hiddenDims())
 	if err != nil {
 		return nil, err
 	}
 	return e.pool(hidden, flatMask, seqLen), nil
 }
 
-// EmbedBatch returns embeddings for all texts in a single ONNX forward pass.
-// The batch is padded to the longest sequence it contains, not to the window.
-func (e *Embedder) EmbedBatch(_ context.Context, texts []string) ([][]float32, error) {
+// EmbedBatch returns the embeddings of texts, each computed on its own, several
+// at once. A text gets the same vector as from Embed whatever is beside it: the
+// int8 model quantises a forward pass as a whole, so batching texts into one
+// pass changes their vectors, and pays for the padding besides.
+func (e *Embedder) EmbedBatch(ctx context.Context, texts []string) ([][]float32, error) {
 	if len(texts) == 0 {
 		return nil, nil
 	}
-	n := len(texts)
-	encoded := make([][]int64, n)
-	longest := 0
-	for i, t := range texts {
-		encoded[i] = e.tok.encodeIDs(e.spec.DocPrefix+t, e.window)
-		if len(encoded[i]) > longest {
-			longest = len(encoded[i])
-		}
-	}
-	seqLen := seqLenFor(longest, e.window)
-
-	flatIDs := make([]int64, n*seqLen)
-	flatMask := make([]int64, n*seqLen)
-	flatTypeIDs := make([]int64, n*seqLen)
-	for i, ids := range encoded {
-		base := i * seqLen
-		copy(flatIDs[base:], ids)
-		for j := range ids {
-			flatMask[base+j] = 1
-		}
-	}
-
-	hidden, err := e.model.infer(flatIDs, flatMask, flatTypeIDs, n, seqLen, e.hiddenDims())
+	session, err := e.model.batchSession()
 	if err != nil {
 		return nil, err
 	}
+	infer := func(inputIDs, attnMask, typeIDs []int64, n, seqLen, hidden int) ([]float32, error) {
+		return e.model.run(session, inputIDs, attnMask, typeIDs, n, seqLen, hidden)
+	}
 
-	chunkSize := seqLen * e.hiddenDims()
-	result := make([][]float32, n)
-	for i := range texts {
-		chunk := hidden[i*chunkSize : (i+1)*chunkSize]
-		result[i] = e.pool(chunk, flatMask[i*seqLen:(i+1)*seqLen], seqLen)
+	result := make([][]float32, len(texts))
+	var (
+		wg    sync.WaitGroup
+		next  atomic.Int64
+		first atomic.Pointer[error]
+	)
+	for range min(len(texts), cap(e.model.slots)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for first.Load() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= len(texts) {
+					return
+				}
+				if err := ctx.Err(); err != nil {
+					first.CompareAndSwap(nil, &err)
+					return
+				}
+				e.model.slots <- struct{}{}
+				vec, err := e.embed(e.spec.DocPrefix+texts[i], infer)
+				<-e.model.slots
+				if err != nil {
+					first.CompareAndSwap(nil, &err)
+					return
+				}
+				result[i] = vec
+			}
+		}()
+	}
+	wg.Wait()
+	if err := first.Load(); err != nil {
+		return nil, *err
 	}
 	return result, nil
 }

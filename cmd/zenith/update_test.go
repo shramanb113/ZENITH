@@ -5,6 +5,23 @@ import (
 	"testing"
 )
 
+// The install tests describe a keyword-only build; go install can only replace that one.
+func init() { hasBuiltInModel = false }
+
+func TestRunUpdate_ModelBuildDoesNotGoInstall(t *testing.T) {
+	origVersion, origModel, origInstall, origChecker := version, hasBuiltInModel, goInstallFn, versionCheckerFn
+	defer func() {
+		version, hasBuiltInModel, goInstallFn, versionCheckerFn = origVersion, origModel, origInstall, origChecker
+	}()
+	version, hasBuiltInModel = "v1.1.0", true
+	goInstallFn = func() error { t.Error("go install would drop the built-in model"); return nil }
+	versionCheckerFn = func() (string, error) { return "v1.2.0", nil }
+
+	if err := runUpdate(); err != nil {
+		t.Fatalf("runUpdate: %v", err)
+	}
+}
+
 func TestRunUpdate_AlreadyLatest(t *testing.T) {
 	origVersion := version
 	version = "v1.2.0"
