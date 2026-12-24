@@ -400,8 +400,8 @@ func (a *collectionArgs) remove(db *zenith.DB) (any, error) {
 	}
 	if a.ID != "" {
 		// The id of a file is its path, and Delete would leave its passages.
-		_, err := db.RemoveFile(ctx, a.ID)
-		return true, err
+		n, err := db.RemoveFile(ctx, a.ID)
+		return n > 0, err
 	}
 	abs, err := filepath.Abs(a.Path)
 	if err != nil {
@@ -415,12 +415,15 @@ func (a *collectionArgs) remove(db *zenith.DB) (any, error) {
 			}
 		}
 	}
+	removed := 0
 	for file := range files {
-		if _, err := db.RemoveFile(ctx, file); err != nil {
+		n, err := db.RemoveFile(ctx, file)
+		if err != nil {
 			return nil, err
 		}
+		removed += n
 	}
-	return true, nil
+	return removed > 0, nil
 }
 
 // sourceOf describes one cited passage for the collection API.

@@ -42,7 +42,8 @@ test('index a folder, search it, read the cited lines, remove it', async () => {
   assert.strictEqual(span.text, 'function refreshToken() { return 401; }');
   assert.strictEqual(span.startLine, 101);
 
-  await zenith.remove({ collection, path: src });
+  assert.strictEqual(await zenith.remove({ collection, id: 'no-such-id' }), false);
+  assert.strictEqual(await zenith.remove({ collection, path: src }), true);
   const rest = await zenith.search({ collection, query: 'refresh token' });
   assert.deepStrictEqual(rest.sources.map((s) => s.id), ['n1']);
 });

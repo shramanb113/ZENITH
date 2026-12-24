@@ -368,9 +368,9 @@ def read(*, collection: str, file: Optional[str] = None, id: Optional[str] = Non
                        start_line=start_line, end_line=end_line, page=page, max_tokens=max_tokens)
 
 
-def remove(*, collection: str, path: Any = None, id: Optional[str] = None) -> None:  # noqa: A002
-    """Remove a document by ``id``, or a file or folder by ``path``."""
-    _collection("collection_remove", collection,
+def remove(*, collection: str, path: Any = None, id: Optional[str] = None) -> bool:  # noqa: A002
+    """Remove a document by ``id``, or a file or folder by ``path``. False: there was nothing to remove."""
+    return _collection("collection_remove", collection,
                 path=None if path is None else _text("path", os.fspath(path)), id=id)
 
 
