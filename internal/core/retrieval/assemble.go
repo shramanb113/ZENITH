@@ -6,6 +6,7 @@ package retrieval
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -78,6 +79,7 @@ func Assemble(hits []Hit, b Budget) Context {
 		if body == "" {
 			continue
 		}
+		body = lineMarker.ReplaceAllString(body, `${1}\[${2}]`)
 		n := len(out.Citations) + 1
 		piece := fmt.Sprintf("[%d] %s", n, body)
 		cost := count(piece)
@@ -107,6 +109,11 @@ func Assemble(hits []Hit, b Budget) Context {
 	out.Text = sb.String()
 	return out
 }
+
+// lineMarker is what a passage number looks like at the start of a line. In a
+// passage's own text it is escaped, so that indexed text cannot pose as another
+// source.
+var lineMarker = regexp.MustCompile(`(?m)^([ \t]*)\[(\d+)\]`)
 
 // fitPrefix returns "[n] " plus the longest word-prefix of body whose total
 // size is within max tokens, or "" when not even one word fits.
