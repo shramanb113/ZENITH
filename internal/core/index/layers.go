@@ -76,9 +76,26 @@ func (l *segLayer) cloneDead() []uint64 { return append([]uint64(nil), l.dead...
 // ---- attribute (de)serialisation ----
 
 type wireAttr struct {
-	K AttrKind `json:"k"`
-	S string   `json:"s,omitempty"`
-	N float64  `json:"n,omitempty"`
+	K AttrKind   `json:"k"`
+	S string     `json:"s,omitempty"`
+	N float64    `json:"n,omitempty"`
+	A []wireAttr `json:"a,omitempty"` // elements of an AttrArray
+}
+
+func toWire(v AttrValue) wireAttr {
+	w := wireAttr{K: v.Kind, S: v.S, N: v.N}
+	for _, el := range v.Arr {
+		w.A = append(w.A, toWire(el))
+	}
+	return w
+}
+
+func fromWire(w wireAttr) AttrValue {
+	v := AttrValue{Kind: w.K, S: w.S, N: w.N}
+	for _, el := range w.A {
+		v.Arr = append(v.Arr, fromWire(el))
+	}
+	return v
 }
 
 func encodeAttrs(a Attrs) []byte {
@@ -87,7 +104,7 @@ func encodeAttrs(a Attrs) []byte {
 	}
 	m := make(map[string]wireAttr, len(a))
 	for k, v := range a {
-		m[k] = wireAttr{K: v.Kind, S: v.S, N: v.N}
+		m[k] = toWire(v)
 	}
 	b, _ := json.Marshal(m) // string keys and plain scalars cannot fail to marshal
 	return b
@@ -102,8 +119,8 @@ func decodeAttrs(b []byte) Attrs {
 		return nil
 	}
 	out := make(Attrs, len(m))
-	for k, v := range m {
-		out[k] = AttrValue{Kind: v.K, S: v.S, N: v.N}
+	for k, w := range m {
+		out[k] = fromWire(w)
 	}
 	return out
 }
