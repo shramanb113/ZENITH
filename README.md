@@ -51,9 +51,13 @@ zenith search --embedder ollama "quarterly invoice"
 zenith status --embedder ollama   # what's indexed, what's stale, what it costs on disk
 ```
 
+From the first release after 0.2.0, `go install github.com/shramanb113/ZENITH/cmd/zenith@latest` works too. A build from the Go module does not carry the model (it is too big for git): fetch it once with `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest`.
+
 The index follows your files. Delete one and `zenith index` (or `zenith prune`) drops its documents; `zenith prune --dry-run` shows what would go first. Only files that are certainly gone are dropped, and `zenith search` hides their results meanwhile. Run the dry run first on Linux and macOS: files on a drive or share that is not mounted look deleted there. `zenith watch run ~/Documents` keeps it up to date as you work (`zenith watch add` and `zenith watch start` for a saved list), and `zenith search` in another terminal can read it meanwhile. Later commands read the Ollama model from the index, so you only name it when you first build it (give `--ollama-url` again if Ollama is not on `localhost`). An API index needs the same `--embedder` flags on every command. While the model is not answering, the watcher keeps the old version of a changed file and retries.
 
 ## From Go
+
+`go get github.com/shramanb113/ZENITH` (from the first release after 0.2.0). For the built-in model, run `zenith-assets` (above) once on each machine your program runs on; until then search is keyword-only and says so. Ollama and API models need nothing extra.
 
 ```go
 db, err := zenith.Open("notes.db")
@@ -93,7 +97,7 @@ const evidence = await search({
   contextBudget: 4000,
 });
 evidence.context;   // numbered passages for a prompt
-evidence.sources;   // file, startLine and endLine of each
+evidence.sources;   // text, file, startLine, endLine and relevance of each
 ```
 
 Python is the same in snake_case: `zenith.index(...)`, `zenith.search(..., top_k=10, context_budget=4000)`.
@@ -101,6 +105,10 @@ Python is the same in snake_case: `zenith.index(...)`, `zenith.search(..., top_k
 **[The full TypeScript and Python guide](reference/SDK.md)** covers filters, reading more of a result, removing, Ollama and errors. The Python package is not on PyPI yet: build it from this repo. The lower-level `open()` / `add()` / `retrieve()` API, for one index file you manage yourself, is still there.
 
 Any other language can load `libzenith`, which is two C functions: `zenith_call(method, json)` and `zenith_free(reply)`.
+
+### LangChain.js and LangGraph.js
+
+[`bindings/langchain`](bindings/langchain/README.md) is a `ZenithRetriever` and an agent tool, `@zenith-search/langchain`. It is not on npm yet: install it from this repo.
 
 ## Your own embedding model
 
@@ -133,13 +141,16 @@ zenith-mcp install --allow-dir ~/projects/myapp --embedder ollama
 
 The agent gets `index_folder` (only with `--allow-dir`), `retrieve` (passages with file and lines), `read_document` (read more around them), `search_collection`, `upsert_document`, `get_document`, `delete_document` and `list_collections`. See [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt).
 
+The release archives have `zenith-mcp` too, model included. The `zenith-mcp` package on npm is somebody else's program, not this one.
+
 ## Things worth knowing
 
 - **Durability.** Every write goes to a write-ahead log before anything else, and a batch is all-or-nothing. The crash tests replay every possible power-cut point, not just a few.
 - **One file, no daemon.** The index is a file plus a few siblings (`.wal`, segments, a fuzzy dictionary). Copy them together to move it.
 - **Relevance is calibrated against your own index.** The first search measures how similar the model finds unrelated text, and once an index holds 50+ passages it re-measures against the index itself, so a book on databases is not fooled by "capital city of Australia". Questions of three or more words lean on meaning; one or two words are looked up as keywords. Measured on two real PDFs with hand-labelled questions (`demo/eval/`), at `min_relevance` 0.5: a 590-page database book (54 answerable, 30 unanswerable) returns the right page first for 85% of questions, answers 96%, and correctly returns nothing for 93% of unanswerable ones; a 276-slide Linux deck (46 and 30) gets 78%, 100% and 97%. The misses are paraphrases with no shared vocabulary ("show how much disk space is left" for a slide about `df`) and a few questions that share real words with the document ("heartbeat monitor for patients"). These book sets were measured with the bundled model only; check the 0.5 default on your own data (`zenith search --explain` shows the evidence behind each number).
+- **Leave the project's name out of the question.** A word that is all over your documents can make `relevance` high for something they never mention.
 - **Paraphrases with no shared words.** The bundled `gte-small` finds "how do I stop two copies of the same data from disagreeing" but struggles with "how do I find out how much free space I have" (a slide about `df`): on 10 such questions per document it shows the right page for 9 of 10 in the book and 5 of 10 in the Linux deck. The larger `gte-base` (`zenith models pull gte-base`, then `zenith.open(path, model="gte-base")`) lifts the deck to 7 of 10 and the first-result rate from 78% to 85%, but rejects more unanswerable questions wrongly on the book (80% against 93%) and is about three times slower to index. `bge-base-en-v1.5` and `e5-base-v2` were measured too and did not beat it.
-- **Languages.** The bundled model is English. Multilingual models are available (`zenith models list`) but less tested. Thai and other scripts that need a dictionary to split words are not handled.
+- **Languages.** The bundled model is English, and `relevance` is not to be trusted for other languages: an unrelated file can score 0.7 or more. Multilingual models are available (`zenith models list`) but less tested. Thai and other scripts that need a dictionary to split words are not handled.
 - **Plain text, Markdown, code, HTML, PDF and images** (OCR) are supported. Empty, binary and very large files are skipped with a reason rather than indexed.
 - **Hosted version.** Not built.
 
