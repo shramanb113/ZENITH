@@ -214,6 +214,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 
 	if o.readOnly {
 		// No lock, no log, no writes: load the last checkpoint and stop.
+		eng.SetReadOnly()
 		if err := eng.Load(absPath); err != nil && !os.IsNotExist(err) {
 			switch {
 			case errors.Is(err, index.ErrIncompatibleVersion):

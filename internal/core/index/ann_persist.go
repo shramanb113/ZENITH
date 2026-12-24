@@ -56,7 +56,7 @@ func (e *Engine) SaveANN() error {
 	g, path, changes, saved := e.ann, e.dbPath, e.annChanges, e.annSaved
 	ident := e.annIdentity()
 	e.mu.RUnlock()
-	if g == nil || path == "" {
+	if g == nil || path == "" || e.readOnly {
 		return nil
 	}
 	if changes == 0 && saved {
@@ -112,7 +112,7 @@ func (e *Engine) SaveANN() error {
 // maybeSaveANNAsyncLocked starts a background SaveANN when many graph mutations
 // piled up since the last one (force: whenever any did). Engine.mu held.
 func (e *Engine) maybeSaveANNAsyncLocked(force bool) {
-	if e.ann == nil || e.dbPath == "" {
+	if e.ann == nil || e.dbPath == "" || e.readOnly {
 		return
 	}
 	if e.annChanges == 0 || (!force && e.annChanges < annSaveEvery) {

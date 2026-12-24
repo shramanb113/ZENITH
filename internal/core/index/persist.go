@@ -452,7 +452,46 @@ func (e *Engine) Load(path string) error {
 	return e.loadLocked(pathutil.Clean(path))
 }
 
+// loadTestHook, when set by a test, runs between reading the manifest and
+// opening the segments it lists.
+var loadTestHook func()
+
+// readOnlyLoadTries bounds how often a read-only load starts over because a
+// live writer changed the index underneath it.
+const readOnlyLoadTries = 20
+
 func (e *Engine) loadLocked(path string) error {
+	err := e.loadOnceLocked(path)
+	// A writer may replace the manifest and delete the segments it no longer
+	// lists between our two reads: the new manifest is then the one to read.
+	for try := 1; e.readOnly && try < readOnlyLoadTries && retryableLoad(err); try++ {
+		time.Sleep(time.Duration(try) * 5 * time.Millisecond)
+		err = e.loadOnceLocked(path)
+	}
+	return err
+}
+
+func retryableLoad(err error) bool {
+	if fsx.HeldByOther(err) {
+		return true
+	}
+	// Only a listed segment that has gone; a missing manifest is a fresh start.
+	var seg *missingSegmentError
+	return errors.As(err, &seg)
+}
+
+type missingSegmentError struct {
+	file string
+	err  error
+}
+
+func (m *missingSegmentError) Error() string {
+	return fmt.Sprintf("index: open segment %s: %v", m.file, m.err)
+}
+
+func (m *missingSegmentError) Unwrap() error { return m.err }
+
+func (e *Engine) loadOnceLocked(path string) error {
 	start := time.Now()
 	name, dims, m, err := readManifest(path)
 	if err != nil {
@@ -467,6 +506,9 @@ func (e *Engine) loadLocked(path string) error {
 
 	// Open every segment before touching engine state, so a failure leaves the
 	// engine exactly as it was.
+	if loadTestHook != nil {
+		loadTestHook()
+	}
 	dir := pathutil.Dir(path)
 	layers := make([]*segLayer, 0, len(m.Segments))
 	closeAll := func() {
@@ -479,6 +521,9 @@ func (e *Engine) loadLocked(path string) error {
 		seg, err := segment.Open(file)
 		if err != nil {
 			closeAll()
+			if errors.Is(err, os.ErrNotExist) {
+				return &missingSegmentError{file: ms.File, err: err}
+			}
 			return fmt.Errorf("index: open segment %s: %w", ms.File, err)
 		}
 		if seg.Dims() != dims && seg.NumVecs()+seg.NumWords() > 0 {
@@ -529,7 +574,11 @@ func (e *Engine) loadLocked(path string) error {
 
 	e.attrIdx = rebuildAttrIndex(e.attrs)
 
-	gcSegments(path, m)
+	// A read-only load deletes nothing: an unlisted segment or manifest temp
+	// file may be what a live writer is committing right now.
+	if !e.readOnly {
+		gcSegments(path, m)
+	}
 	e.rebuildANNAfterLoadLocked()
 
 	if e.fstPath != "" && e.tryLoadFSTFromDiskLocked() {

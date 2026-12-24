@@ -187,6 +187,7 @@ type Engine struct {
 	fstSize  int  // informational only — last rebuild's term count
 	fstDirty bool // true when the vocabulary has changed since the last FST build
 	fstPath  string
+	readOnly bool // never delete or write files (see SetReadOnly)
 
 	journal DocumentJournal
 }
@@ -237,6 +238,10 @@ func NewEngine(cfg *config.Config, emb embedding.Embedder, scr ranking.Scorer, a
 }
 
 func (e *Engine) SetFSTPath(path string)               { e.fstPath = path }
+
+// SetReadOnly makes Load and the engine's background work leave every file as it
+// is. Call it before Load on an index another process may be writing.
+func (e *Engine) SetReadOnly() { e.readOnly = true }
 func (e *Engine) SetDocumentJournal(j DocumentJournal) { e.journal = j }
 
 // RebuildFST rebuilds the FST from the current global vocabulary.
@@ -256,7 +261,7 @@ func (e *Engine) rebuildFSTLocked() error {
 	e.inverted.RUnlock()
 
 	var buildErr error
-	if e.fstPath != "" {
+	if e.fstPath != "" && !e.readOnly {
 		buildErr = e.fst.BuildToFile(terms, e.fstPath)
 	} else {
 		buildErr = e.fst.Build(terms)

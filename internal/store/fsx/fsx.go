@@ -9,6 +9,10 @@
 package fsx
 
 import (
+	"errors"
+	"runtime"
+	"syscall"
+	"time"
 	"io"
 	"os"
 	"path/filepath"
@@ -161,8 +165,25 @@ func Rename(oldpath, newpath string) error {
 			return err
 		}
 	}
-	return os.Rename(oldpath, newpath)
+	err := os.Rename(oldpath, newpath)
+	// On Windows a file that someone has open (a reader of the manifest, a virus
+	// scanner) cannot be renamed over. Such holds are short: wait them out.
+	for wait := time.Millisecond; err != nil && heldByOther(err) && wait < time.Second; wait *= 2 {
+		time.Sleep(wait)
+		err = os.Rename(oldpath, newpath)
+	}
+	return err
 }
+
+// heldByOther reports a Windows "access denied" or "sharing violation".
+func heldByOther(err error) bool {
+	const sharingViolation = syscall.Errno(32)
+	return runtime.GOOS == "windows" && (errors.Is(err, os.ErrPermission) || errors.Is(err, sharingViolation))
+}
+
+// HeldByOther reports an error that means another process has the file open in a
+// way that blocks this one for now. It is always false outside Windows.
+func HeldByOther(err error) bool { return heldByOther(err) }
 
 // Remove is os.Remove.
 func Remove(path string) error {
