@@ -36,6 +36,13 @@ Get-ChildItem -Recurse -Filter zenith-search-*-arm64-0.2.1.tgz | ForEach-Object 
 npm publish (Get-ChildItem -Recurse -Filter zenith-search-0.2.1.tgz | Select-Object -First 1).FullName --access public
 ```
 
+   Then the LangChain package, which needs `zenith-search` to be there first. CI does not build it: publish it
+   from a clone, at the same version (set it in `bindings/langchain/package.json`).
+
+```powershell
+npm publish ./bindings/langchain --access public
+```
+
 5. Publish to PyPI (it asks for the token):
 
 ```powershell
