@@ -129,6 +129,15 @@ func suggestParams(r *http.Request) (prefix string, n int, err error) {
 	return prefix, n, nil
 }
 
+// queryInt is a non-negative query parameter, 0 when absent or unreadable.
+func queryInt(r *http.Request, name string) int {
+	n, err := strconv.Atoi(r.URL.Query().Get(name))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
 // facetParams reads ?fields=a,b&top_k=<k> for the corpus-wide facet endpoints.
 func facetParams(r *http.Request) (fields []string, topK int, err error) {
 	for _, f := range strings.Split(r.URL.Query().Get("fields"), ",") {

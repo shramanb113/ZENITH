@@ -1029,8 +1029,34 @@ MIT
 `zenith serve --http :7700` serves ZENITH over HTTP/JSON, so services that are not written in Go
 can use its hybrid matching without gRPC code generation.
 
-It also answers part of the Chroma **v1** REST API (`/api/v1/...`). Current Chroma clients (`chromadb`
-1.0 and later) speak v2 and do not work with it.
+It also answers the collection calls of the Chroma REST API, v1 and v2: see "Chroma clients".
+
+### Chroma clients
+
+Collections are also reachable through Chroma's API, checked with the `chromadb` 3.5.0 JavaScript client:
+create, get, list and delete a collection, then `add`, `upsert`, `get`, `query`, `delete` and `count`.
+There is one tenant (`default_tenant`) and one database (`default_database`), a collection's id is its name,
+names are lowercase, and with `--key` the client sends it as the `x-chroma-token` header.
+
+ZENITH embeds text itself. The embeddings a client sends beside documents are ignored, but Chroma's
+JavaScript client embeds a query itself and sends only the vector. Give the collection this embedding
+function, which puts the text into the vector for ZENITH to read back:
+
+```js
+import { ChromaClient } from "chromadb";
+
+const enc = new TextEncoder();
+const zenith = { generate: async (texts) => texts.map((t) => [...enc.encode("zenith:" + t)]) };
+
+const client = new ChromaClient({ host: "127.0.0.1", port: 7700 });
+const docs = await client.getOrCreateCollection({ name: "docs", embeddingFunction: zenith });
+await docs.add({ ids: ["a"], documents: ["The refund window is thirty days."] });
+await docs.query({ queryTexts: ["how long do refunds take"], nResults: 3 });
+```
+
+A real embedding sent to `query` is refused. A client that can send `query_texts` needs no embedding function.
+Not supported: `whereDocument`, `ids` on `query`, stored collection metadata or configuration, and returning
+embeddings. `distances` are `1 - score`, a ranking aid and not a vector distance. `add` of an existing id replaces it.
 
 ### Ephemeral namespaces (/v1/ns/*)
 
