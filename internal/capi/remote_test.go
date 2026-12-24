@@ -168,3 +168,64 @@ func TestRemoteOptionsRefused(t *testing.T) {
 	}
 	send(t, "close", map[string]any{"handle": h})
 }
+
+func TestCollectionsWithAPIEmbedder(t *testing.T) {
+	m := startModel(t)
+	t.Setenv("ZENITH_EMBED_API_KEY", capiKey)
+	dir := t.TempDir()
+	t.Cleanup(func() { send(t, "collection_close", map[string]any{}) })
+	call := func(method string, options map[string]any) remoteReply {
+		t.Helper()
+		options["dir"], options["collection"] = dir, "docs"
+		return send(t, method, map[string]any{"options": options})
+	}
+	api := map[string]any{"url": m.url, "model": "my-model", "document_prefix": "doc! "}
+	docs := []any{map[string]any{"id": "a", "text": "alpha"}}
+
+	if r := call("collection_index", map[string]any{"api_embedder": api, "documents": docs}); !r.OK {
+		t.Fatal(r.Error)
+	}
+	if got := m.input.Load(); got != "doc! alpha" {
+		t.Errorf("input = %q", got)
+	}
+	if got := m.auth.Load(); got != "Bearer "+capiKey {
+		t.Errorf("Authorization = %q", got)
+	}
+	if r := call("collection_search", map[string]any{"api_embedder": api, "query": "alpha"}); !r.OK {
+		t.Fatal(r.Error)
+	}
+
+	// Another model, or none, must not read the collection, open or not.
+	other := map[string]any{"url": m.url, "model": "other"}
+	for name, options := range map[string]map[string]any{
+		"another model": {"api_embedder": other, "query": "alpha"},
+		"no model":      {"embedder": "keyword", "query": "alpha"},
+	} {
+		if r := call("collection_search", options); r.Code != "embedder_mismatch" {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+
+	for name, options := range map[string]map[string]any{
+		"both":         {"api_embedder": api, "embedder": "ollama", "query": "x"},
+		"no model":     {"api_embedder": map[string]any{}, "query": "x"},
+		"a key":        {"api_embedder": map[string]any{"model": "m", "api_key": "sk-inline"}, "query": "x"},
+		"remote http":  {"api_embedder": map[string]any{"model": "m", "url": "http://example.test"}, "query": "x"},
+		"embedder=api": {"embedder": "api", "query": "x"},
+	} {
+		r := call("collection_search", options)
+		if r.OK || r.Code != "invalid_argument" || strings.Contains(r.Error, capiKey) || strings.Contains(r.Error, "sk-inline") {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+
+	send(t, "collection_close", map[string]any{})
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if b, rerr := os.ReadFile(p); rerr == nil && strings.Contains(string(b), capiKey) {
+				t.Errorf("the key was written to %s", p)
+			}
+		}
+		return nil
+	})
+}

@@ -200,10 +200,23 @@ function options(what, o, names) {
   return out;
 }
 
-/** Where collections live and which model reads them: { dir, embedder: 'ollama' | 'keyword' }. */
+const API_NAMES = ['url', 'model', 'queryPrefix', 'documentPrefix', 'allowInsecureHttp'];
+
+/**
+ * Where collections live and which model reads them:
+ * { dir, embedder: 'ollama' | 'keyword' } or { dir, apiEmbedder: { model, url } }.
+ */
 function configure(o = {}) {
-  config = options('configure', o, ['dir', 'embedder']);
-  if (config.dir !== undefined) config.dir = path.resolve(text('dir', config.dir));
+  const next = options('configure', o, ['dir', 'embedder', 'apiEmbedder']);
+  if (next.dir !== undefined) next.dir = path.resolve(text('dir', next.dir));
+  if (next.apiEmbedder !== undefined) {
+    if (next.embedder !== undefined) throw new InvalidArgumentError('configure(): give either embedder or apiEmbedder, not both');
+    const api = options('configure apiEmbedder', next.apiEmbedder, API_NAMES);
+    text('apiEmbedder.model', api.model);
+    next.api_embedder = remoteOptions('apiEmbedder', api);
+    delete next.apiEmbedder;
+  }
+  config = next;
 }
 
 const SNAKE = { topK: 'top_k', contextBudget: 'context_budget', startLine: 'start_line', endLine: 'end_line', maxTokens: 'max_tokens' };

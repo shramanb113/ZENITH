@@ -1,8 +1,9 @@
 # zenith-search
 
 Search your own code and documents from Node, and get back cited text that is ready to put in a prompt.
-Keyword, typo-tolerant, phonetic and meaning-based search in one call. It runs inside your process: no server,
-no API key, and your text stays on your machine.
+Keyword, typo-tolerant, phonetic and meaning-based search in one call. It runs inside your process: no server.
+With the built-in model there is no API key and your text stays on your machine; you can also
+[use your own embeddings API](#use-an-embeddings-api).
 
 ```bash
 npm install zenith-search
@@ -132,6 +133,8 @@ await remove({ collection: 'engineering', path: './services/billing' });
 | `'ollama'` | `nomic-embed-text` on your Ollama | `ollama pull nomic-embed-text`, Ollama running locally |
 | `'keyword'` | No model: word matching only | Nothing |
 
+For an OpenAI-compatible API, give `apiEmbedder` in place of `embedder`: see the next section.
+
 Call `configure` before the other functions. A collection remembers its model, so use a new collection name
 when you change it. `dir` changes where collections are saved.
 
@@ -139,6 +142,82 @@ when you change it. `dir` changes where collections are saved.
 configure({ embedder: 'ollama' });
 await index({ collection: 'engineering-ollama', path: './docs' });
 ```
+
+## Use an embeddings API
+
+ZENITH can embed with any API that has OpenAI's `/v1/embeddings` shape.
+
+> **Your text leaves your machine.** The text of every document and every query is sent to the provider, and so
+> are the file names, the last few folders of each file's path, and headings. Searching sends text too: sentences
+> from the passages found are embedded to pick the lines to show. Your provider bills all of it.
+
+Put the key in a file named `.env`, and add `.env` to your `.gitignore`:
+
+```ini
+ZENITH_EMBED_API_KEY=your-key
+```
+
+Then name the model. Save this as `search.mjs`:
+
+```js
+import { configure, index, search, close } from 'zenith-search';
+
+configure({ apiEmbedder: { model: 'text-embedding-3-small' } });
+
+await index({ collection: 'engineering-api', path: './docs' });
+const { context } = await search({ collection: 'engineering-api', query: 'what to do when logins fail' });
+console.log(context);
+await close();
+```
+
+On Node 20.6 or newer, Node reads the file itself:
+
+```bash
+node --env-file=.env search.mjs
+```
+
+On Node 18, install [dotenv](https://www.npmjs.com/package/dotenv) (`npm install dotenv`), add this as the first
+line of `search.mjs`, and run `node search.mjs`:
+
+```js
+import 'dotenv/config';
+```
+
+In CommonJS the line is `require('dotenv').config();`.
+
+The key is read from the `ZENITH_EMBED_API_KEY` environment variable and nowhere else. It is not an option: passing
+`apiKey` throws. ZENITH does not save it or log it. If your key is already in another variable, copy it before the
+first call:
+
+```js
+process.env.ZENITH_EMBED_API_KEY = process.env.OPENAI_API_KEY;
+```
+
+### Another provider
+
+Give its address as `url`: a base address, with or without `/v1`, or the full `.../embeddings` address.
+
+```js
+configure({ apiEmbedder: { url: 'https://api.example.com/v1', model: 'their-model-name' } });
+```
+
+| `apiEmbedder` | Meaning |
+|---|---|
+| `model` | Required. The name the provider gives the model |
+| `url` | Default `https://api.openai.com` |
+| `queryPrefix`, `documentPrefix` | Text put before each query or document, if the model asks for it. Known models (E5, `nomic-embed-text`, `mxbai-embed-large`) get theirs without it |
+| `allowInsecureHttp` | The key is refused over plain `http://` to another machine unless this is `true` |
+
+A server on your own machine that needs no key works over `http://localhost:...`; leave the variable unset.
+
+### Changing the model
+
+A collection remembers the provider's host, the model and the document prefix. Opening it with another one, or
+with the built-in model, throws `EmbedderMismatchError`, because vectors from different models cannot be compared.
+Use a new collection name and index again. Every program that reads the collection needs the same `configure` call
+and the key.
+
+A request the provider refuses (a wrong key, say) throws `EmbeddingError`. It is not replaced by another model.
 
 ## Errors
 
@@ -155,8 +234,8 @@ await close();
 ```
 
 `InvalidArgumentError`, `NotFoundError`, `LockedError` (another process has the collection open),
-`EmbedderMismatchError` (built with a different model) and `EmbeddingError` (Ollama did not answer). Each has a
-stable `.code`.
+`EmbedderMismatchError` (built with a different model) and `EmbeddingError` (Ollama or the API did not answer).
+Each has a stable `.code`.
 
 ## Good to know
 

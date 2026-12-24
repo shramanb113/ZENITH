@@ -69,8 +69,11 @@ export class Database {
 
 export function open(file?: string | URL, options?: OpenOptions): Database;
 
-/** Where collections live (default ~/.zenith/sdk) and which model reads them (default: the bundled one). */
-export function configure(options?: { dir?: string; embedder?: 'ollama' | 'keyword' }): void;
+/**
+ * Where collections live (default ~/.zenith/sdk) and which model reads them (default: the bundled one).
+ * Give embedder or apiEmbedder, not both. A collection remembers its model.
+ */
+export function configure(options?: { dir?: string; embedder?: 'ollama' | 'keyword'; apiEmbedder?: ApiEmbedderOptions }): void;
 export type Metadata = Attrs;
 export interface IndexRequest {
   collection: string;

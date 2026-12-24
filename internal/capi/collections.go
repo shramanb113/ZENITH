@@ -6,6 +6,7 @@ package capi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -22,6 +23,8 @@ type collectionArgs struct {
 	Collection string `json:"collection"`
 	Dir        string `json:"dir"`      // default ~/.zenith/sdk
 	Embedder   string `json:"embedder"` // "" (bundled model), "ollama" or "keyword"
+	// APIEmbedder selects an OpenAI-compatible API instead; not with Embedder.
+	APIEmbedder *apiOpts `json:"api_embedder"`
 
 	// index, remove
 	Path      string               `json:"path"`
@@ -50,8 +53,8 @@ type collectionDocument struct {
 }
 
 type openCollection struct {
-	db       *zenith.DB
-	embedder string
+	db    *zenith.DB
+	model string // what the collection was opened with (collectionArgs.model)
 }
 
 var (
@@ -103,14 +106,28 @@ func callCollection(method, optsJSON string) (any, error) {
 	return a.remove(db)
 }
 
+// model names the choice of model, to tell when an open collection has to be
+// reopened. The API key is not part of it.
+func (a *collectionArgs) model() string {
+	b, _ := json.Marshal([]any{a.Embedder, a.APIEmbedder}) // strings and bools only
+	return string(b)
+}
+
 // open returns the collection's database; only indexing creates one.
 func (a *collectionArgs) open(create bool) (*zenith.DB, error) {
 	if !collectionName.MatchString(a.Collection) {
 		return nil, badArg("collection %q: use letters, digits, dot, dash and underscore, at most 64", a.Collection)
 	}
 	var opts []zenith.Option
+	if a.Embedder != "" && a.APIEmbedder != nil {
+		return nil, badArg("give either embedder or api_embedder, not both")
+	}
 	switch a.Embedder {
 	case "":
+		var err error
+		if opts, err = remoteOptions(nil, a.APIEmbedder); err != nil {
+			return nil, err
+		}
 	case "ollama":
 		opts = append(opts, zenith.WithOllama("", "nomic-embed-text"))
 	case "keyword":
@@ -130,8 +147,9 @@ func (a *collectionArgs) open(create bool) (*zenith.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("zenith: %w", err)
 	}
+	model := a.model()
 	if c, ok := collections[path]; ok {
-		if c.embedder == a.Embedder {
+		if c.model == model {
 			return c.db, nil
 		}
 		delete(collections, path)
@@ -151,7 +169,7 @@ func (a *collectionArgs) open(create bool) (*zenith.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	collections[path] = openCollection{db, a.Embedder}
+	collections[path] = openCollection{db, model}
 	return db, nil
 }
 
