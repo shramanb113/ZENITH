@@ -219,7 +219,7 @@ function configure(o = {}) {
   config = next;
 }
 
-const SNAKE = { topK: 'top_k', contextBudget: 'context_budget', startLine: 'start_line', endLine: 'end_line', maxTokens: 'max_tokens' };
+const SNAKE = { minRelevance: 'min_relevance', maxPerSource: 'max_per_source', topK: 'top_k', contextBudget: 'context_budget', startLine: 'start_line', endLine: 'end_line', maxTokens: 'max_tokens' };
 
 async function collectionCall(method, o) {
   const args = { ...config };
@@ -263,10 +263,12 @@ async function index(o) {
 }
 
 async function search(o) {
-  const a = options('search', o, ['collection', 'query', 'mode', 'topK', 'filters', 'contextBudget']);
+  const a = options('search', o, ['collection', 'query', 'mode', 'topK', 'filters', 'contextBudget', 'minRelevance', 'maxPerSource']);
   text('query', a.query);
   if (a.topK !== undefined) positiveInt('topK', a.topK);
   if (a.contextBudget !== undefined) positiveInt('contextBudget', a.contextBudget);
+  if (a.minRelevance !== undefined && !Number.isFinite(a.minRelevance)) throw new InvalidArgumentError('minRelevance must be a number');
+  if (a.maxPerSource !== undefined && !Number.isSafeInteger(a.maxPerSource)) throw new InvalidArgumentError('maxPerSource must be an integer');
   const r = await collectionCall('collection_search', a);
   r.sources = r.sources.map(({ start_line: startLine, end_line: endLine, ...s }) => ({ ...s, startLine, endLine }));
   return r;

@@ -338,7 +338,8 @@ def index(*, collection: str, path: Any = None, documents: Optional[Iterable[Any
 
 
 def search(*, collection: str, query: str, mode: Optional[str] = None, top_k: Optional[int] = None,
-           filters: Optional[dict] = None, context_budget: Optional[int] = None) -> Dict[str, Any]:
+           filters: Optional[dict] = None, context_budget: Optional[int] = None,
+           min_relevance: Optional[float] = None, max_per_source: Optional[int] = None) -> Dict[str, Any]:
     """Evidence for a question: ``{"context", "sources", "tokens", "truncated"}``.
 
     Each source has ``n`` (its number in ``context``), ``text``, ``id``, ``file``,
@@ -348,8 +349,13 @@ def search(*, collection: str, query: str, mode: Optional[str] = None, top_k: Op
     for name, value in (("top_k", top_k), ("context_budget", context_budget)):
         if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
             raise InvalidArgumentError(f"{name} must be a positive integer")
+    if min_relevance is not None and (not isinstance(min_relevance, (int, float)) or not math.isfinite(min_relevance)):
+        raise InvalidArgumentError("min_relevance must be a number")
+    if max_per_source is not None and (not isinstance(max_per_source, int) or isinstance(max_per_source, bool)):
+        raise InvalidArgumentError("max_per_source must be an integer")
     return _collection("collection_search", collection, query=_text("query", query), mode=mode,
-                       top_k=top_k, filters=filters, context_budget=context_budget)
+                       top_k=top_k, filters=filters, context_budget=context_budget,
+                       min_relevance=min_relevance, max_per_source=max_per_source)
 
 
 def read(*, collection: str, file: Optional[str] = None, id: Optional[str] = None,  # noqa: A002

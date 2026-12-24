@@ -89,8 +89,12 @@ export interface SearchRequest {
   mode?: 'hybrid';
   /** Most passages returned. */
   topK?: number;
-  /** A value means equals, a list any of, {gte, lte} a range. All must match. */
-  filters?: Record<string, string | number | boolean | Array<string | number | boolean> | { gte?: number; lte?: number }>;
+  /** A value means equals, a list any of, {gte, lte} a range, {not} none of, {exists} has the field. All must match. */
+  filters?: Record<string, string | number | boolean | Array<string | number | boolean> | { gte?: number; lte?: number; not?: string | number | boolean | Array<string | number | boolean>; exists?: boolean }>;
+  /** Leave out passages less relevant than this (0-1). Omit for the default: at least 0.3 of the best one's. Negative keeps every candidate. */
+  minRelevance?: number;
+  /** Most passages taken from one file or document (default 1; negative: no limit). */
+  maxPerSource?: number;
   /** Most tokens in context (default 2000). */
   contextBudget?: number;
 }

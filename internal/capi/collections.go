@@ -40,6 +40,8 @@ type collectionArgs struct {
 	TopK          int            `json:"top_k"`
 	Filters       map[string]any `json:"filters"`
 	ContextBudget int            `json:"context_budget"`
+	MinRelevance  float64        `json:"min_relevance"`
+	MaxPerSource  int            `json:"max_per_source"`
 
 	// read
 	StartLine int `json:"start_line"`
@@ -266,8 +268,17 @@ func (a *collectionArgs) index(db *zenith.DB) (any, error) {
 	return out, nil
 }
 
+// equalsSpec matches a field with a value, or with any of a list of them.
+func equalsSpec(field string, v any) map[string]any {
+	if list, ok := v.([]any); ok {
+		return map[string]any{"op": "in", "field": field, "values": list}
+	}
+	return map[string]any{"op": "eq", "field": field, "value": v}
+}
+
 // filterSpec turns {field: value} into a ZENITH filter: a plain value means
-// equals, a list any of, {"gte", "lte"} a range. All fields must match.
+// equals, a list any of, {"gte", "lte"} a range, {"not": value or list} none of,
+// {"exists": bool} has the field or not. All fields must match.
 func filterSpec(filters map[string]any) (zenith.Filter, bool, error) {
 	var zero zenith.Filter
 	if len(filters) == 0 {
@@ -280,24 +291,37 @@ func filterSpec(filters map[string]any) (zenith.Filter, bool, error) {
 	slices.Sort(fields)
 	all := make([]any, 0, len(fields))
 	for _, field := range fields {
-		switch v := filters[field].(type) {
-		case []any:
-			all = append(all, map[string]any{"op": "in", "field": field, "values": v})
-		case map[string]any:
-			leaf := map[string]any{"op": "range", "field": field}
-			for k, bound := range v {
-				switch k {
-				case "gte":
-					leaf["min"] = bound
-				case "lte":
-					leaf["max"] = bound
-				default:
-					return zero, false, badArg("filter on %q: a range takes gte and lte, not %q", field, k)
+		v, ok := filters[field].(map[string]any)
+		if !ok {
+			all = append(all, equalsSpec(field, filters[field]))
+			continue
+		}
+		rng := map[string]any{"op": "range", "field": field}
+		for k, x := range v {
+			switch k {
+			case "gte":
+				rng["min"] = x
+			case "lte":
+				rng["max"] = x
+			case "not":
+				all = append(all, map[string]any{"op": "not", "args": []any{equalsSpec(field, x)}})
+			case "exists":
+				want, ok := x.(bool)
+				if !ok {
+					return zero, false, badArg("filter on %q: exists takes true or false", field)
 				}
+				leaf := map[string]any{"op": "exists", "field": field}
+				if !want {
+					leaf = map[string]any{"op": "not", "args": []any{leaf}}
+				}
+				all = append(all, leaf)
+			default:
+				return zero, false, badArg("filter on %q: unknown operator %q; use a value, a list, or {gte, lte, not, exists}", field, k)
 			}
-			all = append(all, leaf)
-		default:
-			all = append(all, map[string]any{"op": "eq", "field": field, "value": v})
+		}
+		// An empty object stays a range, which the filter parser refuses.
+		if len(rng) > 2 || len(v) == 0 {
+			all = append(all, rng)
 		}
 	}
 	spec, err := marshal(map[string]any{"op": "and", "args": all})
@@ -326,7 +350,8 @@ func (a *collectionArgs) search(db *zenith.DB) (any, error) {
 	if ok {
 		opts = append(opts, zenith.WithFilter(f))
 	}
-	ro := zenith.RetrieveOptions{MaxTokens: a.ContextBudget, MaxPassages: a.TopK}
+	ro := zenith.RetrieveOptions{MaxTokens: a.ContextBudget, MaxPassages: a.TopK,
+		MinRelevance: a.MinRelevance, MaxPerSource: a.MaxPerSource}
 	if a.TopK > 10 {
 		ro.Candidates = 3 * a.TopK
 	}
