@@ -80,6 +80,27 @@ jobs:
         shell: bash
         run: cd bindings/node && node build_package.js --lib "${{ runner.temp }}/${{ matrix.lib }}" --plat ${{ matrix.nodeplat }}
 
+      - name: LangChain adapter tests (against this checkout's zenith-search)
+        shell: bash
+        run: |
+          cd bindings/langchain
+          npm install --no-audit --no-fund
+          ZENITH_LIB="${{ runner.temp }}/${{ matrix.lib }}" npm test
+
+      # Plain JavaScript, the same from every platform: packed once.
+      - name: LangChain adapter package
+        if: matrix.nodeplat == 'linux-x64'
+        shell: bash
+        run: |
+          cd bindings/langchain
+          version=$(node -p "require('./package.json').version")
+          library=$(node -p "require('../node/package.json').version")
+          if [ "$version" != "$library" ]; then
+            echo "bindings/langchain is $version but bindings/node is $library"; exit 1
+          fi
+          mkdir -p dist
+          npm pack --pack-destination dist
+
       - uses: actions/upload-artifact@v7
         with:
           name: libzenith-${{ matrix.nodeplat }}
@@ -87,3 +108,4 @@ jobs:
             ${{ runner.temp }}/${{ matrix.lib }}
             bindings/python/dist/*.whl
             bindings/node/dist/*.tgz
+            bindings/langchain/dist/*.tgz
