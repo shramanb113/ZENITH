@@ -140,7 +140,7 @@ func TestSpendIsRemembered(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.close()
-	if err := b.allows(0.2); !errors.Is(err, errBudget) {
+	if err := b.allows(0.2, 0); !errors.Is(err, errBudget) {
 		t.Fatalf("an earlier run's spend was forgotten: %v", err)
 	}
 }

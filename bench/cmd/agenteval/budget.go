@@ -30,6 +30,10 @@ type budget struct {
 	limit, spent float64
 	prices       prices
 	ledger       *os.File
+
+	// Caps for an API that is not billed in dollars; used when maxRequests > 0.
+	maxRequests, maxTokens int64
+	requests, tokens       int64
 }
 
 type charge struct {
@@ -52,6 +56,7 @@ func openBudget(file string, limit float64, p prices) (*budget, error) {
 			return nil, fmt.Errorf("%s is damaged, so what was spent is unknown: %w", file, err)
 		}
 		b.spent += c.USD
+		b.count(c.Usage)
 	}
 	if err := s.Err(); err != nil {
 		f.Close()
@@ -68,7 +73,20 @@ func (b *budget) worst(requestBytes int, maxOutput int64) float64 {
 	return (in*max(b.prices.In, b.prices.CacheWrite) + float64(maxOutput)*b.prices.Out) / 1e6
 }
 
-func (b *budget) allows(worst float64) error {
+func (b *budget) count(u usage) {
+	b.requests++
+	b.tokens += u.Input + u.CacheWrite + u.CacheRead + u.Output
+}
+
+// allows says whether one more request fits, given the most it can cost and use.
+func (b *budget) allows(worst float64, worstTokens int64) error {
+	if b.maxRequests > 0 {
+		if b.requests+1 > b.maxRequests || b.tokens+worstTokens > b.maxTokens {
+			return fmt.Errorf("%w: %d of %d requests and %d of %d tokens used, and the next request could use %d tokens",
+				errBudget, b.requests, b.maxRequests, b.tokens, b.maxTokens, worstTokens)
+		}
+		return nil
+	}
 	if b.spent+worst > b.limit {
 		return fmt.Errorf("%w: spent $%.4f of $%.2f, and the next request could cost $%.4f", errBudget, b.spent, b.limit, worst)
 	}
@@ -77,6 +95,7 @@ func (b *budget) allows(worst float64) error {
 
 func (b *budget) add(usd float64, u usage, note string) error {
 	b.spent += usd
+	b.count(u)
 	line, err := json.Marshal(charge{USD: usd, Note: note, Usage: u})
 	if err != nil {
 		return err

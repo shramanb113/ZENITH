@@ -60,6 +60,9 @@ func run() error {
 		out      = flag.String("out", "results/agenteval", "folder for results, spend ledger and the judging sheet")
 		doRun    = flag.Bool("run", false, "call the model (paid). Without it, only the plan is printed")
 		maxUSD   = flag.Float64("max-usd", 0, "hard spending limit in US dollars over all runs that share -out (required with -run)")
+		provider = flag.String("provider", "anthropic", "anthropic (needs ANTHROPIC_API_KEY, -max-usd) or nvidia (needs NVIDIA_API_KEY, -max-requests, -max-tokens)")
+		maxReq   = flag.Int64("max-requests", 0, "nvidia: hard limit on model requests over all runs that share -out")
+		maxTok   = flag.Int64("max-tokens", 0, "nvidia: hard limit on input plus output tokens over all runs that share -out")
 		model    = flag.String("model", "claude-opus-5-6", "model, the same for every arm")
 		effort   = flag.String("effort", "medium", "effort: low, medium, high, xhigh or max")
 		priceIn  = flag.Float64("price-in", 4, "US dollars per million input tokens")
@@ -106,15 +109,30 @@ func run() error {
 		}
 		return err
 	}
-	if *maxUSD <= 0 {
-		return errors.New("-run needs -max-usd, a limit above 0")
+	keyVar, rates := "ANTHROPIC_API_KEY", prices{In: *priceIn, Out: *priceOut, CacheRead: *priceCR, CacheWrite: *priceCW}
+	switch *provider {
+	case "anthropic":
+		if *maxUSD <= 0 {
+			return errors.New("-run needs -max-usd, a limit above 0")
+		}
+		if *model != "claude-opus-5-6" && !flagsSet("price-in", "price-out", "price-cache-read", "price-cache-write") {
+			return errors.New("the default prices are for claude-opus-5-6: give all four -price flags for another model")
+		}
+	case "nvidia":
+		keyVar, rates = "NVIDIA_API_KEY", prices{}
+		if *maxReq <= 0 || *maxTok <= 0 {
+			return errors.New("-provider nvidia needs -max-requests and -max-tokens, limits above 0")
+		}
+		if !flagsSet("model") {
+			return errors.New("-provider nvidia needs -model")
+		}
+		*effort = "" // not a setting of this API
+	default:
+		return fmt.Errorf("unknown -provider %q", *provider)
 	}
-	if *model != "claude-opus-5-6" && !flagsSet("price-in", "price-out", "price-cache-read", "price-cache-write") {
-		return errors.New("the default prices are for claude-opus-5-6: give all four -price flags for another model")
-	}
-	key := os.Getenv("ANTHROPIC_API_KEY")
+	key := strings.TrimSpace(os.Getenv(keyVar))
 	if key == "" {
-		return errors.New("set ANTHROPIC_API_KEY")
+		return errors.New("set " + keyVar)
 	}
 	env, closeEnv, err := prepare(ctx, *repo, set.Commit, *out, arms, *embedder)
 	if err != nil {
@@ -122,16 +140,19 @@ func run() error {
 	}
 	defer closeEnv()
 
-	budget, err := openBudget(filepath.Join(*out, "spend.jsonl"), *maxUSD,
-		prices{In: *priceIn, Out: *priceOut, CacheRead: *priceCR, CacheWrite: *priceCW})
+	budget, err := openBudget(filepath.Join(*out, "spend.jsonl"), *maxUSD, rates)
 	if err != nil {
 		return err
 	}
 	defer budget.close()
 
-	client := anthropic.NewClient(option.WithAPIKey(key))
+	var m messenger = sdkModel{anthropic.NewClient(option.WithAPIKey(key))}
+	if *provider == "nvidia" {
+		budget.maxRequests, budget.maxTokens = *maxReq, *maxTok
+		m = newNIM(key)
+	}
 	r := &runner{
-		model: sdkModel{client}, name: *model, effort: *effort, maxTurns: *maxTurns,
+		model: m, name: *model, effort: *effort, maxTurns: *maxTurns,
 		budget: budget, env: env,
 	}
 	return runAll(ctx, r, questions, arms, *embedder, filepath.Join(*out, "results.jsonl"), os.Stdout)

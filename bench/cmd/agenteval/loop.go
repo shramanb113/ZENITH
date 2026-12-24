@@ -58,10 +58,21 @@ type result struct {
 
 // ask answers one question with the tools of one arm. It returns an error only
 // when the whole run has to stop.
-func (r *runner) ask(ctx context.Context, q question, arm string) (result, error) {
-	res := result{Question: q.ID, Arm: arm, Model: r.name, Effort: r.effort, Calls: []string{}}
+func (r *runner) ask(ctx context.Context, q question, arm string) (res result, err error) {
+	res = result{Question: q.ID, Arm: arm, Model: r.name, Effort: r.effort, Calls: []string{}}
 	start := time.Now()
-	defer func() { res.Seconds = time.Since(start).Seconds() }()
+	nim, _ := r.model.(*nimModel)
+	var waitedBefore time.Duration
+	if nim != nil {
+		waitedBefore = nim.waited
+	}
+	defer func() {
+		took := time.Since(start)
+		if nim != nil { // the free tier's pacing is not the arm's cost
+			took -= nim.waited - waitedBefore
+		}
+		res.Seconds = took.Seconds()
+	}()
 
 	params := anthropic.MessageNewParams{
 		Model:        anthropic.Model(r.name),
@@ -78,7 +89,8 @@ func (r *runner) ask(ctx context.Context, q question, arm string) (result, error
 			return res, err
 		}
 		worst := r.budget.worst(len(body), maxOutput)
-		if err := r.budget.allows(worst); err != nil {
+		worstUse := usage{Input: int64(len(body)) / 2, Output: maxOutput}
+		if err := r.budget.allows(worst, worstUse.Input+worstUse.Output); err != nil {
 			return res, err
 		}
 		msg, err := r.model.send(ctx, params)
@@ -86,8 +98,12 @@ func (r *runner) ask(ctx context.Context, q question, arm string) (result, error
 			// A request the API refused outright costs nothing. Otherwise it
 			// may have been answered and billed, so count the most it could be.
 			var api *anthropic.Error
+			var nim *refused
+			if errors.As(err, &nim) {
+				return res, err
+			}
 			if !errors.As(err, &api) {
-				if lerr := r.budget.add(worst, usage{}, q.ID+"/"+arm+": no response, worst case assumed"); lerr != nil {
+				if lerr := r.budget.add(worst, worstUse, q.ID+"/"+arm+": no response, worst case assumed"); lerr != nil {
 					return res, lerr
 				}
 				res.USD += worst

@@ -23,6 +23,15 @@ Fill `correct` (y/n) in `results/agenteval/verdicts.csv` from `judge.md`, which 
 
 Indexing the whole corpus with the built-in model is slow: over 12 minutes and not finished on the development laptop (CPU throttled), against 10 s for the keyword index.
 
+## NVIDIA NIM instead of Anthropic
+
+```bash
+export NVIDIA_API_KEY=...
+go run ./cmd/agenteval -run -provider nvidia -model <id> -max-requests 60 -max-tokens 600000 -only q01,q26
+```
+
+The key is sent only to `integrate.api.nvidia.com`. There are no prices, so the two caps replace `-max-usd`. Requests are spaced 2 s apart and 429/5xx answers are retried; that waiting is left out of the recorded seconds. `-effort` does not apply. Use a separate `-out` from an Anthropic run.
+
 ## Spending limit
 
 `-max-usd` covers every run sharing `-out`: each response is written to `spend.jsonl`, and a request is not sent unless its worst case (8,000 output tokens and a generous input estimate) still fits. It is a client-side guard; set a workspace limit in the Console as well. Retries the SDK makes itself are not visible to it.
