@@ -354,10 +354,10 @@ func (s *Server) deleteCollectionDoc(w http.ResponseWriter, r *http.Request) {
 func (s *Server) searchCollection(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {
-		Queries []struct {
-			ID   string `json:"id"`
-			Text string `json:"text"`
-		} `json:"queries"`
+		Queries []queryIn `json:"queries"`
+		// Query is the short form of one query; the answer is then that
+		// query's result itself.
+		Query string `json:"query"`
 		Limit       int             `json:"limit"`
 		MinSemantic float64         `json:"min_semantic"`
 		Filter      json.RawMessage `json:"filter"`
@@ -371,16 +371,22 @@ func (s *Server) searchCollection(w http.ResponseWriter, r *http.Request) {
 		writeColErr(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	if len(req.Filter) > 0 && string(req.Filter) != "null" {
-		f, err := zenith.FilterFromJSON(req.Filter)
-		if err != nil {
-			writeColErr(w, http.StatusBadRequest, "invalid_request", "invalid filter: "+strings.TrimPrefix(err.Error(), "zenith: "))
+	if opt, ok, err := parseFilter(req.Filter); err != nil {
+		writeColErr(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	} else if ok {
+		searchOpts = append(searchOpts, opt)
+	}
+	single := req.Query != ""
+	if single {
+		if len(req.Queries) > 0 {
+			writeColErr(w, http.StatusBadRequest, "invalid_request", `give either "query" or "queries"`)
 			return
 		}
-		searchOpts = append(searchOpts, zenith.WithFilter(f))
+		req.Queries = []queryIn{{ID: "query", Text: req.Query}}
 	}
 	if len(req.Queries) == 0 || len(req.Queries) > s.cfg.MaxQueries {
-		writeColErr(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("queries must contain 1..%d entries", s.cfg.MaxQueries))
+		writeColErr(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf(`queries must contain 1..%d entries (or send one as {"query": "..."})`, s.cfg.MaxQueries))
 		return
 	}
 	seen := make(map[string]bool, len(req.Queries))
@@ -419,6 +425,10 @@ func (s *Server) searchCollection(w http.ResponseWriter, r *http.Request) {
 		out[q.ID] = qo
 	}
 	s.cfg.Log.Info("collection searched", "id", id, "queries", len(req.Queries), "ms", time.Since(start).Milliseconds())
+	if single {
+		writeJSON(w, http.StatusOK, out["query"])
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": out})
 }
 
@@ -505,13 +515,11 @@ func (s *Server) retrieveCollection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var opts []zenith.SearchOption
-	if len(req.Filter) > 0 && string(req.Filter) != "null" {
-		f, err := zenith.FilterFromJSON(req.Filter)
-		if err != nil {
-			writeColErr(w, http.StatusBadRequest, "invalid_request", "invalid filter: "+strings.TrimPrefix(err.Error(), "zenith: "))
-			return
-		}
-		opts = append(opts, zenith.WithFilter(f))
+	if opt, ok, err := parseFilter(req.Filter); err != nil {
+		writeColErr(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	} else if ok {
+		opts = append(opts, opt)
 	}
 	// Citations carry no text, and cutting it out of the context by its "[n] "
 	// marks is unsafe: a document may hold such a mark itself. So keep each

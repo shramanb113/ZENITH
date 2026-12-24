@@ -1083,6 +1083,15 @@ Flags:
 Request bodies are capped at 1 MB, and the sidecar never logs document or query text. Explain signals are
 absolute. The fused `Score` is relative to the result set, so never threshold on it.
 
+### Queries and filters over HTTP
+
+Both search routes take `{"queries":[{"id","text"}]}`, answering `{"results":{id: ...}}`, or one
+`{"query":"..."}`, answering that query's `{"query_terms","hits"}` itself.
+
+A `"filter"` on search and retrieve is either the simple form the SDKs use, where every field must
+match, `{"tenant":"acme","lang":["en","hi"],"year":{"gte":2020},"status":{"not":"draft"},"owner":{"exists":true}}`,
+or the operator form under "Metadata filtering", told apart by its `"op"` key.
+
 ### Persistent collections (/v1/collections/*)
 
 Unlike ephemeral namespaces, a collection is a durable, named, multi-tenant index: each one is its
@@ -1111,6 +1120,8 @@ for a collection that doesn't exist, so a non-admin caller can never probe which
 | `DELETE /v1/collections/{id}/docs/{doc}` | admin or collection | delete one document |
 | `POST /v1/collections/{id}/search` | admin or collection | same request/response shape as ephemeral search, with `"filter"` support; each hit also has `"text"`, the passage that matched |
 | `POST /v1/collections/{id}/retrieve` | admin or collection | `{"query","max_tokens","diversity","min_relevance","max_per_source","filter"}` → `{"context","citations","tokens","truncated"}`: passages for a prompt. Each citation is `{"n","id","source","text","relevance","start_line","end_line","page","attrs"}`; lines and page are null where the passage has none. Use `text` rather than cutting up `context`, which a document containing `[2]` can mislead. `min_relevance` omitted keeps passages whose relevance is at least 0.3 of the best one, and returns nothing when the best is below 0.05; a positive value replaces that with an absolute bar, `-1` keeps every candidate. `max_per_source` caps the passages cited from one document; omitted means 1, negative is no limit |
+| `POST /v1/collections/{id}/ingest` | admin or collection | add an uploaded PDF or image (multipart field `file`) |
+| `GET /v1/collections/{id}/suggest`, `GET /v1/collections/{id}/facets` | admin or collection | completions and attribute counts |
 | `GET /v1/collections/{id}/stats` | admin or collection | `Info` plus a live `disk_bytes`/`wal_bytes` walk |
 
 Defaults: 1000 collections, 1,000,000 documents and 8 MiB request body per collection, 1000 docs

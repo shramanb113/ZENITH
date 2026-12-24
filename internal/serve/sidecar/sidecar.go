@@ -412,6 +412,11 @@ func (s *Server) touch(name string) *namespace {
 	return n
 }
 
+type queryIn struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
 type termOut struct {
 	Term    string `json:"term"`
 	Matched string `json:"matched"`
@@ -448,10 +453,10 @@ type queryOut struct {
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("ns")
 	var req struct {
-		Queries []struct {
-			ID   string `json:"id"`
-			Text string `json:"text"`
-		} `json:"queries"`
+		Queries []queryIn `json:"queries"`
+		// Query is the short form of one query; the answer is then that
+		// query's result itself.
+		Query string `json:"query"`
 		Limit       int     `json:"limit"`
 		MinSemantic float64 `json:"min_semantic"`
 		// Filter restricts the search to documents whose attrs match; see
@@ -467,16 +472,18 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if len(req.Filter) > 0 && string(req.Filter) != "null" {
-		f, err := zenith.FilterFromJSON(req.Filter)
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, "invalid filter: "+strings.TrimPrefix(err.Error(), "zenith: "))
-			return
-		}
-		searchOpts = append(searchOpts, zenith.WithFilter(f))
+	if opt, ok, err := parseFilter(req.Filter); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	} else if ok {
+		searchOpts = append(searchOpts, opt)
+	}
+	single := req.Query != "" && len(req.Queries) == 0
+	if single {
+		req.Queries = []queryIn{{ID: "query", Text: req.Query}}
 	}
 	if len(req.Queries) == 0 || len(req.Queries) > s.cfg.MaxQueries {
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("queries must contain 1..%d entries", s.cfg.MaxQueries))
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf(`queries must contain 1..%d entries (or send one as {"query": "..."})`, s.cfg.MaxQueries))
 		return
 	}
 	seen := map[string]bool{}
@@ -527,6 +534,10 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		out[q.ID] = qo
 	}
 	s.cfg.Log.Info("namespace searched", "ns", name, "queries", len(req.Queries), "ms", time.Since(start).Milliseconds())
+	if single {
+		writeJSON(w, http.StatusOK, out["query"])
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": out})
 }
 
