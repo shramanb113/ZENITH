@@ -251,7 +251,7 @@ func gcSegments(path string, m manifestBody) {
 			continue
 		}
 		if err := fsx.Remove(pathutil.Join(dir, name)); err == nil {
-			slog.Info("index: removed orphaned file", "file", name)
+			slog.Debug("index: removed orphaned file", "file", name)
 		}
 	}
 }

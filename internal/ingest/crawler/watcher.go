@@ -129,12 +129,13 @@ func (w *Watcher) indexDir(ctx context.Context, dir string, remember bool) error
 	}
 	// Collect all supported files first, then dispatch in parallel.
 	var files []string
+	ignore := NewIgnorer(dir)
 	if err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			slog.Warn("crawler: walk error", "path", path, "error", err)
 			return nil
 		}
-		if path != dir && Skipped(d.Name(), d.IsDir()) {
+		if path != dir && ignore.Skip(path, d.IsDir()) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

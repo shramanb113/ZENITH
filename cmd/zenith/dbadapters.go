@@ -60,6 +60,8 @@ func (dbFileIndexer) ReplacesAtomically() bool { return true }
 
 func (f dbFileIndexer) Index(ctx context.Context, docID, filePath string) (int, error) {
 	n, err := f.db.AddFile(ctx, filePath, zenith.FileID(docID), zenith.FileAttrs(f.attrs),
+		// An earlier release stored a text file as one document under its path.
+		zenith.FileReplacesDocument(),
 		zenith.FileOnWarning(func(err error) {
 			if f.log != nil {
 				f.log.Log("OCR", fmt.Sprintf("%s: %v (kept filename text only)", filepath.Base(filePath), err))
@@ -75,18 +77,6 @@ func (f dbFileIndexer) Index(ctx context.Context, docID, filePath string) (int, 
 	}
 	if err != nil {
 		return 0, err // the summary names the file
-	}
-	// An earlier release stored a text file as one document under its path.
-	if _, found, _ := f.db.Get(docID); found {
-		a, err := f.db.GetAttrs(docID)
-		if err != nil {
-			return n, err
-		}
-		if a["_source"] != "filename" {
-			if err := f.db.Delete(ctx, docID); err != nil {
-				return n, fmt.Errorf("index %s: remove its earlier copy: %w", filepath.Base(filePath), err)
-			}
-		}
 	}
 	if f.log != nil {
 		f.log.Log("FILE", fmt.Sprintf("%s -> %d passage(s) indexed", filepath.Base(filePath), n))

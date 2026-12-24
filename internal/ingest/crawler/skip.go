@@ -2,12 +2,14 @@ package crawler
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 )
 
 // dependencyDirs hold other people's code and build output.
-var dependencyDirs = map[string]bool{"node_modules": true, "vendor": true, "__pycache__": true, "venv": true}
+var dependencyDirs = map[string]bool{
+	"node_modules": true, "vendor": true, "__pycache__": true, "venv": true,
+	"dist": true, "target": true,
+}
 
 // Skipped reports whether an entry called name is left out when a folder is
 // indexed: hidden files and folders, which often hold credentials, and
@@ -29,18 +31,7 @@ func (w *Watcher) skippedBelow(path string) bool {
 	if root == "" || path == root {
 		return false
 	}
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return false
-	}
-	parts := strings.Split(rel, string(filepath.Separator))
-	for i, p := range parts {
-		isDir := i < len(parts)-1 || isDirectory(path)
-		if Skipped(p, isDir) {
-			return true
-		}
-	}
-	return false
+	return NewIgnorer(root).Excludes(path)
 }
 
 func isDirectory(path string) bool {

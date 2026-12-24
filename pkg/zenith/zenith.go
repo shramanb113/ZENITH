@@ -147,7 +147,11 @@ func Open(path string, opt ...Option) (*DB, error) {
 	if !semantic && !o.bm25Only {
 		// One clear line at Open instead of a warning per document later:
 		// search still works, but only on keywords, typos and phonetics.
-		slog.Warn("zenith: no embedding model available; running keyword-only (build with CGO_ENABLED=1 or pass WithEmbedder). Use WithRequireSemantic() to make this an error.", "error", o.embedErr)
+		var why []any
+		if o.embedErr != nil {
+			why = []any{"error", o.embedErr}
+		}
+		slog.Warn("zenith: no embedding model available; running keyword-only (build with CGO_ENABLED=1 or pass WithEmbedder). Use WithRequireSemantic() to make this an error.", why...)
 	}
 
 	cfg := config.DefaultConfig()

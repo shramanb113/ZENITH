@@ -408,7 +408,7 @@ func (e *Engine) Compact() error {
 		}
 		fsx.Remove(l.file)
 	}
-	slog.Info("Index compacted", "segments_in", len(snap), "docs", docs, "duration", time.Since(start))
+	slog.Debug("Index compacted", "segments_in", len(snap), "docs", docs, "duration", time.Since(start))
 	return nil
 }
 

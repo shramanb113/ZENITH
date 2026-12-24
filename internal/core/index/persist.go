@@ -73,7 +73,7 @@ func (e *Engine) Save(path string) error {
 	e.mu.RLock()
 	nsegs := len(e.segs)
 	e.mu.RUnlock()
-	slog.Info("Index saved", "path", path, "segments", nsegs, "duration", time.Since(start))
+	slog.Debug("Index saved", "path", path, "segments", nsegs, "duration", time.Since(start))
 	return nil
 }
 
@@ -111,7 +111,7 @@ func (e *Engine) FinishCheckpoint(path string) error {
 	if err := e.flushFrozen(pathutil.Clean(path)); err != nil {
 		return err
 	}
-	slog.Info("Checkpoint written", "path", path, "duration", time.Since(start))
+	slog.Debug("Checkpoint written", "path", path, "duration", time.Since(start))
 	return nil
 }
 
@@ -523,7 +523,7 @@ func (e *Engine) loadOnceLocked(path string) error {
 	name, dims, m, err := readManifest(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			slog.Info("No persistence file found, starting fresh", "path", path)
+			slog.Debug("No persistence file found, starting fresh", "path", path)
 		}
 		return err
 	}
@@ -617,20 +617,20 @@ func (e *Engine) loadOnceLocked(path string) error {
 	e.rebuildANNAfterLoadLocked()
 
 	if e.fstPath != "" && e.tryLoadFSTFromDiskLocked() {
-		slog.Info("Index loaded", "docs", e.docCountLocked(), "segments", len(e.segs), "duration", time.Since(start))
+		slog.Debug("Index loaded", "docs", e.docCountLocked(), "segments", len(e.segs), "duration", time.Since(start))
 		return nil
 	}
 	if err := e.rebuildFSTLocked(); err != nil {
 		slog.Warn("index: FST rebuild after load failed", "error", err)
 	}
-	slog.Info("Index loaded", "docs", e.docCountLocked(), "segments", len(e.segs), "duration", time.Since(start))
+	slog.Debug("Index loaded", "docs", e.docCountLocked(), "segments", len(e.segs), "duration", time.Since(start))
 	return nil
 }
 
 // tryLoadFSTFromDiskLocked reuses a persisted FST when it matches the loaded vocabulary.
 func (e *Engine) tryLoadFSTFromDiskLocked() bool {
 	if err := e.fst.OpenFromFile(e.fstPath); err != nil {
-		slog.Info("index: FST file not found, rebuilding", "path", e.fstPath)
+		slog.Debug("index: FST file not found, rebuilding", "path", e.fstPath)
 		return false
 	}
 	// A stale FST file (from another run, or a save that did not complete) must
@@ -645,7 +645,7 @@ func (e *Engine) tryLoadFSTFromDiskLocked() bool {
 	if w, ok := e.analyzer.(analysis.FSTWirer); ok {
 		w.SetFST(e.fst)
 	}
-	slog.Info("index: FST loaded from disk", "path", e.fstPath, "terms", e.fst.Size())
+	slog.Debug("index: FST loaded from disk", "path", e.fstPath, "terms", e.fst.Size())
 	return true
 }
 

@@ -25,12 +25,26 @@ type fileOptions struct {
 	warn   func(error)
 	maxNew *int
 	stamp  string // set by AddDir
+	// replaceDoc also drops a document stored under the file's id itself.
+	replaceDoc bool
+	progress   func(done, total int)
 }
 
 // FileID names the file inside the index. The default is its absolute path.
 // Its passages are stored as "<id>#p<page>#c<n>" (PDF) or "<id>#c<n>" (other
 // files), so RemoveByPrefix(id + "#") removes the whole file.
 func FileID(id string) FileOption { return func(o *fileOptions) { o.id = id } }
+
+// FileReplacesDocument also removes, in the same step, a document that was
+// added under the file's id with Add, as earlier releases stored text files.
+func FileReplacesDocument() FileOption { return func(o *fileOptions) { o.replaceDoc = true } }
+
+// FileOnProgress is told how many of the file's passages are embedded so far,
+// for a file large enough to take a while. It is called from the goroutine that
+// adds the file. Cancel the context to stop; nothing of the file is then stored.
+func FileOnProgress(fn func(done, total int)) FileOption {
+	return func(o *fileOptions) { o.progress = fn }
+}
 
 // FileSource sets the "source" attribute of the file's passages, which is its
 // path by default: use it when the path is a temporary copy of an upload. It
@@ -154,8 +168,14 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 	}
 	slices.SortFunc(batch, func(a, b index.BatchDoc) int { return strings.Compare(a.ID, b.ID) })
 
-	err = db.commit(ctx, batch, commitOptions{atomic: true, embeds: embeds, drop: func() ([]string, error) {
+	err = db.commit(ctx, batch, commitOptions{atomic: true, embeds: embeds, progress: o.progress, drop: func() ([]string, error) {
 		stale := db.staleLocked(o.id, o.source, keep)
+		// The filename document of an unreadable image is staleLocked's.
+		if o.replaceDoc && !keep[o.id] && db.engine.GetAttrs(o.id)["_source"].S != "filename" {
+			stale = append(stale, db.storedIDs(o.id)...)
+			slices.Sort(stale)
+			stale = slices.Compact(stale)
+		}
 		if o.maxNew == nil {
 			return stale, nil
 		}

@@ -276,7 +276,7 @@ func (e *Engine) rebuildFSTLocked() error {
 	}
 
 	e.fstDirty = false
-	slog.Info("index: FST rebuilt", "terms", len(terms))
+	slog.Debug("index: FST rebuilt", "terms", len(terms))
 	return nil
 }
 
