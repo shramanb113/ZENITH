@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"fmt"
 	"container/list"
 	"context"
 	"crypto/subtle"
@@ -285,7 +286,11 @@ func (s *Server) guard(h http.HandlerFunc) http.Handler {
 	})
 }
 
+// unknownField is encoding/json's complaint about a field v does not have.
+const unknownField = "json: unknown field "
+
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	// Unknown fields are ignored here: /v1/ns clients send some.
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
@@ -330,7 +335,7 @@ func (s *Server) putDocs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.Docs) == 0 || len(req.Docs) > s.cfg.MaxDocs {
-		writeErr(w, http.StatusBadRequest, "docs must contain 1..MaxDocs entries")
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("docs must contain 1..%d entries", s.cfg.MaxDocs))
 		return
 	}
 	docs := make(map[string]string, len(req.Docs))
@@ -469,7 +474,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		searchOpts = append(searchOpts, zenith.WithFilter(f))
 	}
 	if len(req.Queries) == 0 || len(req.Queries) > s.cfg.MaxQueries {
-		writeErr(w, http.StatusBadRequest, "queries must contain 1..MaxQueries entries")
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("queries must contain 1..%d entries", s.cfg.MaxQueries))
 		return
 	}
 	seen := map[string]bool{}
