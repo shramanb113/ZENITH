@@ -118,7 +118,7 @@ With an API model, **your document and query text is sent to the provider**. Cha
 
 ```bash
 go install github.com/shramanb113/ZENITH/cmd/zenith-mcp@latest
-zenith-mcp install      # registers it with Claude Code, Cursor and Codex
+zenith-mcp install      # registers it with Claude Code, Cursor and Codex, and notes in CLAUDE.md/AGENTS.md when to use it
 ```
 
 To let it index your code and documents, name the folders it may read, and optionally use Ollama:
