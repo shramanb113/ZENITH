@@ -280,11 +280,14 @@ func (e *Engine) SearchFilteredWeighted(ctx context.Context, query string, f *Fi
 	// shared result instead of blocking on it unconditionally.
 	//
 	// The result is cached inside the shared computation, before the group
-	// releases the key: a caller arriving just after it finishes then finds the
-	// cache filled, instead of finding neither the cache nor a flight to join
-	// and computing the same query again.
+	// releases the key, and the computation looks there first: a caller that
+	// missed above and reaches the group only after the flight it could have
+	// joined has ended then takes its result instead of computing it again.
 	ch := e.searchSF.DoChan(key, func() (any, error) {
 		shared := context.WithoutCancel(ctx)
+		if entry, ok := e.cache.GetL1(shared, key); ok {
+			return entry, nil
+		}
 		entry, err := e.searchUncached(shared, query, f, w)
 		if err != nil {
 			return entry, err

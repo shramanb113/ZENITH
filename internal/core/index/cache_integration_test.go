@@ -179,6 +179,45 @@ func TestCache_ConcurrentIdenticalQueriesComputeOnce(t *testing.T) {
 	}
 }
 
+// overtakenObserver runs run once, at the first miss: the point where a caller
+// has found the cache empty and has not yet joined or started a flight.
+type overtakenObserver struct {
+	once sync.Once
+	run  func()
+}
+
+func (o *overtakenObserver) ObserveQueryCacheHit(string) {}
+func (o *overtakenObserver) ObserveQueryCacheMiss() {
+	first := false
+	o.once.Do(func() { first = true })
+	if first {
+		o.run()
+	}
+}
+
+// A caller that misses, then is overtaken by a whole computation of the same
+// query, has no flight left to join and must not compute it again.
+func TestCache_CallerOvertakenAfterItsMissDoesNotRecompute(t *testing.T) {
+	ctx := context.Background()
+	emb := &countingSearchEmbedder{vec: []float32{1, 0}}
+	e := cacheTestEngine(emb)
+	defer e.Close()
+	if err := e.AddWithVectorAttrs(ctx, "doc1", "hello world", []float32{1, 0}, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.SetCacheObserver(&overtakenObserver{run: func() {
+		if _, err := e.SearchFiltered(ctx, "hello", nil); err != nil {
+			t.Error(err)
+		}
+	}})
+	if _, err := e.SearchFiltered(ctx, "hello", nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := emb.calls.Load(); n != 1 {
+		t.Fatalf("the overtaken caller recomputed: %d embedder calls, want 1", n)
+	}
+}
+
 // Gap #1: a raw-Predicate filter (no structured Spec) must bypass the cache
 // and still work exactly as before.
 func TestCache_RawPredicateFilterBypassesCache(t *testing.T) {
