@@ -7,12 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/shramanb113/ZENITH/internal/core/analysis"
-	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 	"github.com/shramanb113/ZENITH/internal/serve/collections"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
@@ -521,20 +519,7 @@ func (s *Server) retrieveCollection(w http.ResponseWriter, r *http.Request) {
 	} else if ok {
 		opts = append(opts, opt)
 	}
-	// Citations carry no text, and cutting it out of the context by its "[n] "
-	// marks is unsafe: a document may hold such a mark itself. So keep each
-	// piece as the assembler measures it; the last one numbered n is the one
-	// it put in.
-	pieces := map[int]string{}
-	ro := zenith.RetrieveOptions{MaxTokens: req.MaxTokens, Diversity: req.Diversity, MinRelevance: req.MinRel, MaxPerSource: req.PerSource,
-		CountTokens: func(s string) int {
-			if mark, body, ok := strings.Cut(s, " "); ok {
-				if n, err := strconv.Atoi(strings.Trim(mark, "[]")); err == nil && mark == fmt.Sprintf("[%d]", n) {
-					pieces[n] = body
-				}
-			}
-			return retrieval.ApproxTokens(s)
-		}}
+	ro := zenith.RetrieveOptions{MaxTokens: req.MaxTokens, Diversity: req.Diversity, MinRelevance: req.MinRel, MaxPerSource: req.PerSource}
 	pc, err := s.cfg.Collections.Retrieve(r.Context(), id, req.Query, ro, opts...)
 	if err != nil {
 		s.colErr(w, err)
@@ -542,7 +527,7 @@ func (s *Server) retrieveCollection(w http.ResponseWriter, r *http.Request) {
 	}
 	cites := make([]cite, len(pc.Citations))
 	for i, c := range pc.Citations {
-		cites[i] = citeOf(c, pieces[c.N])
+		cites[i] = citeOf(c)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"context": pc.Text, "citations": cites, "tokens": pc.Tokens, "truncated": pc.Truncated,
@@ -563,8 +548,8 @@ type cite struct {
 	Attrs     map[string]any `json:"attrs,omitempty"`
 }
 
-func citeOf(c zenith.Citation, text string) cite {
-	out := cite{N: c.N, ID: c.ID, Source: c.Source, Text: text, Relevance: c.Relevance,
+func citeOf(c zenith.Citation) cite {
+	out := cite{N: c.N, ID: c.ID, Source: c.Source, Text: c.Text, Relevance: c.Relevance,
 		StartLine: c.Attrs["_line"], EndLine: c.Attrs["_line_end"], Page: c.Attrs["_page"], Attrs: c.Attrs}
 	// A page's lines are lines of the text extracted from it, which a reader of
 	// the document cannot use.

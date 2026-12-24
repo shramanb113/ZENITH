@@ -7,9 +7,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/shramanb113/ZENITH/gen/go/zenithproto"
 	"github.com/shramanb113/ZENITH/internal/serve/server"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
-	"github.com/shramanb113/ZENITH/gen/go/zenithproto"
 )
 
 func TestDeleteOfAPassageIDIsInvalidArgument(t *testing.T) {

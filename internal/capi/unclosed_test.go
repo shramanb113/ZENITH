@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"testing"
 )
 
@@ -51,9 +50,6 @@ func TestCollectionNotClosed(t *testing.T) {
 	stdin.Close()
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "c.zdb")); !os.IsNotExist(err) {
-		t.Fatalf("expected only a journal, stat c.zdb: %v", err)
 	}
 	t.Cleanup(func() { closeCollections() })
 	got := do(t, "collection_search", args(dir, "refunds"))

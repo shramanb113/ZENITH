@@ -31,6 +31,26 @@ type DirReport struct {
 // dirStamp is the passage attribute AddDir recognises its own files by.
 const dirStamp = "_filehash"
 
+// rootStamp is the passage attribute naming the folder or file that was asked
+// to be indexed. A later run on a folder above it keeps what it holds, even
+// where that run leaves the files out.
+const rootStamp = "_root"
+
+// FileRoot records the folder that was asked to be indexed when the file was
+// added; see IndexedRoot.
+func FileRoot(root string) FileOption { return func(o *fileOptions) { o.root = root } }
+
+// IndexedRoot returns the folder or file recorded with FileRoot or AddDir for
+// the passage id, or "".
+func (db *DB) IndexedRoot(id string) string {
+	a, err := db.GetAttrs(id)
+	if err != nil {
+		return ""
+	}
+	root, _ := a[rootStamp].(string)
+	return root
+}
+
 // AddDir adds every text file and PDF under dir with AddFile, each under its
 // absolute path. Running it again adds what is new, replaces what changed and
 // removes what was deleted. Hidden files and folders, dependency and build
@@ -75,6 +95,7 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 	// file under root, and the stamp of those AddDir added.
 	under := strings.TrimSuffix(root, string(filepath.Separator)) + string(filepath.Separator)
 	stored, stamps := map[string]int{}, map[string]string{}
+	roots := map[string]string{}
 	for _, id := range db.IDs(under) {
 		a, err := db.GetAttrs(id)
 		if err != nil {
@@ -87,6 +108,7 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 		stored[source]++
 		if s, ok := a[dirStamp].(string); ok {
 			stamps[source] = s
+			roots[source], _ = a[rootStamp].(string)
 		}
 	}
 
@@ -137,7 +159,7 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 			return nil
 		}
 		add := append(slices.Clone(opts), func(f *fileOptions) {
-			f.stamp, f.maxNew = stamp, nil
+			f.stamp, f.root, f.maxNew = stamp, root, nil
 			if left >= 0 {
 				f.maxNew = &left
 			}
@@ -183,6 +205,12 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 			return source == u || strings.HasPrefix(source, u+string(filepath.Separator))
 		}) {
 			continue
+		}
+		// A folder below this one, indexed on purpose, keeps its files.
+		if r := roots[source]; strings.HasPrefix(r, under) {
+			if _, err := os.Stat(source); err == nil {
+				continue
+			}
 		}
 		if _, err := db.RemoveFile(ctx, source); err != nil {
 			return rep, err

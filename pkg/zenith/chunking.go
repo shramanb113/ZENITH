@@ -147,10 +147,10 @@ func (db *DB) storedIDs(id string) []string {
 
 // commitOptions adjusts a commit.
 type commitOptions struct {
-	atomic bool
-	embeds map[string]string        // id → what to embed, for documents stored whole
-	progress func(done, total int) // see FileOnProgress
-	drop   func() ([]string, error) // further stored ids to delete, read under db.mu
+	atomic   bool
+	embeds   map[string]string        // id → what to embed, for documents stored whole
+	progress func(done, total int)    // see FileOnProgress
+	drop     func() ([]string, error) // further stored ids to delete, read under db.mu
 }
 
 // dropLocked lists the passages of the version of id that puts does not

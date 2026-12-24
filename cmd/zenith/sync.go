@@ -79,7 +79,7 @@ func indexDirectory(ctx context.Context, db *zenith.DB, alog *activitylog.Logger
 		return sum, err
 	}
 	defer w.Close()
-	registerFileIndexers(w, dbFileIndexer{db: db, attrs: attrs, log: alog})
+	registerFileIndexers(w, dbFileIndexer{db: db, attrs: attrs, root: crawler.TrueCase(abs), log: alog})
 	w.SetOnFileIndexed(func(path string) {
 		n := indexed.Add(1)
 		if progress != nil {

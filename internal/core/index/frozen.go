@@ -35,7 +35,7 @@ type memLayer struct {
 	dels      map[uint64]struct{} // documents of older segments this layer deleted
 
 	// Frozen layers only.
-	walMark uint64 // see SetFrozenWALMark
+	walMark uint64              // see SetFrozenWALMark
 	dead    map[uint64]struct{} // documents deleted or replaced since the freeze
 	deadLen int
 	deadDF  map[string]int

@@ -10,13 +10,13 @@ package fsx
 
 import (
 	"errors"
-	"runtime"
-	"syscall"
-	"time"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
+	"syscall"
+	"time"
 )
 
 // Hooks observes and may veto filesystem mutations. All methods may be called

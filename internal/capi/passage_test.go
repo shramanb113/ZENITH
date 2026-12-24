@@ -33,7 +33,8 @@ func TestCollectionSourcesCarryTheirText(t *testing.T) {
 		if s["text"] != texts[id] {
 			t.Errorf("%s: text %q", id, s["text"])
 		}
-		if !strings.Contains(got["context"].(string), texts[id]) {
+		// In the context the passage's own "[2]" is escaped.
+		if !strings.Contains(got["context"].(string), strings.ReplaceAll(texts[id], "\n[2]", "\n\\[2]")) {
 			t.Errorf("%s: not in context", id)
 		}
 	}

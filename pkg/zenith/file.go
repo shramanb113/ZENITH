@@ -25,6 +25,7 @@ type fileOptions struct {
 	warn   func(error)
 	maxNew *int
 	stamp  string // set by AddDir
+	root   string // see FileRoot
 	// replaceDoc also drops a document stored under the file's id itself.
 	replaceDoc bool
 	progress   func(done, total int)
@@ -157,6 +158,11 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 		a["source"] = o.source
 		if o.stamp != "" {
 			a[dirStamp] = o.stamp
+		}
+		if o.root != "" {
+			a[rootStamp] = o.root
+		} else if r := db.IndexedRoot(p.ID); r != "" {
+			a[rootStamp] = r // re-added by something that does not know it
 		}
 		ia, err := toIndexAttrs(a)
 		if err != nil {

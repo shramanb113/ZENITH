@@ -53,6 +53,7 @@ type dbFileIndexer struct {
 	db    *zenith.DB
 	attrs zenith.Attrs
 	log   *activitylog.Logger
+	root  string // the folder `zenith index` was given
 }
 
 // ReplacesAtomically tells the watcher not to clear a file before indexing it.
@@ -61,7 +62,7 @@ func (dbFileIndexer) ReplacesAtomically() bool { return true }
 func (f dbFileIndexer) Index(ctx context.Context, docID, filePath string) (int, error) {
 	n, err := f.db.AddFile(ctx, filePath, zenith.FileID(docID), zenith.FileAttrs(f.attrs),
 		// An earlier release stored a text file as one document under its path.
-		zenith.FileReplacesDocument(),
+		zenith.FileReplacesDocument(), zenith.FileRoot(f.root),
 		zenith.FileOnWarning(func(err error) {
 			if f.log != nil {
 				f.log.Log("OCR", fmt.Sprintf("%s: %v (kept filename text only)", filepath.Base(filePath), err))

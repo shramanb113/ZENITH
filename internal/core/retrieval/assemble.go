@@ -33,8 +33,12 @@ type Budget struct {
 
 // Citation ties a number in the context text back to its hit.
 type Citation struct {
-	N      int
-	ID     string
+	N  int
+	ID string
+	// Text is the passage as it was indexed, or the opening of it when it was
+	// cut to fit. In Context.Text a "[n]" of its own at the start of a line is
+	// escaped; here it is not.
+	Text   string
 	Source string
 	Attrs  map[string]any
 	// Relevance is how likely the passage answers the query, 0 to 1. It is
@@ -79,6 +83,7 @@ func Assemble(hits []Hit, b Budget) Context {
 		if body == "" {
 			continue
 		}
+		raw := body
 		body = lineMarker.ReplaceAllString(body, `${1}\[${2}]`)
 		n := len(out.Citations) + 1
 		piece := fmt.Sprintf("[%d] %s", n, body)
@@ -98,13 +103,15 @@ func Assemble(hits []Hit, b Budget) Context {
 				continue
 			}
 			cost = count(piece)
+			words := len(strings.Fields(piece)) - 1 // less the "[n]"
+			raw = strings.Join(strings.Fields(raw)[:words], " ")
 		}
 		if sb.Len() > 0 {
 			sb.WriteString("\n\n")
 		}
 		sb.WriteString(piece)
 		out.Tokens += cost
-		out.Citations = append(out.Citations, Citation{N: n, ID: h.ID, Source: h.Source, Attrs: h.Attrs, Relevance: h.Relevance})
+		out.Citations = append(out.Citations, Citation{N: n, ID: h.ID, Text: raw, Source: h.Source, Attrs: h.Attrs, Relevance: h.Relevance})
 	}
 	out.Text = sb.String()
 	return out

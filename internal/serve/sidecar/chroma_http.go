@@ -41,7 +41,6 @@ package sidecar
 //     credential to carry one.
 
 import (
-	"crypto/subtle"
 	"context"
 	"crypto/subtle"
 	"errors"
