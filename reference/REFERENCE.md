@@ -51,7 +51,7 @@ Most search tools are server processes — you run Elasticsearch or Meilisearch 
 
 ZENITH is a library. It compiles into your binary and runs in your process. Same relationship to search that SQLite has to databases: import it, call a few methods, done.
 
-> **ZENITH is to search what SQLite is to databases — zero dependencies, embeds in your app, ships in your binary.**
+> **ZENITH is to search roughly what SQLite is to databases: it runs inside your program.** Keyword search needs nothing extra. The built-in model needs a C compiler and, in a `go get` build, a one-time download with `zenith-assets`.
 
 See [design/DECISIONS.md](../design/DECISIONS.md) for the full architectural and strategic reasoning.
 

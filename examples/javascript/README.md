@@ -16,4 +16,4 @@ node 1-quickstart.mjs
 | [7-mastra.mjs](7-mastra.mjs) | a Mastra agent | `@zenith-search/mastra @mastra/core zod`, an API key |
 | [LangChain and LangGraph](../../bindings/langchain/examples/agent.mjs) | retriever and agent tool | `@zenith-search/langchain`, see the file |
 
-The `@zenith-search/*` adapters are not on npm yet: install them from this repository.
+The `@zenith-search/*` adapters are on npm: `npm install` the ones an example names, together with `zenith-search`.

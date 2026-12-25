@@ -1,7 +1,15 @@
-// Package zenith provides an embeddable hybrid search index for Go applications.
+// Package zenith is a hybrid search index that runs inside your Go program,
+// with no search server to operate.
 //
-// ZENITH is to search what SQLite is to databases — zero dependencies, embeds
-// in your app, ships in your binary.
+// Keyword, typo-tolerant and phonetic search work in any build. Search by
+// meaning also needs an embedding model: either the built-in one, which needs
+// CGO_ENABLED=1, a C compiler and, on each machine that runs your program, a
+// one-time download:
+//
+//	go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest
+//
+// or your own, served by Ollama or an OpenAI-compatible API. Without a model,
+// Open still works, search is keyword-only and [DB.Semantic] reports false.
 //
 // Usage:
 //
