@@ -92,7 +92,7 @@ go install ./cmd/zenith
 CGO_ENABLED=0 go install ./cmd/zenith    # keyword search, or meaning search through Ollama or an API
 ```
 
-From the first release after 0.2.0, `go install github.com/shramanb113/ZENITH/cmd/zenith@latest` works too. A build from the Go module does not carry the model: fetch it once with `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest` (it goes into `~/.zenith`).
+From 0.2.1, `go install github.com/shramanb113/ZENITH/cmd/zenith@latest` works too. A build from the Go module does not carry the model: fetch it once with `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest` (it goes into `~/.zenith`).
 
 **Prebuilt binaries.** Each version tag publishes archives with checksums (built by `.github/workflows/release.yml`) so you need no Go toolchain and no C compiler:
 
@@ -180,12 +180,10 @@ This kills any running nerve process, removes `~/.zenith/nerve/`, and recovers t
 ### Install
 
 ```bash
-CGO_ENABLED=0 go get github.com/shramanb113/ZENITH/pkg/zenith   # keyword only
-# With the built-in model: clone the repository, run `go run scripts/download_assets.go`,
-# and point your go.mod at the clone with a `replace` directive.
+go get github.com/shramanb113/ZENITH/pkg/zenith
 ```
 
-Build your program with `CGO_ENABLED=0`: the model files are not part of the Go module, so a CGo build of it fails. Search is then keyword-only unless you pass `zenith.WithOllama` or `zenith.WithAPIEmbedder`. For the built-in model, use a clone with the model downloaded and point your `go.mod` at it with `replace github.com/shramanb113/ZENITH => ../ZENITH`.
+The model files are not part of the Go module. For the built-in model, build with a C compiler and run `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest` once on each machine your program runs on. Without them search is keyword-only and says so, unless you pass `zenith.WithOllama` or `zenith.WithAPIEmbedder`.
 
 ### Usage
 

@@ -3,12 +3,12 @@
   "name": "io.github.shramanb113/zenith",
   "description": "Local search over your code and documents for agents, with file and line citations.",
   "repository": { "url": "https://github.com/shramanb113/ZENITH", "source": "github" },
-  "version": "0.2.1",
+  "version": "0.2.2",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@zenith-search/mcp",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "transport": { "type": "stdio" }
     }
   ]

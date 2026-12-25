@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zenith-search"
-version = "0.2.1"
+version = "0.2.2"
 description = "Embedded hybrid search: keyword, typo-tolerant, phonetic and semantic, with prompt-ready retrieval."
 readme = "README.md"
 license = "MIT"

@@ -80,7 +80,9 @@ go run scripts/download_assets.go   # the model and ONNX Runtime
 CGO_ENABLED=1 go build ./cmd/zenith
 ```
 
-Without a compiler, `CGO_ENABLED=0 go install github.com/shramanb113/ZENITH/cmd/zenith@latest` gives the keyword-only build. `zenith doctor` tells you which one you are running.
+`go install github.com/shramanb113/ZENITH/cmd/zenith@latest` works too. It does not carry the model (too big for git): with a compiler, fetch it once with `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest`; without one, you get the keyword-only build. `zenith doctor` tells you which one you are running.
+
+On macOS the downloaded binaries are not signed, so a browser download is blocked at first: run `xattr -d com.apple.quarantine zenith` once after unpacking.
 
 The index follows your files. Delete one and `zenith index` (or `zenith prune`) drops its documents; `zenith prune --dry-run` shows what would go first. Only files that are certainly gone are dropped, and `zenith search` hides their results meanwhile. Run the dry run first on Linux and macOS: files on a drive or share that is not mounted look deleted there. `zenith watch run ~/Documents` keeps it up to date as you work (`zenith watch add` and `zenith watch start` for a saved list), and `zenith search` in another terminal can read it meanwhile.
 
@@ -97,7 +99,7 @@ For the meaning part, the recommended setup is `nomic-embed-text` served by [Oll
 
 ## From Go
 
-`go get github.com/shramanb113/ZENITH` (from the first release after 0.2.0). For the built-in model, run `zenith-assets` (above) once on each machine your program runs on; until then search is keyword-only and says so. Ollama and API models need nothing extra.
+`go get github.com/shramanb113/ZENITH` (0.2.1 or later). For the built-in model, run `zenith-assets` (above) once on each machine your program runs on; until then search is keyword-only and says so. Ollama and API models need nothing extra.
 
 ```go
 db, err := zenith.Open("notes.db")

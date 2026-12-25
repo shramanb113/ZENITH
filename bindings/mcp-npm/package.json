@@ -1,6 +1,6 @@
 {
   "name": "@zenith-search/mcp",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "mcpName": "io.github.shramanb113/zenith",
   "description": "ZENITH MCP server: local search and project memory for coding agents.",
   "license": "MIT",
