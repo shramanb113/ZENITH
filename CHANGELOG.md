@@ -5,6 +5,7 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 ## Unreleased
 
 - New: `@zenith-search/ai-sdk` and `@zenith-search/mastra`, search tools for Vercel AI SDK and Mastra agents.
+- Docs: a guide to using Ollama or your own API key (`reference/EMBEDDERS.md`) and a `.env.example`.
 
 ## 0.2.2
 

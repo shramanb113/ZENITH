@@ -38,3 +38,8 @@ bindings/ai-sdk/dist/
 bindings/mastra/node_modules/
 bindings/mastra/dist/
 bindings/langchain/package-lock.json
+
+# Local secrets. .env.example is the committed template.
+.env
+.env.*
+!.env.example

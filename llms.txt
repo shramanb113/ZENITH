@@ -10,6 +10,7 @@
 ## Use it from code
 - Go: `go get github.com/shramanb113/ZENITH/pkg/zenith`, (0.2.1 or later). The built-in model needs a C compiler and, once per machine, `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest`; without them search is keyword-only
 - TypeScript and Python: `index`, `search`, `read`, `remove` on named collections ([guide](reference/SDK.md)). Node: `npm install zenith-search`. Python: built from this repo, not on PyPI yet.
+- Ollama or your own API key instead of the built-in model: [guide](reference/EMBEDDERS.md). The key is read from `ZENITH_EMBED_API_KEY`.
 - Any language: build `libzenith` (C ABI, two functions: `zenith_call`, `zenith_free`) or call the HTTP API.
 
 ## Docs

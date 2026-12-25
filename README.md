@@ -224,7 +224,7 @@ zenith index --embedder api --embed-model text-embedding-3-small ~/Documents
 
 With Ollama, later commands take the model from the index (give `--ollama-url` again if Ollama is not on `localhost`); with an API, pass the same flags to every command. While the model is not answering, the watcher keeps the old version of a changed file and retries. In Go: `zenith.WithOllama("", "nomic-embed-text")` or `zenith.WithAPIEmbedder("", "text-embedding-3-small", key)`.
 
-With an API model, **your document and query text is sent to the provider**. Changing the model requires re-indexing. A model that fails is an error, never a quiet fall back to another. Details: [Bring your own model](reference/REFERENCE.md#bring-your-own-model-ollama-or-an-api).
+With an API model, **your document and query text is sent to the provider**. Changing the model requires re-indexing. A model that fails is an error, never a quiet fall back to another. Step by step for every language, with `.env` and troubleshooting: **[Use Ollama or your own API key](reference/EMBEDDERS.md)**.
 
 ## Things worth knowing
 
@@ -242,6 +242,7 @@ With an API model, **your document and query text is sent to the provider**. Cha
 | | |
 |---|---|
 | [reference/SDK.md](reference/SDK.md) | TypeScript and Python guide |
+| [reference/EMBEDDERS.md](reference/EMBEDDERS.md) | Ollama or your own API key |
 | [reference/REFERENCE.md](reference/REFERENCE.md) | Every command, option, filter and endpoint |
 | [skills/zenith](skills/zenith/SKILL.md) | Guide for AI assistants building with ZENITH |
 | [design/](design/) | Why it is built this way, on-disk format, measurements |

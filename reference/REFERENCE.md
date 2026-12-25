@@ -290,6 +290,8 @@ A non-empty result does not mean the answer is in it: `Retrieve` often returns p
 
 ### Bring your own model (Ollama or an API)
 
+Step by step, with `.env` and troubleshooting: [EMBEDDERS.md](EMBEDDERS.md).
+
 The primary setup is `nomic-embed-text` served by [Ollama](https://ollama.com):
 install Ollama, run `ollama pull nomic-embed-text`, and pass `--embedder ollama`.
 The bundled model is the fallback: it needs no network or key and is used when

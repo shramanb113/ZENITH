@@ -79,5 +79,5 @@ console.log((await search({ collection: 'check', query: 'can I get my money back
 await close();
 ```
 
-More: [SDK guide](../../reference/SDK.md), [reference](../../reference/REFERENCE.md),
+More: [Ollama or an API key](../../reference/EMBEDDERS.md), [SDK guide](../../reference/SDK.md), [reference](../../reference/REFERENCE.md),
 [examples](../../examples/javascript).
