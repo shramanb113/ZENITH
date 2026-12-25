@@ -20,6 +20,7 @@ func init() {
 	migrateCmd.Flags().StringVar(&migrateFlags.embedder, "embedder-name", "",
 		"Embedding model that produced a format-4 index's vectors (format 5+ files record it themselves)")
 	compactCmd.Flags().StringVar(&migrateFlags.db, "db", zenithDataPath("zenith.db"), "Index database file to compact")
+	addEngineFlags(recoverCmd)
 }
 
 // dbArg takes the index to work on from the one optional argument, else --db.
@@ -98,6 +99,32 @@ this command is for doing it on demand while nothing else is using the index.`,
 			return nil
 		}
 		printFooter("compacted", fmt.Sprintf("%d segments → %d", before, after))
+		return nil
+	},
+}
+
+var recoverCmd = &cobra.Command{
+	Use:   "recover [index-file]",
+	Short: "Open a damaged index, keeping what its write-ahead log holds",
+	Long: `Sets the damaged index files aside and rebuilds from the write-ahead log.
+Documents that are only in the damaged files are not recovered: restore from a
+backup first if you have one.`,
+	Args: cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := dbArg(cmd, args, &cliFlags.dbPath); err != nil {
+			return err
+		}
+		setupLogger()
+		if err := requireIndex(); err != nil {
+			return err
+		}
+		db, _, teardown, err := buildDB(zenith.WithRecoverFromLog())
+		if err != nil {
+			return err
+		}
+		defer teardown()
+		printHeader("recover", cliFlags.dbPath)
+		fmt.Printf("  %s  %d documents\n", green("✓"), db.Count())
 		return nil
 	},
 }

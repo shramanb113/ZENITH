@@ -33,7 +33,7 @@ func init() {
 
 func main() {
 	autoMigrate() // one-time cleanup of Python nerve artifacts on upgrade
-	rootCmd.AddCommand(indexCmd, searchCmd, watchCmd, serveCmd, versionCmd, installCmd, uninstallCmd, doctorCmd, updateCmd, logCmd, setupCmd, migrateCmd, compactCmd, modelsCmd, txnCmd, storageCmd, suggestCmd, statusCmd, lsCmd, pruneCmd, rmCmd)
+	rootCmd.AddCommand(indexCmd, searchCmd, watchCmd, serveCmd, versionCmd, installCmd, uninstallCmd, doctorCmd, updateCmd, logCmd, setupCmd, migrateCmd, compactCmd, recoverCmd, modelsCmd, txnCmd, storageCmd, suggestCmd, statusCmd, lsCmd, pruneCmd, rmCmd)
 
 	refuseStrayArgs(rootCmd)
 

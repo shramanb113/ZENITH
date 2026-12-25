@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,6 +22,16 @@ func insideAllowed(path string, allowed []string) (string, error) {
 	refused := fmt.Errorf("%s is not inside a folder this server may read (%s)", path, strings.Join(allowed, ", "))
 	real, err := resolve(path)
 	if err != nil {
+		// A folder that would be allowed and is not there is said to be missing;
+		// outside the allowed folders nothing is said about what exists.
+		if abs, aerr := filepath.Abs(path); aerr == nil && errors.Is(err, fs.ErrNotExist) {
+			for _, a := range allowed {
+				root, rerr := filepath.Abs(a)
+				if rel, e := filepath.Rel(root, abs); rerr == nil && e == nil && filepath.IsLocal(rel) {
+					return "", fmt.Errorf("%s does not exist", path)
+				}
+			}
+		}
 		return "", refused
 	}
 	for _, a := range allowed {
@@ -84,7 +95,7 @@ func handleIndexFolder(mgr *collections.Manager, allowed []string) toolHandler {
 			Collection string `json:"collection"`
 			Path       string `json:"path"`
 		}
-		if err := json.Unmarshal(args, &req); err != nil {
+		if err := decodeArgs(args, &req); err != nil {
 			return "invalid arguments: " + err.Error(), true
 		}
 		if req.Collection == "" || req.Path == "" {
@@ -94,11 +105,15 @@ func handleIndexFolder(mgr *collections.Manager, allowed []string) toolHandler {
 		if err != nil {
 			return err.Error(), true
 		}
-		if _, _, err := mgr.Create(req.Collection, collections.CreateOptions{}); err != nil && !errors.Is(err, collections.ErrExists) {
-			return describeErr(err), true
+		_, _, cerr := mgr.Create(req.Collection, collections.CreateOptions{})
+		if cerr != nil && !errors.Is(cerr, collections.ErrExists) {
+			return describeErr(cerr), true
 		}
 		rep, err := mgr.AddDir(ctx, req.Collection, dir)
 		if err != nil {
+			if cerr == nil {
+				dropIfEmpty(mgr, req.Collection)
+			}
 			return describeErr(err), true
 		}
 		said := fmt.Sprintf("indexed %s into %q: %d added, %d updated, %d unchanged, %d removed",
@@ -139,7 +154,7 @@ func handleReadDocument(mgr *collections.Manager) toolHandler {
 			Page       int    `json:"page"`
 			MaxTokens  int    `json:"max_tokens"`
 		}
-		if err := json.Unmarshal(args, &req); err != nil {
+		if err := decodeArgs(args, &req); err != nil {
 			return "invalid arguments: " + err.Error(), true
 		}
 		if req.Collection == "" || req.ID == "" {

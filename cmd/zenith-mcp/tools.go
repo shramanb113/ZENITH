@@ -230,8 +230,9 @@ func handleSearchCollection(mgr *collections.Manager) toolHandler {
 		if err != nil {
 			return describeErr(err), true
 		}
+		note := keywordNote(ctx, mgr, req.Collection)
 		if len(results) == 0 {
-			return "No matches.", false
+			return "No matches." + note, false
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "%d result(s):\n", len(results))
@@ -242,8 +243,17 @@ func handleSearchCollection(mgr *collections.Manager) toolHandler {
 			}
 			b.WriteByte('\n')
 		}
-		return b.String(), false
+		return b.String() + note, false
 	}
+}
+
+// keywordNote tells the model reading a result that it was not searched by
+// meaning, so a miss on a paraphrase is not taken as absence.
+func keywordNote(ctx context.Context, mgr *collections.Manager, id string) string {
+	if semantic, err := mgr.Semantic(ctx, id); err != nil || semantic {
+		return ""
+	}
+	return "\n(keyword search only: no embedding model, so try the words the documents would use)\n"
 }
 
 func handleUpsertDocument(mgr *collections.Manager) toolHandler {
@@ -266,16 +276,22 @@ func handleUpsertDocument(mgr *collections.Manager) toolHandler {
 			attrs = map[string]zenith.Attrs{req.ID: zenith.Attrs(req.Attrs)}
 		}
 
+		created := false
 		res, err := mgr.Upsert(ctx, req.Collection, docs, attrs)
 		if errors.Is(err, collections.ErrNotFound) {
 			// Zero-infra: auto-provision the collection on first write
 			// instead of requiring a separate create step.
-			if _, _, cerr := mgr.Create(req.Collection, collections.CreateOptions{}); cerr != nil && !errors.Is(cerr, collections.ErrExists) {
+			_, _, cerr := mgr.Create(req.Collection, collections.CreateOptions{})
+			if cerr != nil && !errors.Is(cerr, collections.ErrExists) {
 				return "failed to auto-create collection " + req.Collection + ": " + cerr.Error(), true
 			}
+			created = cerr == nil
 			res, err = mgr.Upsert(ctx, req.Collection, docs, attrs)
 		}
 		if err != nil {
+			if created {
+				dropIfEmpty(mgr, req.Collection)
+			}
 			return describeErr(err), true
 		}
 		said := fmt.Sprintf("upserted document %q into %q (collection now has %d document(s))", req.ID, req.Collection, res.DocCount)
@@ -330,12 +346,21 @@ func handleDeleteDocument(mgr *collections.Manager) toolHandler {
 	}
 }
 
+// dropIfEmpty removes a collection made for a write that then failed.
+func dropIfEmpty(mgr *collections.Manager, id string) {
+	if info, err := mgr.Stat(id); err == nil && info.DocCount == 0 {
+		_ = mgr.Delete(id)
+	}
+}
+
 // describeErr turns a collections/zenith package error into a short,
 // model-readable message without leaking internal error wrapping.
 func describeErr(err error) string {
 	switch {
 	case errors.Is(err, collections.ErrNotFound):
 		return "collection not found"
+	case errors.Is(err, zenith.ErrCorrupt):
+		return "the collection's index is damaged: restore it from a backup, or run `zenith recover <collections-dir>/<id>/index.db`"
 	case errors.Is(err, collections.ErrDocNotFound):
 		return "document not found"
 	case errors.Is(err, collections.ErrQuota):
@@ -384,8 +409,9 @@ func handleRetrieve(mgr *collections.Manager) toolHandler {
 		if err != nil {
 			return describeErr(err), true
 		}
+		note := keywordNote(ctx, mgr, req.Collection)
 		if len(pc.Citations) == 0 {
-			return "No matching passages.", false
+			return "No matching passages." + note, false
 		}
 		var b strings.Builder
 		b.WriteString(pc.Text)
@@ -403,13 +429,16 @@ func handleRetrieve(mgr *collections.Manager) toolHandler {
 		if pc.Truncated {
 			b.WriteString("(more matches were left out to fit max_tokens)\n")
 		}
-		return b.String(), false
+		return b.String() + note, false
 	}
 }
 
 // decodeArgs reads a tool's arguments, refusing ones it does not take, so that
 // a misspelt option is corrected rather than silently ignored.
 func decodeArgs(args json.RawMessage, into any) error {
+	if len(bytes.TrimSpace(args)) == 0 {
+		return nil // the required-argument checks say what is missing
+	}
 	dec := json.NewDecoder(bytes.NewReader(args))
 	dec.DisallowUnknownFields()
 	return dec.Decode(into)
