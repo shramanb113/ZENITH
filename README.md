@@ -147,18 +147,7 @@ point your assistant at that file. It says which package to use and how to get g
 
 ## How it works
 
-```mermaid
-flowchart LR
-  F[Files and documents] --> C[Passages with file and lines]
-  C --> I[(Local index)]
-  Q[Question] --> K[Keyword, typo, sound-alike]
-  Q --> M[Meaning]
-  I --> K
-  I --> M
-  K --> R[Blend]
-  M --> R
-  R --> A[Numbered passages with relevance]
-```
+![How ZENITH works: files become passages in a local index; a question is matched by keywords and by meaning, then blended into numbered passages with relevance](assets/how-it-works.svg)
 
 - **Typos.** `kubernetse clustr` finds the page about Kubernetes clusters.
 - **Sounds-alike names.** `Smyth invoice` finds the note about Smith.
@@ -177,7 +166,7 @@ zenith search "quarterly invoice"
 zenith status                       # what's indexed, what's stale, what it costs on disk
 ```
 
-To build from source with the model you need Go 1.25 or newer, a C compiler (gcc or MinGW) and a clone:
+To build from source with the model you need Go 1.26 or newer, a C compiler (gcc or MinGW) and a clone:
 
 ```bash
 git clone https://github.com/shramanb113/ZENITH && cd ZENITH
