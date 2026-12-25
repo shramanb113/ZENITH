@@ -35,10 +35,23 @@ func main() {
 	autoMigrate() // one-time cleanup of Python nerve artifacts on upgrade
 	rootCmd.AddCommand(indexCmd, searchCmd, watchCmd, serveCmd, versionCmd, installCmd, uninstallCmd, doctorCmd, updateCmd, logCmd, setupCmd, migrateCmd, compactCmd, modelsCmd, txnCmd, storageCmd, suggestCmd, statusCmd, lsCmd, pruneCmd, rmCmd)
 
+	refuseStrayArgs(rootCmd)
+
 	err := rootCmd.Execute()
 	if err == nil {
 		return
 	}
 	fmt.Fprintln(os.Stderr, err)
 	os.Exit(1)
+}
+
+// refuseStrayArgs makes every command that did not say what arguments it takes
+// take none, rather than ignore what it is given.
+func refuseStrayArgs(c *cobra.Command) {
+	if c.Args == nil && c.Runnable() {
+		c.Args = cobra.NoArgs
+	}
+	for _, sub := range c.Commands() {
+		refuseStrayArgs(sub)
+	}
 }

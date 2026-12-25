@@ -32,7 +32,7 @@ var (
 	// is changed on disk. See WithRecoverFromLog.
 	ErrCorrupt             = errors.New("zenith: the index is damaged — restore it from a backup, or open it with WithRecoverFromLog to set the files aside and keep only what the write-ahead log holds")
 	ErrEmbedding           = embedding.ErrRemote
-	ErrEmbedderMismatch    = errors.New("zenith: index file was written with a different embedder — reopen it with that embedder, or add your documents to a new index")
+	ErrEmbedderMismatch    = errors.New("zenith: index file was written with a different embedder — use that embedder again, or re-index your documents into a new index")
 )
 
 // IsInvalidInput reports whether err means the caller sent something the

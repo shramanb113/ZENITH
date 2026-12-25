@@ -181,7 +181,13 @@ func resolveEmbedder(alog *activitylog.Logger) (embedding.Embedder, string, erro
 		return nil, "", err
 	}
 	switch cliFlags.embedder {
-	case "", "auto", "local":
+	case "local":
+		// Asked for by name: fail rather than search by keywords only.
+		if _, err := localembedder.NewByID(cliFlags.model, modelsDir()); err != nil {
+			return nil, "", fmt.Errorf("--embedder local: %w", err)
+		}
+		fallthrough
+	case "", "auto":
 		emb, name := localEmbedderOrFallback(alog)
 		return emb, name, nil
 
@@ -216,6 +222,7 @@ func localEmbedderOrFallback(alog *activitylog.Logger) (embedding.Embedder, stri
 	}
 	if err != nil {
 		alog.Log("EMBEDDER", fmt.Sprintf("local embedder unavailable: %v — using deterministic", err))
+		fmt.Fprintf(os.Stderr, "warning: keyword search only, the embedding model did not load: %v\n         (or use your own model with --embedder ollama)\n", err)
 		return embedding.NewDeterministicEmbedder(384), "deterministic"
 	}
 	cached, err := embedding.NewCachingEmbedder(emb, 10_000)
@@ -242,15 +249,15 @@ func mismatchHint(err error) string {
 		return remoteMismatchHint(info.Embedder)
 	}
 	if ierr == nil && isRemoteKind(cliFlags.embedder) {
-		return fmt.Sprintf("\n  This index was built with %s. To switch models, remove the index and re-index.", info.Embedder)
+		return fmt.Sprintf("\n  This index was built with %s. To switch models, re-index your folders into a new file (--db new.db).", info.Embedder)
 	}
 	if ierr != nil || !strings.HasPrefix(info.Embedder, "onnx:") {
-		return "\n  This index was built with a different embedding model. Re-index, or open it with the model that built it (--model <id>; see 'zenith models list')."
+		return "\n  This index was built with a different embedding model. Re-index into a new file (--db new.db), or open it with the model that built it (--model <id>; see 'zenith models list')."
 	}
 	id := strings.TrimPrefix(info.Embedder, "onnx:")
 	return fmt.Sprintf("\n  This index was built with the %s model. Either:\n"+
 		"    - keep using it:  zenith models pull %s   (skip if it is the bundled model), then add  --model %s\n"+
-		"    - switch models:  remove the index and re-index (your documents are untouched; vectors differ per model)", id, id, id)
+		"    - switch models:  re-index your folders into a new file (--db new.db)", id, id, id)
 }
 
 // modelFromIndex returns the registry model recorded in the index at path, or ""

@@ -22,6 +22,9 @@ a stem ("runn") finds nothing. They come back in lexicographic order, not
 ranked by how often they occur.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := requireIndex(); err != nil {
+			return err
+		}
 		setupLogger()
 		db, _, teardown, err := buildDB(zenith.WithReadOnly())
 		if err != nil {

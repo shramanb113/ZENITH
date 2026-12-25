@@ -31,6 +31,9 @@ type statusWriter struct {
 	wroteHeader bool
 }
 
+// Unwrap lets http.ResponseController reach the connection.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func (w *statusWriter) WriteHeader(code int) {
 	if !w.wroteHeader {
 		w.status = code

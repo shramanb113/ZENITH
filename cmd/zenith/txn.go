@@ -164,15 +164,25 @@ func runTxnRemove(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--ids contained no non-empty IDs")
 	}
 
+	if err := requireIndex(); err != nil {
+		return err
+	}
 	db, _, teardown, err := buildDB()
 	if err != nil {
 		return err
 	}
 	defer teardown()
 
+	// Count what is there, not what was asked for.
+	found := map[string]bool{}
+	for _, id := range ids {
+		if _, ok, _ := db.Get(id); ok {
+			found[id] = true
+		}
+	}
 	if err := db.RemoveBatch(context.Background(), ids); err != nil {
 		return fmt.Errorf("RemoveBatch: %w", err)
 	}
-	fmt.Printf("Removed %d documents atomically.\n", len(ids))
+	fmt.Printf("Removed %d documents atomically.\n", len(found))
 	return nil
 }

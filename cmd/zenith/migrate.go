@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
 var migrateFlags struct {
@@ -21,8 +22,21 @@ func init() {
 	compactCmd.Flags().StringVar(&migrateFlags.db, "db", zenithDataPath("zenith.db"), "Index database file to compact")
 }
 
+// dbArg takes the index to work on from the one optional argument, else --db.
+func dbArg(cmd *cobra.Command, args []string, db *string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	if cmd.Flags().Changed("db") {
+		return errors.New("give the index as an argument or with --db, not both")
+	}
+	*db = args[0]
+	return nil
+}
+
 var migrateCmd = &cobra.Command{
-	Use:   "migrate",
+	Use:   "migrate [index-file]",
+	Args:  cobra.MaximumNArgs(1),
 	Short: "Convert an index from an older release to the current on-disk format",
 	Long: `Converts an index file written by an older zenith (gob format, versions 4 and 5)
 to the current memory-mapped segment format, in place.
@@ -35,8 +49,14 @@ to the current memory-mapped segment format, in place.
 
 Stop any running 'zenith watch' / 'zenith serve' first.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := dbArg(cmd, args, &migrateFlags.db); err != nil {
+			return err
+		}
 		printHeader("migrate", migrateFlags.db)
-		res, err := index.Migrate(migrateFlags.db, migrateFlags.embedder)
+		res, err := zenith.Migrate(migrateFlags.db, migrateFlags.embedder)
+		if errors.Is(err, zenith.ErrLocked) {
+			return lockedError(migrateFlags.db)
+		}
 		if errors.Is(err, index.ErrAlreadyCurrent) {
 			printFooter("nothing to do", "already in the current format")
 			return nil
@@ -53,7 +73,8 @@ Stop any running 'zenith watch' / 'zenith serve' first.`,
 }
 
 var compactCmd = &cobra.Command{
-	Use:   "compact",
+	Use:   "compact [index-file]",
+	Args:  cobra.MaximumNArgs(1),
 	Short: "Merge index segments and reclaim space from deleted documents",
 	Long: `Merges every segment of the index into one, dropping deleted documents and
 their vocabulary. Reads touch fewer files afterwards and the disk shrinks.
@@ -61,8 +82,14 @@ their vocabulary. Reads touch fewer files afterwards and the disk shrinks.
 zenith compacts automatically in the background once enough segments build up;
 this command is for doing it on demand while nothing else is using the index.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := dbArg(cmd, args, &migrateFlags.db); err != nil {
+			return err
+		}
 		printHeader("compact", migrateFlags.db)
-		before, after, err := index.CompactFile(migrateFlags.db)
+		before, after, err := zenith.Compact(migrateFlags.db)
+		if errors.Is(err, zenith.ErrLocked) {
+			return lockedError(migrateFlags.db)
+		}
 		if err != nil {
 			return err
 		}
