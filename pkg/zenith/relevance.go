@@ -46,7 +46,22 @@ const (
 	minCorpusDocs = 50
 	// maxCorpusSample bounds how many passages the probes are compared with.
 	maxCorpusSample = 3000
+	// commonShare is the share of passages from which a word is too widespread
+	// to say what a question is about: the product's name in its own manual.
+	// Ordinary subject words stay well under it (design/EVAL.md).
+	commonShare = 0.7
 )
+
+// judgedQuery is the query as relevance judges it. In an index of minCorpusDocs
+// or more, words found in most passages are left out: a question naming the
+// product would otherwise find every passage relevant, whatever else it asks.
+// Ranking still sees the whole query.
+func (db *DB) judgedQuery(query string) string {
+	if db.engine.Count() < minCorpusDocs {
+		return query
+	}
+	return db.engine.WithoutCommonWords(query, commonShare)
+}
 
 // noiseFloor says how similar this index's embedder finds unrelated text. It is
 // first measured on generic probe sentences. Once the index holds enough
@@ -143,6 +158,13 @@ func (db *DB) remoteVectors(ctx context.Context, query string, wantRelevance boo
 			return ctx, fmt.Errorf("zenith: relevance: %w", err)
 		}
 		maps.Copy(vecs, probes)
+		if judged := db.judgedQuery(query); judged != query {
+			v, err := db.engine.EmbedQueryStrict(call, judged)
+			if err != nil && (db.remote || ctx.Err() != nil || db.closing.Err() != nil) {
+				return ctx, fmt.Errorf("zenith: relevance: %w", err)
+			}
+			vecs[judged] = v
+		}
 	}
 	return embedding.WithQueryVectors(ctx, vecs), nil
 }
@@ -288,7 +310,7 @@ func (db *DB) annotateRelevance(ctx context.Context, query string, f *index.Filt
 // answers the query, from the keyword and semantic evidence the engine can
 // explain for it. Ids the engine does not return evidence for score 0.
 func (db *DB) passageRelevance(ctx context.Context, query string, f *index.Filter, ids []string) (map[string]float64, error) {
-	terms, hits, err := db.engine.ExplainIDs(ctx, query, ids, f)
+	terms, hits, err := db.engine.ExplainIDs(ctx, db.judgedQuery(query), ids, f)
 	if err != nil {
 		return nil, fmt.Errorf("zenith: %w", err)
 	}
