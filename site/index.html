@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZENITH: search for AI agents that runs inside your app</title>
+<meta name="description" content="Keyword, typo, sound-alike and meaning search in a library. No server, no API key. Returns cited passages.">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Serif:wght@400;600&family=Archivo+Black&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="stripe"></div>
+<header><div class="wrap">
+  <a class="logo" href="index.html"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="#efb72c" stroke="#1f1d18" stroke-width="2"/><path d="M7 8h12L7 18h12" fill="none" stroke="#1f1d18" stroke-width="3"/></svg>ZENITH</a>
+  <nav><a href="guide.html">Manual</a><a href="guide.html#agents">Agents</a><a href="guide.html#models">Models</a><a href="https://github.com/shramanb113/ZENITH">GitHub</a></nav>
+</div></header>
+
+<main>
+<div class="wrap hero">
+  <div>
+    <p class="kicker">Operator's manual · Release 0.2</p>
+    <h1>Search that lives <span>in your app.</span></h1>
+    <p>One install. No server, no API key. It hands your agent cited passages, and returns nothing when the answer is not there.</p>
+    <div class="cta"><a class="btn hot" href="guide.html">Read the manual</a><a class="btn" href="guide.html#agents">Plug in an agent</a></div>
+    <div class="install"><span>npm install zenith-search</span><button class="copy" data-copy="npm install zenith-search">copy</button></div>
+  </div>
+  <div class="machine">
+    <div class="head"><span class="lamp"></span><span class="lamp"></span>Retrieval unit · six short documents</div>
+    <div class="reels" aria-hidden="true">
+      <svg class="reel" viewBox="0 0 80 80"><circle cx="40" cy="40" r="37" fill="#e4d9bd" stroke="#1f1d18" stroke-width="3"/><g fill="#1f1d18"><circle cx="40" cy="18" r="9"/><circle cx="59" cy="51" r="9"/><circle cx="21" cy="51" r="9"/><circle cx="40" cy="40" r="5"/></g></svg>
+      <div class="scope"><svg width="100%" height="50" viewBox="0 0 240 50" preserveAspectRatio="none"><path d="M0 25q15-30 30 0t30 0q15-12 30 0t30 0q15-30 30 0t30 0q15-12 30 0t30 0q15-30 30 0t30 0q15-12 30 0t30 0"/></svg></div>
+      <svg class="reel" viewBox="0 0 80 80"><circle cx="40" cy="40" r="37" fill="#e4d9bd" stroke="#1f1d18" stroke-width="3"/><g fill="#1f1d18"><circle cx="40" cy="18" r="9"/><circle cx="59" cy="51" r="9"/><circle cx="21" cy="51" r="9"/><circle cx="40" cy="40" r="5"/></g></svg>
+    </div>
+    <div class="ask" id="q"></div>
+    <div class="out" id="out" aria-live="off"></div>
+    <div class="chips" role="group" aria-label="Example questions">
+      <button>money back</button><button>typos</button><button>sounds like</button><button>meaning</button><button>not there</button>
+    </div>
+    <p class="fine">A replay of real results from zenith-search 0.2.2, default settings, built-in model.</p>
+  </div>
+</div>
+
+<div class="ticker" aria-hidden="true"><div>
+  <span>★ keyword</span><span>★ typo tolerant</span><span>★ sound-alike</span><span>★ meaning</span><span>★ cited lines</span><span>★ runs offline</span><span>★ Node · Python · Go</span><span>★ MCP</span><span>★ MIT</span><span>★ keyword</span><span>★ typo tolerant</span><span>★ sound-alike</span><span>★ meaning</span><span>★ cited lines</span><span>★ runs offline</span><span>★ Node · Python · Go</span><span>★ MCP</span><span>★ MIT</span>
+</div></div>
+
+<section class="band"><div class="wrap">
+  <div class="title"><div><p class="kicker">Section 1.0</p><h2>Four jobs, one call</h2></div><p>Every query runs all the ways of matching and blends them. You do not choose.</p></div>
+  <div class="cards">
+    <div class="card reveal"><div class="holes"></div>
+      <svg viewBox="0 0 120 80" aria-hidden="true"><g fill="none" stroke="#1f1d18" stroke-width="3"><rect x="8" y="10" width="62" height="60" fill="#fff"/><path d="M18 24h42M18 36h30M18 48h42M18 60h22"/><circle cx="82" cy="40" r="19" fill="#efb72c"/><path d="M95 54l18 18"/></g></svg>
+      <h3>Words</h3><p>Exact terms, plus typos and prefixes: <code>kubernetse clustr</code> still lands.</p></div>
+    <div class="card reveal"><div class="holes"></div>
+      <svg viewBox="0 0 120 80" aria-hidden="true"><g fill="none" stroke="#1f1d18" stroke-width="3"><path d="M10 40h14l8-22 12 44 12-56 12 56 12-44 8 22h22"/></g></svg>
+      <h3>Sounds</h3><p>Names spelled the way they are heard. <code>Smyth</code> finds Smith.</p></div>
+    <div class="card reveal"><div class="holes"></div>
+      <svg viewBox="0 0 120 80" aria-hidden="true"><g stroke="#1f1d18" stroke-width="2"><path d="M24 58L52 24 96 36 70 66zM52 24l18 42M24 58l72-22" fill="none"/><g fill="#b23c18"><circle cx="24" cy="58" r="7"/><circle cx="52" cy="24" r="7"/><circle cx="96" cy="36" r="7"/><circle cx="70" cy="66" r="7"/></g></g></svg>
+      <h3>Meaning</h3><p>“Look after my vehicle” finds a note about engine oil.</p></div>
+    <div class="card reveal"><div class="holes"></div>
+      <svg viewBox="0 0 120 80" aria-hidden="true"><g fill="none" stroke="#1f1d18" stroke-width="3"><path d="M14 66a46 46 0 0 1 92 0z" fill="#fff"/><path d="M60 66L34 38"/><circle cx="60" cy="66" r="6" fill="#b23c18"/><path d="M24 50l8 5M60 20v10M96 50l-8 5"/></g></svg>
+      <h3>Honesty</h3><p>Each passage has a relevance from 0 to 1. Ask about pizza, get nothing.</p></div>
+  </div>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+  <div class="title"><div><p class="kicker">Section 2.0</p><h2>The wiring diagram</h2></div><p>It all runs in your process, on a file on your disk.</p></div>
+  <div class="scrollx"><svg class="pipe" viewBox="0 0 1100 250" style="min-width:760px" role="img" aria-label="Files become passages in a local index. A question is matched by keyword and by meaning, blended, and returned as numbered passages.">
+    <path class="flow" d="M180 55h70M430 55h60M580 80v45h-60M180 185h70M430 185h30V150h30M430 185h60M670 150h70M890 150h50"/>
+    <rect x="10" y="25" width="170" height="60"/><text x="30" y="60">Your files</text>
+    <rect x="250" y="25" width="180" height="60"/><text x="268" y="60">Passages+lines</text>
+    <rect x="490" y="25" width="180" height="60"/><text x="510" y="60">Local index</text>
+    <rect x="10" y="155" width="170" height="60"/><text x="30" y="190">A question</text>
+    <rect x="250" y="155" width="180" height="60"/><text x="268" y="190">Words+meaning</text>
+    <rect x="490" y="120" width="180" height="95"/><text x="545" y="173">Blend</text>
+    <rect x="740" y="120" width="150" height="95"/><text x="760" y="165">Relevance</text><text x="760" y="187">check</text>
+    <rect x="940" y="120" width="150" height="95" style="fill:#efb72c"/><text x="960" y="165">Cited</text><text x="960" y="187">passages</text>
+  </svg></div>
+</div></section>
+
+<section class="band"><div class="wrap duo">
+  <div><p class="kicker">Section 3.0</p><h2>First search</h2><p>Point it at a folder. Text, Markdown, code, HTML and PDF are read, and each passage comes back with its file and lines.</p>
+    <p style="margin-top:12px"><a class="btn" href="guide.html#first">Walk through it</a></p></div>
+  <div class="code reveal">
+    <div class="bar"><button role="tab" aria-selected="true">Node</button><button role="tab" aria-selected="false">Python</button><button role="tab" aria-selected="false">Agent (MCP)</button><button class="copy">copy</button></div>
+<pre><span class="k">import</span> { index, search, close } <span class="k">from</span> <span class="s">'zenith-search'</span>;
+
+<span class="k">await</span> index({ collection: <span class="s">'project'</span>, path: <span class="s">'./services'</span> });
+<span class="k">const</span> { context } = <span class="k">await</span> search({
+  collection: <span class="s">'project'</span>,
+  query: <span class="s">'where is request authentication?'</span>,
+});
+console.log(context);
+<span class="k">await</span> close();</pre>
+<pre hidden><span class="k">import</span> zenith
+
+zenith.index(collection=<span class="s">"project"</span>, path=<span class="s">"./services"</span>)
+result = zenith.search(collection=<span class="s">"project"</span>,
+                       query=<span class="s">"where is request authentication?"</span>)
+print(result[<span class="s">"context"</span>])
+zenith.close()
+
+<span class="c"># Not on PyPI yet: build it from the repository.</span></pre>
+<pre hidden>npm install -g @zenith-search/mcp
+zenith-mcp install --allow-dir .
+
+<span class="c"># then ask your agent:</span>
+<span class="c"># "index this folder with zenith, find where</span>
+<span class="c">#  request authentication happens, cite lines"</span></pre>
+  </div>
+</div></section>
+
+<section class="band dark"><div class="wrap">
+  <div class="title"><div><p class="kicker">Section 4.0</p><h2>Plugs into your stack</h2></div><p>Keep the built-in model, or bring Ollama or your own API key.</p></div>
+  <div class="cards">
+    <a class="btn" href="guide.html#mcp">Claude Code · Cursor · Codex</a>
+    <a class="btn" href="guide.html#vercel">Vercel AI SDK · Mastra</a>
+    <a class="btn" href="guide.html#langchain">LangChain · LangGraph</a>
+    <a class="btn" href="guide.html#http">Apps using Chroma</a>
+  </div>
+</div></section>
+</main>
+
+<footer><div class="wrap cols">
+  <ul><li><b>Manual</b></li><li><a href="guide.html#install">Install</a></li><li><a href="guide.html#first">First search</a></li><li><a href="guide.html#models">Ollama and API keys</a></li></ul>
+  <ul><li><b>Project</b></li><li><a href="https://github.com/shramanb113/ZENITH">Source</a></li><li><a href="https://github.com/shramanb113/ZENITH/releases">Releases</a></li><li><a href="https://github.com/shramanb113/ZENITH/blob/main/SECURITY.md">Security</a></li></ul>
+  <ul><li><b>Licence</b></li><li>MIT</li></ul>
+</div><div class="big" aria-hidden="true">ZENITH</div></footer>
+<script src="app.js"></script>
+</body>
+</html>

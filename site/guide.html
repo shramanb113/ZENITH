@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZENITH manual</title>
+<meta name="description" content="Install ZENITH, run a first search, use Ollama or your own API key, and connect agents.">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Serif:wght@400;600&family=Archivo+Black&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="stripe"></div>
+<header><div class="wrap">
+  <a class="logo" href="index.html"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="#efb72c" stroke="#1f1d18" stroke-width="2"/><path d="M7 8h12L7 18h12" fill="none" stroke="#1f1d18" stroke-width="3"/></svg>ZENITH</a>
+  <nav><a href="index.html">Home</a><a href="guide.html" aria-current="page">Manual</a><a href="https://github.com/shramanb113/ZENITH">GitHub</a></nav>
+</div></header>
+
+<div class="wrap guide">
+<details class="toc" open><summary>Contents</summary><nav aria-label="Manual sections">
+  <a href="#choose"><b>00</b>Which way in</a>
+  <a href="#install"><b>01</b>Install</a>
+  <a href="#first"><b>02</b>First search</a>
+  <a href="#index"><b>03</b>Adding things</a>
+  <a href="#search"><b>04</b>Searching</a>
+  <a href="#no"><b>05</b>Saying no</a>
+  <a href="#models"><b>06</b>Models</a>
+  <a href="#ollama"><b>07</b>Ollama</a>
+  <a href="#apikey"><b>08</b>Your API key</a>
+  <a href="#mcp"><b>09</b>Coding agents</a>
+  <a href="#vercel"><b>10</b>Vercel and Mastra</a>
+  <a href="#langchain"><b>11</b>LangChain</a>
+  <a href="#http"><b>12</b>HTTP and Chroma</a>
+  <a href="#cli"><b>13</b>Command line and Go</a>
+  <a href="#trouble"><b>14</b>Troubleshooting</a>
+  <a href="#limits"><b>15</b>Know the limits</a>
+</nav></details>
+
+<article>
+<div class="intro"><p class="kicker">Operator's manual · Release 0.2</p><h1>The ZENITH manual</h1>
+<p>From an empty folder to an agent that cites its sources. Sections stand alone, so jump to the one you need.</p></div>
+
+<section id="choose"><h2><b>00</b>Which way in</h2>
+<div class="tbl"><table><tr><th>You are building</th><th>Use</th><th>Section</th></tr>
+<tr><td>A Node or TypeScript app</td><td><code>zenith-search</code></td><td><a href="#first">02</a></td></tr>
+<tr><td>A Python app</td><td><code>zenith</code>, built from the repo</td><td><a href="#first">02</a></td></tr>
+<tr><td>Search for a coding agent</td><td><code>@zenith-search/mcp</code></td><td><a href="#mcp">09</a></td></tr>
+<tr><td>An agent with a framework</td><td>The adapter for it</td><td><a href="#vercel">10</a>, <a href="#langchain">11</a></td></tr>
+<tr><td>An app that already uses Chroma</td><td><code>zenith serve --http</code></td><td><a href="#http">12</a></td></tr>
+<tr><td>A Go program</td><td><code>pkg/zenith</code></td><td><a href="#cli">13</a></td></tr></table></div></section>
+
+<section id="install"><h2><b>01</b>Install</h2>
+<div class="code"><div class="bar"><span>Node 18 or newer</span><button class="copy">copy</button></div><pre>npm install zenith-search</pre></div>
+<p>The native library comes with it for Linux x64 (glibc 2.35 or newer), Windows x64, and macOS on Apple silicon or Intel.</p>
+<div class="note"><b>Python is not on PyPI yet.</b> Build the wheel from a clone: see the <a href="https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md#install">SDK guide</a>.</div></section>
+
+<section id="first"><h2><b>02</b>First search</h2>
+<p><code>index</code> puts files or text into a named collection. <code>search</code> returns the passages that answer a question.</p>
+<div class="code"><div class="bar"><button role="tab" aria-selected="true">TypeScript</button><button role="tab" aria-selected="false">Python</button><button class="copy">copy</button></div>
+<pre><span class="k">import</span> { index, search, close } <span class="k">from</span> <span class="s">'zenith-search'</span>;
+
+<span class="k">await</span> index({ collection: <span class="s">'handbook'</span>, documents: [
+  { id: <span class="s">'refunds'</span>, text: <span class="s">'Refunds are accepted within 30 days of delivery.'</span> },
+  { id: <span class="s">'shipping'</span>, text: <span class="s">'Standard shipping takes five business days.'</span> },
+] });
+
+<span class="k">const</span> evidence = <span class="k">await</span> search({ collection: <span class="s">'handbook'</span>, query: <span class="s">'can I get my money back?'</span> });
+<span class="k">for</span> (<span class="k">const</span> s <span class="k">of</span> evidence.sources) console.log(s.relevance.toFixed(2), s.id, s.text);
+<span class="c">// 0.84 refunds Refunds are accepted within 30 days of delivery.</span>
+<span class="k">await</span> close();</pre>
+<pre hidden><span class="k">import</span> zenith
+
+zenith.index(collection=<span class="s">"handbook"</span>, documents=[
+    {<span class="s">"id"</span>: <span class="s">"refunds"</span>, <span class="s">"text"</span>: <span class="s">"Refunds are accepted within 30 days of delivery."</span>},
+    {<span class="s">"id"</span>: <span class="s">"shipping"</span>, <span class="s">"text"</span>: <span class="s">"Standard shipping takes five business days."</span>},
+])
+
+evidence = zenith.search(collection=<span class="s">"handbook"</span>, query=<span class="s">"can I get my money back?"</span>)
+<span class="k">for</span> s <span class="k">in</span> evidence[<span class="s">"sources"</span>]:
+    print(round(s[<span class="s">"relevance"</span>], 2), s[<span class="s">"id"</span>], s[<span class="s">"text"</span>])
+zenith.close()</pre></div>
+<div class="note">The first call takes a second or two while the model loads.</div></section>
+
+<section id="index"><h2><b>03</b>Adding things</h2>
+<p>Give either <code>path</code> (a file or folder) or <code>documents</code> (text that is not in files).</p>
+<div class="code"><div class="bar"><span>A folder, with metadata</span><button class="copy">copy</button></div>
+<pre><span class="k">await</span> index({
+  collection: <span class="s">'engineering'</span>,
+  path: <span class="s">'./services/auth'</span>,
+  metadata: { service: <span class="s">'authentication'</span> },
+});</pre></div>
+<p>Run it again after changes: new and changed files are indexed, deleted files are dropped, and unchanged ones are skipped. Hidden files (so <code>.env</code> and <code>.git</code>), <code>node_modules</code>, <code>vendor</code>, symbolic links and images are skipped. Text, code, Markdown, HTML and PDF are read.</p>
+<h3>Read more, or remove</h3>
+<div class="code"><div class="bar"><span>TypeScript</span><button class="copy">copy</button></div>
+<pre><span class="k">const</span> hit = evidence.sources[0];
+<span class="k">const</span> around = <span class="k">await</span> read({
+  collection: <span class="s">'engineering'</span>, file: hit.file,
+  startLine: Math.max(1, hit.startLine - 20), endLine: hit.endLine + 20,
+});
+
+<span class="k">await</span> remove({ collection: <span class="s">'engineering'</span>, path: <span class="s">'./services/billing'</span> });</pre></div></section>
+
+<section id="search"><h2><b>04</b>Searching</h2>
+<div class="tbl"><table><tr><th>Option (Python: snake_case)</th><th>Meaning</th></tr>
+<tr><td><code>collection</code>, <code>query</code></td><td>Required</td></tr>
+<tr><td><code>topK</code></td><td>Most passages to return</td></tr>
+<tr><td><code>contextBudget</code></td><td>Most tokens in <code>context</code>. Default 2000</td></tr>
+<tr><td><code>filters</code></td><td>Only results whose metadata matches</td></tr>
+<tr><td><code>minRelevance</code></td><td>Leave out passages below this, above 0 and up to 1. Left out: 0.3 of the best one's</td></tr>
+<tr><td><code>maxPerSource</code></td><td>Most passages from one file. Default 1; negative: no limit</td></tr></table></div>
+<div class="code"><div class="bar"><span>Filters</span><button class="copy">copy</button></div>
+<pre><span class="k">await</span> search({
+  collection: <span class="s">'engineering'</span>,
+  query: <span class="s">'expired tokens'</span>,
+  filters: {
+    service: [<span class="s">'authentication'</span>, <span class="s">'billing'</span>],  <span class="c">// any of</span>
+    year: { gte: 2026 },                     <span class="c">// range</span>
+    status: { not: <span class="s">'draft'</span> },               <span class="c">// none of</span>
+  },
+});</pre></div>
+<p>A result has <code>context</code> (numbered text, ready for a prompt), <code>sources</code> (each with <code>file</code>, <code>startLine</code>, <code>endLine</code>, <code>page</code>, <code>relevance</code>, <code>metadata</code>), <code>tokens</code> and <code>truncated</code>.</p></section>
+
+<section id="no"><h2><b>05</b>Saying no</h2>
+<p>An agent that answers from a bad passage is worse than one that says it does not know. Check <code>relevance</code>, and say "not found" when it is low or nothing comes back.</p>
+<div class="code"><div class="bar"><span>TypeScript</span><button class="copy">copy</button></div>
+<pre><span class="k">const</span> { sources, context } = <span class="k">await</span> search({ collection: <span class="s">'handbook'</span>, query });
+<span class="k">if</span> (!sources.some((s) => s.relevance >= 0.5)) <span class="k">return</span> <span class="s">"I could not find that in the documents."</span>;</pre></div>
+<div class="note warn"><b>A result does not prove the answer is in it.</b> Pick your cut-off on your own documents. <code>relevance</code> is only trustworthy for English with the built-in model.</div></section>
+
+<section id="models"><h2><b>06</b>Models</h2>
+<div class="tbl"><table><tr><th></th><th>Built in (gte-small)</th><th>Ollama</th><th>Embeddings API</th></tr>
+<tr><td>Setup</td><td>None</td><td>Install, pull a model</td><td>A key</td></tr>
+<tr><td>Your text goes</td><td>Nowhere</td><td>To your Ollama</td><td><b>To the provider</b></td></tr>
+<tr><td>Cost</td><td>Free</td><td>Free</td><td>Billed by them</td></tr></table></div>
+<p>A bigger model is not always better: on our code test set <code>nomic-embed-text</code> scores lower than the built-in one. Try your own questions.</p>
+<p>A collection remembers its model. To switch, index into a new collection name. A model that cannot answer is an error, never a quiet switch to another.</p></section>
+
+<section id="ollama"><h2><b>07</b>Ollama</h2>
+<div class="code"><div class="bar"><span>1 · get the model</span><button class="copy">copy</button></div><pre>ollama pull nomic-embed-text</pre></div>
+<div class="code"><div class="bar"><button role="tab" aria-selected="true">Node</button><button role="tab" aria-selected="false">Python</button><button role="tab" aria-selected="false">CLI</button><button role="tab" aria-selected="false">Go</button><button class="copy">copy</button></div>
+<pre>configure({ embedder: <span class="s">'ollama'</span> });
+<span class="k">await</span> index({ collection: <span class="s">'docs-ollama'</span>, path: <span class="s">'./docs'</span> });</pre>
+<pre hidden>zenith.configure(embedder=<span class="s">"ollama"</span>)
+zenith.index(collection=<span class="s">"docs-ollama"</span>, path=<span class="s">"./docs"</span>)</pre>
+<pre hidden>zenith index --embedder ollama ~/Documents
+zenith search "how do we rotate the signing key"</pre>
+<pre hidden>db, err := zenith.Open(<span class="s">"notes.db"</span>, zenith.WithOllama(<span class="s">""</span>, <span class="s">"nomic-embed-text"</span>))</pre></div>
+<h3>Another model or machine</h3>
+<p>The word <code>'ollama'</code> means <code>nomic-embed-text</code> on localhost. For anything else, open a database file and name both:</p>
+<div class="code"><div class="bar"><span>Node</span><button class="copy">copy</button></div>
+<pre><span class="k">const</span> db = zenith.open(<span class="s">'notes.zdb'</span>, { ollama: { url: <span class="s">'http://gpu-box:11434'</span>, model: <span class="s">'mxbai-embed-large'</span> } });</pre></div></section>
+
+<section id="apikey"><h2><b>08</b>Your API key</h2>
+<div class="note warn"><b>Your text leaves your machine.</b> Documents, queries, file names, the last folders of each path and headings are sent to the provider, and billed.</div>
+<p>Any API with OpenAI's <code>/v1/embeddings</code> shape works. The key is read from <code>ZENITH_EMBED_API_KEY</code> only. (In Go you pass it to the function.)</p>
+<div class="code"><div class="bar"><span>.env (keep it out of git)</span><button class="copy">copy</button></div><pre>ZENITH_EMBED_API_KEY=your-key</pre></div>
+<div class="code"><div class="bar"><button role="tab" aria-selected="true">Node</button><button role="tab" aria-selected="false">Python</button><button role="tab" aria-selected="false">CLI</button><button class="copy">copy</button></div>
+<pre><span class="c">// node --env-file=.env app.mjs</span>
+configure({ apiEmbedder: { model: <span class="s">'text-embedding-3-small'</span> } });
+<span class="c">// another provider: add url: 'https://api.example.com/v1'</span></pre>
+<pre hidden><span class="c"># pip install python-dotenv</span>
+<span class="k">from</span> dotenv <span class="k">import</span> load_dotenv
+load_dotenv()
+zenith.configure(api_embedder={<span class="s">"model"</span>: <span class="s">"text-embedding-3-small"</span>})</pre>
+<pre hidden>zenith index  --embedder api --embed-model text-embedding-3-small ~/Documents
+zenith search --embedder api --embed-model text-embedding-3-small "query"</pre></div>
+<p>ZENITH does not load <code>.env</code> itself. A key is never sent over plain <code>http://</code> to another machine unless you opt in. Full details: <a href="https://github.com/shramanb113/ZENITH/blob/main/reference/EMBEDDERS.md">embedder guide</a>.</p></section>
+
+<section id="mcp"><h2><b>09</b>Coding agents</h2>
+<div class="code"><div class="bar"><span>Claude Code, Cursor, Codex</span><button class="copy">copy</button></div>
+<pre>npm install -g @zenith-search/mcp
+zenith-mcp install --allow-dir .</pre></div>
+<p>Restart the agent and ask: <i>"Use the zenith tools to index this folder, then find where request authentication happens. Cite the file and lines."</i></p>
+<p><code>--client</code> picks one agent. <code>--allow-dir</code> is the only folder the agent may index. Add <code>--embedder ollama</code> to use Ollama.</p>
+<p>Tools: <code>retrieve</code>, <code>read_document</code>, <code>search_collection</code>, <code>index_folder</code>, <code>upsert_document</code>, <code>get_document</code>, <code>delete_document</code>, <code>list_collections</code>.</p>
+<div class="note warn">The <code>zenith-mcp</code> package on npm <b>without</b> the scope is somebody else's program.</div></section>
+
+<section id="vercel"><h2><b>10</b>Vercel AI SDK and Mastra</h2>
+<div class="note"><b>These two adapters are not on npm yet.</b> They are in the repository.</div>
+<div class="code"><div class="bar"><button role="tab" aria-selected="true">Vercel AI SDK</button><button role="tab" aria-selected="false">Mastra</button><button class="copy">copy</button></div>
+<pre><span class="k">import</span> { generateText, stepCountIs } <span class="k">from</span> <span class="s">'ai'</span>;
+<span class="k">import</span> { zenithSearchTool } <span class="k">from</span> <span class="s">'@zenith-search/ai-sdk'</span>;
+
+<span class="k">const</span> { text } = <span class="k">await</span> generateText({
+  model, <span class="c">// any AI SDK model</span>
+  tools: { search_documents: zenithSearchTool({ collection: <span class="s">'handbook'</span> }) },
+  stopWhen: stepCountIs(5),
+  prompt: <span class="s">'How long do customers have to ask for a refund?'</span>,
+});</pre>
+<pre hidden><span class="k">import</span> { Agent } <span class="k">from</span> <span class="s">'@mastra/core/agent'</span>;
+<span class="k">import</span> { zenithSearchTool } <span class="k">from</span> <span class="s">'@zenith-search/mastra'</span>;
+
+<span class="k">const</span> support = <span class="k">new</span> Agent({
+  id: <span class="s">'support'</span>, name: <span class="s">'support'</span>, model,
+  instructions: <span class="s">'Answer from the documents and name your source.'</span>,
+  tools: { search_documents: zenithSearchTool({ collection: <span class="s">'handbook'</span> }) },
+});</pre></div>
+<p>Options: <code>collection</code>, <code>k</code> (default 4), <code>filters</code>, <code>minRelevance</code>, <code>maxPerSource</code>, <code>contextBudget</code>, <code>description</code>. Index the collection first with <code>zenith.index</code>.</p></section>
+
+<section id="langchain"><h2><b>11</b>LangChain and LangGraph</h2>
+<div class="code"><div class="bar"><span>JavaScript</span><button class="copy">copy</button></div>
+<pre><span class="c">// npm install @zenith-search/langchain zenith-search @langchain/core</span>
+<span class="k">import</span> { createReactAgent } <span class="k">from</span> <span class="s">'@langchain/langgraph/prebuilt'</span>;
+<span class="k">import</span> { ZenithRetriever, zenithTool } <span class="k">from</span> <span class="s">'@zenith-search/langchain'</span>;
+
+<span class="k">const</span> retriever = <span class="k">new</span> ZenithRetriever({ collection: <span class="s">'handbook'</span>, k: 4 });
+<span class="k">await</span> retriever.addDocuments(chunks); <span class="c">// Document[] from a text splitter</span>
+<span class="k">const</span> agent = createReactAgent({ llm, tools: [zenithTool(retriever)] });</pre></div>
+<p>ZENITH embeds the text itself, so this is a retriever, not a <code>VectorStore</code>: it takes no LangChain <code>Embeddings</code> object.</p></section>
+
+<section id="http"><h2><b>12</b>HTTP and Chroma</h2>
+<div class="code"><div class="bar"><span>Start a local server</span><button class="copy">copy</button></div><pre>zenith serve --http 127.0.0.1:7700</pre></div>
+<div class="code"><div class="bar"><span>An existing Chroma app</span><button class="copy">copy</button></div>
+<pre><span class="k">const</span> client = <span class="k">new</span> ChromaClient({ host: <span class="s">'127.0.0.1'</span>, port: 7700 });</pre></div>
+<p>The JavaScript and Python Chroma clients work for the common collection calls. <code>where_document</code> and renaming a collection are not supported: see <a href="https://github.com/shramanb113/ZENITH/blob/main/reference/REFERENCE.md#chroma-clients">what is</a>.</p>
+<div class="note warn">Set <code>ZENITH_KEY</code> before the port is reachable from anywhere but your own machine.</div></section>
+
+<section id="cli"><h2><b>13</b>Command line and Go</h2>
+<p>Download <code>zenith</code> from the <a href="https://github.com/shramanb113/ZENITH/releases">releases page</a>. <code>zenith-lexical</code> is a smaller, keyword-only build.</p>
+<div class="code"><div class="bar"><span>Shell</span><button class="copy">copy</button></div>
+<pre>./zenith install                  <span class="c"># puts it on your PATH</span>
+zenith index ~/Documents
+zenith search "quarterly invoice"
+zenith status                     <span class="c"># indexed, stale, disk use</span>
+zenith watch run ~/Documents      <span class="c"># keep it up to date</span></pre></div>
+<div class="note">On macOS the binaries are not signed. After unpacking, run <code>xattr -d com.apple.quarantine zenith</code> once.</div>
+<div class="code"><div class="bar"><span>Go</span><button class="copy">copy</button></div>
+<pre><span class="c">// go get github.com/shramanb113/ZENITH</span>
+db, err := zenith.Open(<span class="s">"notes.db"</span>)
+<span class="k">if</span> err != <span class="k">nil</span> { log.Fatal(err) }
+<span class="k">defer</span> db.Close()
+err = db.Add(ctx, <span class="s">"runbook"</span>, <span class="s">"When logins fail, rotate the signing key."</span>)
+results, err := db.Search(ctx, <span class="s">"authentication broken"</span>)</pre></div>
+<p>For the built-in model in Go, run <code>go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest</code> once. Without it, search is keyword-only and says so.</p></section>
+
+<section id="trouble"><h2><b>14</b>Troubleshooting</h2>
+<div class="tbl"><table><tr><th>You see</th><th>Do this</th></tr>
+<tr><td><code>NotFoundError</code></td><td>Index into the collection first</td></tr>
+<tr><td><code>LockedError</code></td><td>Another process has the collection open. One at a time</td></tr>
+<tr><td><code>EmbedderMismatchError</code></td><td>Built with another model: use it, or index a new collection</td></tr>
+<tr><td><code>EmbeddingError</code></td><td>Is Ollama running and the model pulled? For an API, check key, model and address</td></tr>
+<tr><td><code>InvalidArgumentError</code></td><td>A misspelled option or bad filter. Nothing is silently ignored</td></tr>
+<tr><td>Search matches words only</td><td>Run <code>zenith doctor</code>: the model may be missing</td></tr></table></div></section>
+
+<section id="limits"><h2><b>15</b>Know the limits</h2>
+<ul><li>The built-in model is English. Other languages can score high on unrelated text.</li>
+<li>In a collection under about 50 passages, a word found everywhere can make relevance look high.</li>
+<li>Meaning search can miss paraphrases that share no words with the text.</li>
+<li>Thai and other scripts that need a dictionary to split words are not handled.</li>
+<li>One process per collection. There is no hosted version.</li></ul>
+<p>Measurements behind these: <a href="https://github.com/shramanb113/ZENITH/blob/main/design/EVAL.md">design/EVAL.md</a>.</p></section>
+</article>
+</div>
+
+<footer><div class="wrap cols"><ul><li><a href="index.html">Home</a></li></ul><ul><li><a href="https://github.com/shramanb113/ZENITH/blob/main/reference/REFERENCE.md">Full reference</a></li></ul><ul><li><a href="https://github.com/shramanb113/ZENITH/issues">Report a problem</a></li></ul></div><div class="big" aria-hidden="true">MANUAL</div></footer>
+<script src="app.js"></script>
+</body>
+</html>

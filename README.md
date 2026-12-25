@@ -68,7 +68,7 @@ npm **without** the scope is somebody else's program.
 
 ## Use it with your agent framework
 
-The adapters below are in this repository and not on npm yet.
+`@zenith-search/langchain` is on npm. The Vercel AI SDK and Mastra adapters are in this repository and not on npm yet.
 
 <details open>
 <summary><b>Vercel AI SDK</b></summary>
