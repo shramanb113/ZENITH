@@ -30,9 +30,10 @@
   <a href="#vercel"><b>10</b>Vercel and Mastra</a>
   <a href="#langchain"><b>11</b>LangChain</a>
   <a href="#http"><b>12</b>HTTP and Chroma</a>
-  <a href="#cli"><b>13</b>Command line and Go</a>
-  <a href="#trouble"><b>14</b>Troubleshooting</a>
-  <a href="#limits"><b>15</b>Know the limits</a>
+  <a href="#go"><b>13</b>Go library</a>
+  <a href="#cli"><b>14</b>Command line</a>
+  <a href="#trouble"><b>15</b>Troubleshooting</a>
+  <a href="#limits"><b>16</b>Know the limits</a>
 </nav></details>
 
 <article>
@@ -46,7 +47,7 @@
 <tr><td>Search for a coding agent</td><td><code>@zenith-search/mcp</code></td><td><a href="#mcp">09</a></td></tr>
 <tr><td>An agent with a framework</td><td>The adapter for it</td><td><a href="#vercel">10</a>, <a href="#langchain">11</a></td></tr>
 <tr><td>An app that already uses Chroma</td><td><code>zenith serve --http</code></td><td><a href="#http">12</a></td></tr>
-<tr><td>A Go program</td><td><code>pkg/zenith</code></td><td><a href="#cli">13</a></td></tr></table></div></section>
+<tr><td>A Go program</td><td><code>pkg/zenith</code></td><td><a href="#go">13</a></td></tr></table></div></section>
 
 <section id="install"><h2><b>01</b>Install</h2>
 <div class="code"><div class="bar"><span>Node 18 or newer</span><button class="copy">copy</button></div><pre>npm install zenith-search</pre></div>
@@ -214,7 +215,97 @@ zenith-mcp install --allow-dir .</pre></div>
 <p>The JavaScript and Python Chroma clients work for the common collection calls. <code>where_document</code> and renaming a collection are not supported: see <a href="https://github.com/shramanb113/ZENITH/blob/main/reference/REFERENCE.md#chroma-clients">what is</a>.</p>
 <div class="note warn">Set <code>ZENITH_KEY</code> before the port is reachable from anywhere but your own machine.</div></section>
 
-<section id="cli"><h2><b>13</b>Command line and Go</h2>
+<section id="go"><h2><b>13</b>Go library</h2>
+<p>ZENITH is a Go package: the index is a file your program opens. Add the module, then use it like a database.</p>
+<div class="code"><div class="bar"><span>Add it (Go 1.26 or newer)</span><button class="copy">copy</button></div>
+<pre>go get github.com/shramanb113/ZENITH@latest
+go mod tidy</pre></div>
+<h3>Open, add, search</h3>
+<div class="code"><div class="bar"><span>With Ollama</span><button class="copy">copy</button></div>
+<pre><span class="c">// Ollama here. For an API: zenith.WithAPIEmbedder(url, model, key)</span>
+db, err := zenith.Open(<span class="s">"notes.db"</span>,
+    zenith.WithOllama(<span class="s">""</span>, <span class="s">"nomic-embed-text"</span>),
+    zenith.WithRequireSemantic()) <span class="c">// fail instead of matching words only</span>
+<span class="k">if</span> err != <span class="k">nil</span> {
+    log.Fatal(err)
+}
+<span class="k">defer</span> db.Close()
+
+err = db.AddBatch(ctx, map[string]string{
+    <span class="s">"refunds"</span>:  <span class="s">"Refunds are accepted within 30 days of delivery."</span>,
+    <span class="s">"shipping"</span>: <span class="s">"Standard shipping takes five business days."</span>,
+})
+<span class="k">if</span> err != <span class="k">nil</span> {
+    log.Fatal(err)
+}
+
+results, err := db.Search(ctx, <span class="s">"can I get my money back?"</span>, zenith.Limit(3))
+<span class="k">if</span> err != <span class="k">nil</span> {
+    log.Fatal(err)
+}
+<span class="k">for</span> _, r := <span class="k">range</span> results {
+    fmt.Printf(<span class="s">"%.2f %s\n"</span>, r.Relevance, r.ID)
+}</pre></div>
+<div class="note"><b>Pick how meaning is matched.</b> Your API key (<code>zenith.WithAPIEmbedder</code>) or Ollama (<code>zenith.WithOllama</code>) needs no C compiler. The offline alternative, the built-in model, needs one and <code>go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest</code> once. With none of these, search matches words only and warns.</div>
+<h3>Index a folder</h3>
+<div class="code"><div class="bar"><span>Text, code, Markdown, HTML, PDF</span><button class="copy">copy</button></div>
+<pre><span class="c">// Run it again after changes: only new and changed files are read.</span>
+report, err := db.AddDir(ctx, <span class="s">"./docs"</span>)
+<span class="k">if</span> err != <span class="k">nil</span> {
+    log.Fatal(err)
+}
+fmt.Println(report.Added, <span class="s">"added,"</span>, report.Updated, <span class="s">"updated,"</span>, report.Removed, <span class="s">"removed"</span>)
+<span class="k">for</span> _, f := <span class="k">range</span> report.Failed {
+    fmt.Println(<span class="s">"could not index"</span>, f)
+}</pre></div>
+<h3>Passages for an agent, with citations</h3>
+<p><code>Retrieve</code> returns numbered passages that fit a token budget. An empty list means there is nothing to answer from.</p>
+<div class="code"><div class="bar"><span>Retrieve</span><button class="copy">copy</button></div>
+<pre>pc, err := db.Retrieve(ctx, <span class="s">"how do we rotate the signing key?"</span>,
+    zenith.RetrieveOptions{MaxTokens: 1500})
+<span class="k">if</span> err != <span class="k">nil</span> {
+    log.Fatal(err)
+}
+<span class="k">if</span> len(pc.Citations) == 0 {
+    fmt.Println(<span class="s">"I could not find that in the documents."</span>)
+    <span class="k">return</span>
+}
+fmt.Println(pc.Text) <span class="c">// numbered passages: [1] ... [2] ...</span>
+<span class="k">for</span> _, c := <span class="k">range</span> pc.Citations {
+    fmt.Printf(<span class="s">"[%d] %s relevance %.2f\n"</span>, c.N, zenith.Location(c.Attrs), c.Relevance)
+}</pre></div>
+<h3>Metadata and filters</h3>
+<div class="code"><div class="bar"><span>Filters</span><button class="copy">copy</button></div>
+<pre>err = db.AddWithAttrs(ctx, <span class="s">"auth-runbook"</span>, <span class="s">"Expired tokens: rotate the signing key."</span>,
+    zenith.Attrs{<span class="s">"service"</span>: <span class="s">"auth"</span>, <span class="s">"year"</span>: 2026, <span class="s">"tags"</span>: []string{<span class="s">"oncall"</span>}})
+<span class="k">if</span> err != <span class="k">nil</span> {
+    log.Fatal(err)
+}
+results, err := db.Search(ctx, <span class="s">"logins failing"</span>, zenith.WithFilter(zenith.And(
+    zenith.In(<span class="s">"service"</span>, <span class="s">"auth"</span>, <span class="s">"billing"</span>),
+    zenith.Range(<span class="s">"year"</span>, 2025, 2027),
+    zenith.Not(zenith.Eq(<span class="s">"status"</span>, <span class="s">"draft"</span>)),
+)))</pre></div>
+<h3>Read, replace, delete</h3>
+<div class="code"><div class="bar"><span>Documents</span><button class="copy">copy</button></div>
+<pre>text, found, err := db.Get(<span class="s">"refunds"</span>)
+<span class="k">if</span> err != <span class="k">nil</span> {
+    log.Fatal(err)
+}
+<span class="k">if</span> found {
+    fmt.Println(text)
+}
+<span class="c">// Adding an existing id replaces it.</span>
+<span class="k">if</span> err := db.Add(ctx, <span class="s">"refunds"</span>, <span class="s">"Refunds are accepted within 60 days."</span>); err != <span class="k">nil</span> {
+    log.Fatal(err)
+}
+<span class="k">if</span> err := db.Delete(ctx, <span class="s">"shipping"</span>); err != <span class="k">nil</span> {
+    log.Fatal(err)
+}
+fmt.Println(db.Count(), <span class="s">"documents:"</span>, db.IDs(<span class="s">""</span>))</pre></div>
+<p>One process can have an index open for writing at a time; a <code>*zenith.DB</code> is safe to share between goroutines. Every function is on <a href="https://pkg.go.dev/github.com/shramanb113/ZENITH/pkg/zenith">pkg.go.dev</a>.</p></section>
+
+<section id="cli"><h2><b>14</b>Command line</h2>
 <p>Download <code>zenith</code> from the <a href="https://github.com/shramanb113/ZENITH/releases">releases page</a>. <code>zenith-lexical</code> is a smaller, keyword-only build.</p>
 <div class="code"><div class="bar"><span>Shell</span><button class="copy">copy</button></div>
 <pre>./zenith install                  <span class="c"># puts it on your PATH</span>
@@ -222,17 +313,9 @@ zenith index ~/Documents
 zenith search "quarterly invoice"
 zenith status                     <span class="c"># indexed, stale, disk use</span>
 zenith watch run ~/Documents      <span class="c"># keep it up to date</span></pre></div>
-<div class="note">On macOS the binaries are not signed. After unpacking, run <code>xattr -d com.apple.quarantine zenith</code> once.</div>
-<div class="code"><div class="bar"><span>Go</span><button class="copy">copy</button></div>
-<pre><span class="c">// go get github.com/shramanb113/ZENITH</span>
-db, err := zenith.Open(<span class="s">"notes.db"</span>)
-<span class="k">if</span> err != <span class="k">nil</span> { log.Fatal(err) }
-<span class="k">defer</span> db.Close()
-err = db.Add(ctx, <span class="s">"runbook"</span>, <span class="s">"When logins fail, rotate the signing key."</span>)
-results, err := db.Search(ctx, <span class="s">"authentication broken"</span>)</pre></div>
-<p>In Go, pass your API key (<code>zenith.WithAPIEmbedder</code>) or Ollama (<code>zenith.WithOllama</code>). The offline alternative, the built-in model, needs a C compiler and <code>go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest</code> once. With neither, search is keyword-only and says so.</p></section>
+<div class="note">On macOS the binaries are not signed. After unpacking, run <code>xattr -d com.apple.quarantine zenith</code> once.</div></section>
 
-<section id="trouble"><h2><b>14</b>Troubleshooting</h2>
+<section id="trouble"><h2><b>15</b>Troubleshooting</h2>
 <div class="tbl"><table><tr><th>You see</th><th>Do this</th></tr>
 <tr><td><code>NotFoundError</code></td><td>Index into the collection first</td></tr>
 <tr><td><code>LockedError</code></td><td>Another process has the collection open. One at a time</td></tr>
@@ -241,7 +324,7 @@ results, err := db.Search(ctx, <span class="s">"authentication broken"</span>)</
 <tr><td><code>InvalidArgumentError</code></td><td>A misspelled option or bad filter. Nothing is silently ignored</td></tr>
 <tr><td>Search matches words only</td><td>Run <code>zenith doctor</code>: the model may be missing</td></tr></table></div></section>
 
-<section id="limits"><h2><b>15</b>Know the limits</h2>
+<section id="limits"><h2><b>16</b>Know the limits</h2>
 <ul><li>The built-in model is English. Other languages can score high on unrelated text.</li>
 <li>In a collection under about 50 passages, a word found everywhere can make relevance look high.</li>
 <li>Meaning search can miss paraphrases that share no words with the text.</li>
