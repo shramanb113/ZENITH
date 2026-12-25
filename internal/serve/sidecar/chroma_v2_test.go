@@ -3,6 +3,8 @@ package sidecar
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 // textVector is a query as the documented Chroma embedding function sends it.
@@ -18,13 +20,15 @@ func textVector(text string) []int {
 func TestChromaV2(t *testing.T) {
 	s := newColServer(t, Config{})
 	const base = "/api/v2/tenants/default_tenant/databases/default_database/collections"
-	for _, path := range []string{"/api/v2/heartbeat", "/api/v2/version", "/api/v2/auth/identity", "/api/v2/pre-flight-checks"} {
+	for _, path := range []string{"/api/v2/heartbeat", "/api/v2/version", "/api/v2/auth/identity", "/api/v2/pre-flight-checks",
+		// The Python client refuses to start without these two.
+		"/api/v2/tenants/default_tenant", "/api/v2/tenants/default_tenant/databases/default_database"} {
 		if code := call(t, s, "GET", path, "", nil); code != 200 {
 			t.Errorf("GET %s: %d", path, code)
 		}
 	}
 	var col chromaCollectionV2
-	if code := call(t, s, "POST", base, `{"name":"docs","get_or_create":true}`, &col); code != 200 || col.ID != "docs" || col.Configuration == nil {
+	if code := call(t, s, "POST", base, `{"name":"docs","get_or_create":true}`, &col); code != 200 || col.Name != "docs" || uuid.Validate(col.ID) != nil || col.Configuration == nil {
 		t.Fatalf("create: %d %+v", code, col)
 	}
 	at := base + "/" + col.ID

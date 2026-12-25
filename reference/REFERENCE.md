@@ -1033,10 +1033,11 @@ It also answers the collection calls of the Chroma REST API, v1 and v2: see "Chr
 
 ### Chroma clients
 
-Collections are also reachable through Chroma's API, checked with the `chromadb` 3.5.0 JavaScript client:
-create, get, list and delete a collection, then `add`, `upsert`, `get`, `query`, `delete` and `count`.
-There is one tenant (`default_tenant`) and one database (`default_database`), a collection's id is its name,
-names are lowercase, and with `--key` the client sends it as the `x-chroma-token` header.
+Collections are also reachable through Chroma's API, checked with the `chromadb` 3.5.0 JavaScript client and
+the `chromadb-client` 1.5.9 Python client: create, get, list and delete a collection, then `add`, `upsert`,
+`update`, `get`, `query`, `delete` and `count`.
+There is one tenant (`default_tenant`) and one database (`default_database`), names are lowercase
+(a collection's id is its name over v1 and a UUID made from the name over v2), and with `--key` the client sends it as the `x-chroma-token` header.
 
 Your existing embedding function works. Chroma's JavaScript client embeds a query itself and sends only the
 vector, so ZENITH keeps the vectors sent with `add` and `upsert` (in `chroma.vectors` in the collection's
@@ -1061,7 +1062,7 @@ await docs.query({ queryTexts: ["how long do refunds take"], nResults: 3 });
 
 `add` needs `documents`: vectors without text are refused. A vector query skips documents stored without a
 vector, or changed since through another route, and is refused if nothing stored has a vector of its size.
-Not supported: `whereDocument`, `ids` on `query`, stored collection metadata or configuration, and returning
+Not supported: `where_document` (`whereDocument`), `ids` on `query`, renaming a collection, stored collection metadata or configuration, and returning
 embeddings. `distances` are cosine distances for a vector query, and `1 - score` (a ranking aid) for a text one.
 `add` of an existing id replaces it.
 

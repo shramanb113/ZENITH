@@ -3,12 +3,39 @@ package sidecar
 // The parts of Chroma's v2 protocol that differ from v1 (chroma_http.go): the
 // start-up calls, tenant and database in the path, and the response shapes.
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/google/uuid"
+)
 
 const (
 	chromaTenant   = "default_tenant"
 	chromaDatabase = "default_database"
 )
+
+// chromaID is the id a v2 client gets for a collection. The Python client
+// accepts only a UUID, so it is derived from the name and stays the same.
+func chromaID(name string) string {
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("zenith:chroma:"+name)).String()
+}
+
+// chromaName turns a path segment holding a chromaID back into the collection's
+// name. Anything else, including a name that looks like a UUID, is kept.
+func (s *Server) chromaName(segment string) string {
+	if _, err := uuid.Parse(segment); err != nil {
+		return segment
+	}
+	if _, err := s.cfg.Collections.Stat(segment); err == nil {
+		return segment
+	}
+	for _, info := range s.cfg.Collections.List() {
+		if chromaID(info.ID) == segment {
+			return info.ID
+		}
+	}
+	return segment
+}
 
 func (s *Server) registerChromaV2(mux *http.ServeMux) {
 	route(mux, "GET /api/v2/heartbeat", http.HandlerFunc(s.chromaHeartbeat))
@@ -16,6 +43,14 @@ func (s *Server) registerChromaV2(mux *http.ServeMux) {
 	route(mux, "GET /api/v2/pre-flight-checks", s.chromaGuard(s.chromaPreFlight))
 	route(mux, "GET /api/v2/auth/identity", s.chromaGuard(s.chromaIdentity))
 
+	// The Python client looks both up before it does anything else.
+	route(mux, "GET /api/v2/tenants/{tenant}", s.chromaGuard(func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("tenant") != chromaTenant {
+			writeChromaErr(w, http.StatusNotFound, "only tenant "+chromaTenant+" exists")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"name": chromaTenant})
+	}))
 	const base = "/api/v2/tenants/{tenant}/databases/{database}"
 	v2 := func(pattern string, h http.HandlerFunc) {
 		route(mux, pattern, s.chromaGuard(func(w http.ResponseWriter, r *http.Request) {
@@ -24,9 +59,16 @@ func (s *Server) registerChromaV2(mux *http.ServeMux) {
 				writeChromaErr(w, http.StatusNotFound, "only tenant "+chromaTenant+" and database "+chromaDatabase+" exist")
 				return
 			}
+			if name := r.PathValue("name"); name != "" {
+				r.SetPathValue("name", s.chromaName(name))
+			}
 			h(w, r)
 		}))
 	}
+	v2("GET "+base, func(w http.ResponseWriter, _ *http.Request) {
+		// One database, so its id never needs to differ.
+		writeJSON(w, http.StatusOK, map[string]string{"id": "00000000-0000-0000-0000-000000000000", "name": chromaDatabase, "tenant": chromaTenant})
+	})
 	v2("POST "+base+"/collections", s.chromaCreateCollectionV2)
 	v2("GET "+base+"/collections", s.chromaListCollectionsV2)
 	v2("GET "+base+"/collections_count", s.chromaCountCollections)
@@ -35,6 +77,7 @@ func (s *Server) registerChromaV2(mux *http.ServeMux) {
 	v2("GET "+base+"/collections/{name}/count", s.chromaCount)
 	v2("POST "+base+"/collections/{name}/add", s.chromaAdd)
 	v2("POST "+base+"/collections/{name}/upsert", s.chromaAdd)
+	v2("POST "+base+"/collections/{name}/update", s.chromaUpdate)
 	v2("POST "+base+"/collections/{name}/get", s.chromaGet)
 	v2("POST "+base+"/collections/{name}/query", s.chromaQuery)
 	v2("POST "+base+"/collections/{name}/delete", func(w http.ResponseWriter, r *http.Request) {
@@ -63,6 +106,7 @@ type chromaCollectionV2 struct {
 }
 
 func toChromaV2(c chromaCollection) chromaCollectionV2 {
+	c.ID = chromaID(c.Name)
 	return chromaCollectionV2{c, chromaTenant, chromaDatabase,
 		map[string]any{"embedding_function": map[string]string{"type": "legacy"}}}
 }

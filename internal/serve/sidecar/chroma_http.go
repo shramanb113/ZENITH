@@ -72,6 +72,7 @@ func (s *Server) registerChroma(mux *http.ServeMux) {
 
 	route(mux, "POST /api/v1/collections/{name}/add", s.chromaGuard(s.chromaAdd))
 	route(mux, "POST /api/v1/collections/{name}/upsert", s.chromaGuard(s.chromaAdd))
+	route(mux, "POST /api/v1/collections/{name}/update", s.chromaGuard(s.chromaUpdate))
 	route(mux, "POST /api/v1/collections/{name}/get", s.chromaGuard(s.chromaGet))
 	route(mux, "POST /api/v1/collections/{name}/query", s.chromaGuard(s.chromaQuery))
 	route(mux, "POST /api/v1/collections/{name}/delete", s.chromaGuard(s.chromaDelete))
@@ -80,8 +81,16 @@ func (s *Server) registerChroma(mux *http.ServeMux) {
 }
 
 func writeChromaErr(w http.ResponseWriter, code int, msg string) {
-	// The v2 client reads "message", v1 clients "error".
-	writeJSON(w, code, map[string]string{"error": msg, "message": msg})
+	// Clients read "message". "error" is the name the Python client picks its
+	// exception class by.
+	name := msg
+	switch code {
+	case http.StatusNotFound:
+		name = "NotFoundError"
+	case http.StatusConflict:
+		name = "UniqueConstraintError"
+	}
+	writeJSON(w, code, map[string]string{"error": name, "message": msg})
 }
 
 // chromaGuard checks the single shared token (if Config.Key is set) and
