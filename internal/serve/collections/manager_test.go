@@ -332,11 +332,16 @@ func TestManager_LRUCap(t *testing.T) {
 	}
 }
 
+// namedEmbedder records a model identity, as a real model does.
+type namedEmbedder struct{ *embedding.DeterministicEmbedder }
+
+func (namedEmbedder) Name() string { return "test:named" }
+
 func TestManager_EmbedderMismatch(t *testing.T) {
 	dir := t.TempDir()
 	ctx := context.Background()
 
-	m1, err := New(Config{Root: dir, Embedder: embedding.NewDeterministicEmbedder(384)})
+	m1, err := New(Config{Root: dir, Embedder: namedEmbedder{embedding.NewDeterministicEmbedder(384)}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
