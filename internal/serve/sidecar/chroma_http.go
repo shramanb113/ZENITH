@@ -18,12 +18,12 @@ package sidecar
 // and/or where), count, heartbeat, version.
 //
 // What's deliberately left out, and why:
-//   - real embeddings: ZENITH embeds server-side from text and has no API to
-//     index or search a caller-supplied vector. Embeddings sent beside
-//     documents are ignored. A query needs its text: either `query_texts`, or
-//     (for clients that only ever send vectors, as chromadb's does) vectors
-//     holding the bytes of "zenith:" followed by the UTF-8 text; see
-//     textFromVector. Anything else is a clear 400.
+//   - query by vector: ZENITH searches text with its own embedder. A client
+//     that embeds queries itself (chromadb does) is served from the vectors it
+//     sent beside its documents, ranked by cosine as Chroma does, without
+//     ZENITH's keyword matching; see chroma_vectors.go. Vectors holding the
+//     bytes of "zenith:" and UTF-8 text (textFromVector) are read as text.
+//     Documents are required: vectors without text are refused.
 //   - add vs. upsert: real Chroma's /add fails on a duplicate id; ZENITH's
 //     Manager.Upsert always replaces. Both routes here just upsert — a
 //     second /add with the same id succeeds instead of erroring.
@@ -286,6 +286,10 @@ func (s *Server) chromaAdd(w http.ResponseWriter, r *http.Request) {
 		s.chromaErr(w, err)
 		return
 	}
+	if err := s.keepVectors(r.Context(), name, req.IDs, req.Embeddings); err != nil {
+		s.chromaErr(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, true)
 }
 
@@ -420,24 +424,25 @@ func (s *Server) chromaQuery(w http.ResponseWriter, r *http.Request) {
 		writeChromaErr(w, http.StatusBadRequest, "ids and where_document are not supported on query")
 		return
 	}
+	var byVector [][]float32
 	if len(req.QueryTexts) == 0 {
 		for _, v := range req.QueryEmbeddings {
-			text, ok := textFromVector(v)
-			if !ok {
-				writeChromaErr(w, http.StatusBadRequest,
-					"this shim requires \"query_texts\": ZENITH searches by text through its own embedder and cannot "+
-						"search a raw query_embeddings vector. With chromadb, give the collection the embedding function "+
-						"under \"Chroma clients\" in reference/REFERENCE.md")
-				return
+			if text, ok := textFromVector(v); ok {
+				req.QueryTexts = append(req.QueryTexts, text)
+			} else {
+				byVector = append(byVector, v)
 			}
-			req.QueryTexts = append(req.QueryTexts, text)
 		}
-		if len(req.QueryTexts) == 0 {
-			writeChromaErr(w, http.StatusBadRequest, "query_texts is required")
+		if len(req.QueryEmbeddings) == 0 {
+			writeChromaErr(w, http.StatusBadRequest, "query_texts or query_embeddings is required")
+			return
+		}
+		if len(byVector) > 0 && len(req.QueryTexts) > 0 {
+			writeChromaErr(w, http.StatusBadRequest, "query_embeddings mixes text and vectors")
 			return
 		}
 	}
-	if len(req.QueryTexts) > s.cfg.MaxQueries {
+	if max(len(req.QueryTexts), len(byVector)) > s.cfg.MaxQueries {
 		writeChromaErr(w, http.StatusBadRequest, fmt.Sprintf("at most %d queries per request", s.cfg.MaxQueries))
 		return
 	}
@@ -454,6 +459,7 @@ func (s *Server) chromaQuery(w http.ResponseWriter, r *http.Request) {
 	wantDist := chromaIncludesOne(include, "distances")
 
 	var opts []zenith.SearchOption
+	var filter *zenith.Filter
 	opts = append(opts, zenith.Limit(n))
 	if len(req.Where) > 0 {
 		f, err := chromaWhereToFilter(req.Where)
@@ -461,27 +467,51 @@ func (s *Server) chromaQuery(w http.ResponseWriter, r *http.Request) {
 			writeChromaErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		filter = &f
 		opts = append(opts, zenith.WithFilter(f))
 	}
 
-	resp := chromaQueryResponse{IDs: [][]string{}, Include: include}
+	// One ranked list per query, by text or by vector.
+	var lists [][]vectorHit
 	for _, qt := range req.QueryTexts {
 		results, err := s.cfg.Collections.Search(r.Context(), name, qt, opts...)
 		if err != nil {
 			s.chromaErr(w, err)
 			return
 		}
-		ids := make([]string, 0, len(results))
+		hits := make([]vectorHit, len(results))
+		for i, res := range results {
+			// approximate: ZENITH's normalised [0,1] similarity, not a metric distance
+			hits[i] = vectorHit{res.ID, 1 - res.Score}
+		}
+		lists = append(lists, hits)
+	}
+	for _, v := range byVector {
+		hits, err := s.nearest(r.Context(), name, v, filter, n)
+		if errors.Is(err, errNoVectors) {
+			writeChromaErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err != nil {
+			s.chromaErr(w, err)
+			return
+		}
+		lists = append(lists, hits)
+	}
+
+	resp := chromaQueryResponse{IDs: [][]string{}, Include: include}
+	for _, hits := range lists {
+		ids := make([]string, 0, len(hits))
 		var docs []*string
 		var metas []map[string]any
 		var dists []float64
-		for _, res := range results {
-			ids = append(ids, res.ID)
+		for _, res := range hits {
+			ids = append(ids, res.id)
 			if wantDist {
-				dists = append(dists, 1-res.Score) // approximate: ZENITH's normalised [0,1] similarity, not a true metric distance
+				dists = append(dists, res.distance)
 			}
 			if wantDocs || wantMeta {
-				text, attrs := s.fetchDocForQuery(r.Context(), name, res.ID)
+				text, attrs := s.fetchDocForQuery(r.Context(), name, res.id)
 				if wantDocs {
 					docs = append(docs, &text)
 				}

@@ -1038,9 +1038,14 @@ create, get, list and delete a collection, then `add`, `upsert`, `get`, `query`,
 There is one tenant (`default_tenant`) and one database (`default_database`), a collection's id is its name,
 names are lowercase, and with `--key` the client sends it as the `x-chroma-token` header.
 
-ZENITH embeds text itself. The embeddings a client sends beside documents are ignored, but Chroma's
-JavaScript client embeds a query itself and sends only the vector. Give the collection this embedding
-function, which puts the text into the vector for ZENITH to read back:
+Your existing embedding function works. Chroma's JavaScript client embeds a query itself and sends only the
+vector, so ZENITH keeps the vectors sent with `add` and `upsert` (in `chroma.vectors` in the collection's
+folder) and ranks a vector query against them by cosine, as Chroma does. That is meaning search only, with
+your model: ZENITH's keyword, typo and sound-alike matching needs the words.
+
+To get ZENITH's own ranking, send the words instead. A client that can send `query_texts` does that already.
+With the JavaScript client, give the collection this embedding function, which puts the text into the vector
+for ZENITH to read back (documents are then found by ZENITH's embedder):
 
 ```js
 import { ChromaClient } from "chromadb";
@@ -1054,9 +1059,11 @@ await docs.add({ ids: ["a"], documents: ["The refund window is thirty days."] })
 await docs.query({ queryTexts: ["how long do refunds take"], nResults: 3 });
 ```
 
-A real embedding sent to `query` is refused. A client that can send `query_texts` needs no embedding function.
+`add` needs `documents`: vectors without text are refused. A vector query skips documents stored without a
+vector, or changed since through another route, and is refused if nothing stored has a vector of its size.
 Not supported: `whereDocument`, `ids` on `query`, stored collection metadata or configuration, and returning
-embeddings. `distances` are `1 - score`, a ranking aid and not a vector distance. `add` of an existing id replaces it.
+embeddings. `distances` are cosine distances for a vector query, and `1 - score` (a ranking aid) for a text one.
+`add` of an existing id replaces it.
 
 ### Ephemeral namespaces (/v1/ns/*)
 

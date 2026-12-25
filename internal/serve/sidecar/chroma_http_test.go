@@ -214,6 +214,8 @@ func TestChroma_AddGetQueryDelete(t *testing.T) {
 func TestChroma_QueryRejectsEmbeddingsOnlyQuery(t *testing.T) {
 	ts := newChromaTest(t, nil)
 	doAny(t, ts, "POST", "/api/v1/collections", map[string]any{"name": "docs"}, nil)
+	// Stored without vectors, so there is nothing to compare a vector with.
+	doAny(t, ts, "POST", "/api/v1/collections/docs/add", map[string]any{"ids": []string{"a"}, "documents": []string{"apples"}}, nil)
 	resp, _ := doAny(t, ts, "POST", "/api/v1/collections/docs/query", map[string]any{
 		"query_embeddings": [][]float32{{0.1, 0.2}},
 		"n_results":        5,
