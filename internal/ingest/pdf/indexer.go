@@ -2,6 +2,7 @@ package pdf
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -88,6 +89,11 @@ func ResolveWithinRoot(root, filePath string) (string, error) {
 	}
 	resolved, err := filepath.EvalSymlinks(abs)
 	if err != nil {
+		// Whether a file outside root exists is not the caller's to learn.
+		realRoot, rootErr := filepath.EvalSymlinks(root)
+		if !within(root, abs) && (rootErr != nil || !within(realRoot, abs)) {
+			return "", fmt.Errorf("%w: %q", ErrOutsideRoot, filePath)
+		}
 		return "", fmt.Errorf("resolve path: %w", err)
 	}
 	// The root can itself be reached through a symlink (macOS /var is
@@ -95,11 +101,18 @@ func ResolveWithinRoot(root, filePath string) (string, error) {
 	if r, err := filepath.EvalSymlinks(root); err == nil {
 		root = r
 	}
-	rel, err := filepath.Rel(root, resolved)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path %q is outside the allowed root", filePath)
+	if !within(root, resolved) {
+		return "", fmt.Errorf("%w: %q", ErrOutsideRoot, filePath)
 	}
 	return resolved, nil
+}
+
+// ErrOutsideRoot matches a path that is not inside the allowed directory.
+var ErrOutsideRoot = errors.New("path is outside the allowed root")
+
+func within(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // Chunk is one chunk of a PDF's extracted content — either a windowed

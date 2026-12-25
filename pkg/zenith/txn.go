@@ -49,6 +49,9 @@ func (db *DB) RemoveBatch(ctx context.Context, ids []string) (err error) {
 		if id == "" {
 			return ErrInvalidID
 		}
+		if len(id) > maxIDBytes {
+			return ErrIDTooLong
+		}
 		if _, part := isPart(id); part {
 			return fmt.Errorf("%w: %q names part of a document; delete the document", ErrInvalidID, id)
 		}

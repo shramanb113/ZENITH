@@ -3,11 +3,14 @@ package server
 import (
 	"math"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 
 	"github.com/shramanb113/ZENITH/gen/go/zenithproto"
 	"github.com/shramanb113/ZENITH/internal/core/index"
+	"github.com/shramanb113/ZENITH/internal/ingest/pdf"
 	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 	"google.golang.org/grpc/codes"
@@ -83,7 +86,7 @@ func (s *ZenithServer) IndexDocuments(
 		return &zenithproto.IndexResponse{
 			Status:  false,
 			Message: msg,
-		}, status.Error(codes.Internal, msg)
+		}, status.Error(serverCode(err), msg)
 	}
 
 	slog.Info("Document indexed", "id", req.GetId())
@@ -134,14 +137,14 @@ func (s *ZenithServer) Search(
 		return nil, status.Errorf(codes.InvalidArgument, "invalid ranking weights: %v", err)
 	}
 
+	if req.GetLimit() < 0 || req.GetOffset() < 0 {
+		return nil, status.Error(codes.InvalidArgument, "limit and offset must not be negative")
+	}
 	limit := int(req.GetLimit())
-	if limit <= 0 {
+	if limit == 0 {
 		limit = defaultSearchLimit
 	}
 	offset := int(req.GetOffset())
-	if offset < 0 {
-		offset = 0
-	}
 	opts := []zenith.SearchOption{
 		zenith.Limit(offset + limit),
 		zenith.WithWeights(weights.Vector, weights.Phonetic, weights.RRF),
@@ -172,7 +175,7 @@ func (s *ZenithServer) Search(
 			return nil, status.Errorf(codes.InvalidArgument, "%v", err)
 		}
 		slog.Error("Search failed", "query", req.GetQuery(), "error", err)
-		return nil, status.Errorf(codes.Internal, "search failed: %v", err)
+		return nil, status.Errorf(serverCode(err), "search failed: %v", err)
 	}
 	var protoFacets []*zenithproto.FacetResult
 	if len(req.GetFacetFields()) > 0 {
@@ -247,11 +250,8 @@ func (s *ZenithServer) IndexPDF(
 	count, err := s.PDFIndexer.Index(ctx, req.GetDocumentId(), req.GetFilePath(), index.AttrsToAny(attrs))
 	if err != nil {
 		slog.Error("PDF indexing failed", "id", req.GetDocumentId(), "path", req.GetFilePath(), "error", err)
-		msg := fmt.Sprintf("pdf indexing failed: %v", err)
-		code := codes.Internal
-		if zenith.IsInvalidInput(err) {
-			code = codes.InvalidArgument
-		}
+		code, why := pdfFailure(err)
+		msg := "pdf indexing failed: " + why
 		return &zenithproto.IndexPDFResponse{Status: false, Message: msg},
 			status.Error(code, msg)
 	}
@@ -350,7 +350,7 @@ func (s *ZenithServer) IndexBatch(
 			return fail(codes.InvalidArgument, err.Error())
 		}
 		slog.Error("Atomic batch index failed", "docs", len(docs), "error", err)
-		return fail(codes.Internal, fmt.Sprintf("batch indexing failed: %v", err))
+		return fail(serverCode(err), fmt.Sprintf("batch indexing failed: %v", err))
 	}
 
 	s.logger().Log("INDEX", fmt.Sprintf("%d documents (atomic batch)", len(docs)))
@@ -380,17 +380,27 @@ func (s *ZenithServer) DeleteBatch(
 		}
 	}
 
+	// Count what is there, not what was asked for.
+	found := map[string]bool{}
+	for _, id := range req.GetIds() {
+		if _, ok, _ := s.DB.Get(id); ok {
+			found[id] = true
+		}
+	}
 	if err := s.DB.RemoveBatch(ctx, req.GetIds()); err != nil {
+		if isInvalidInput(err) {
+			return fail(codes.InvalidArgument, err.Error())
+		}
 		slog.Error("Atomic batch delete failed", "ids", len(req.GetIds()), "error", err)
 		return fail(codes.Internal, fmt.Sprintf("batch delete failed: %v", err))
 	}
 
-	s.logger().Log("DELETE", fmt.Sprintf("%d documents (atomic batch)", len(req.GetIds())))
+	s.logger().Log("DELETE", fmt.Sprintf("%d documents (atomic batch)", len(found)))
 	slog.Info("Documents deleted atomically", "ids", len(req.GetIds()))
 	return &zenithproto.DeleteBatchResponse{
 		Status:  true,
-		Message: fmt.Sprintf("%d documents deleted atomically", len(req.GetIds())),
-		Deleted: int32(len(req.GetIds())),
+		Message: fmt.Sprintf("%d documents deleted atomically", len(found)),
+		Deleted: int32(len(found)),
 	}, nil
 }
 
@@ -421,3 +431,27 @@ const defaultSearchLimit = 10
 // isInvalidInput reports whether err is the caller's fault (a bad id, text or
 // attribute) rather than the server's.
 func isInvalidInput(err error) bool { return zenith.IsInvalidInput(err) }
+
+// serverCode is the status of a failure that is not the caller's: Unavailable,
+// which invites a retry, when the embedding server did not answer.
+func serverCode(err error) codes.Code {
+	if errors.Is(err, zenith.ErrEmbedding) {
+		return codes.Unavailable
+	}
+	return codes.Internal
+}
+
+// pdfFailure maps an IndexPDF error to a status, without the server's paths.
+func pdfFailure(err error) (codes.Code, string) {
+	switch {
+	case errors.Is(err, pdf.ErrOutsideRoot):
+		return codes.PermissionDenied, "the path is outside the server's PDF directory"
+	case errors.Is(err, fs.ErrNotExist):
+		return codes.NotFound, "no such file in the server's PDF directory"
+	case errors.Is(err, zenith.ErrUnreadableFile):
+		return codes.InvalidArgument, "the file could not be read: it may be corrupt, encrypted or not a PDF"
+	case isInvalidInput(err):
+		return codes.InvalidArgument, err.Error()
+	}
+	return serverCode(err), "see the server log"
+}
