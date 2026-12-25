@@ -1,65 +1,170 @@
+<div align="center">
+
 # ZENITH
 
+**Search for AI agents that runs inside your app.**
+One install, no server, no API key. It returns cited passages and says when it does not know.
+
 [![CI](https://github.com/shramanb113/ZENITH/actions/workflows/ci.yml/badge.svg)](https://github.com/shramanb113/ZENITH/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/zenith-search)](https://www.npmjs.com/package/zenith-search)
+[![Release](https://img.shields.io/github/v/release/shramanb113/ZENITH)](https://github.com/shramanb113/ZENITH/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-ZENITH is embedded search for agents: one install, runs on your machine, returns cited passages.
+[Quick start](#quick-start) · [Agents](#use-it-with-your-agent-framework) · [Examples](#examples) · [How it works](#how-it-works) · [Docs](#documentation)
 
-It searches your code and documents and hands back numbered passages with the file and lines they came from. There is no server to run. With the built-in model there is no API key and your text stays on your machine.
+</div>
 
-It is written in Go, and ships as an MCP server for coding agents, a Node package, a Python package, a Go library and a command line tool.
+---
 
-## For coding agents
+## Why ZENITH
 
-```bash
-npm install -g @zenith-search/mcp
-```
+| | |
+|---|---|
+| **Nothing to run** | A library in your process and a file on your disk. No database server, no container. |
+| **Finds what you meant** | Keyword, typo, sound-alike and meaning search on every query, blended. |
+| **Cites its sources** | Numbered passages with the file and the lines, trimmed to your token budget. |
+| **Knows when it does not know** | Every passage has a `relevance` from 0 to 1. |
+| **Private by default** | With the built-in model your text never leaves your machine. |
 
-Then, inside the project you want your agent to search:
-
-```bash
-zenith-mcp install --allow-dir .
-```
-
-That registers ZENITH with Claude Code, Cursor and Codex (`--client claude-code`, `cursor` or `codex` for just one). Restart the agent and ask it:
-
-> Use the zenith tools to index this folder, then find where request authentication happens. Cite the file and lines.
-
-The agent gets `index_folder` (only with `--allow-dir`), `retrieve` (passages with file and lines), `read_document` (read more around them), `search_collection`, `upsert_document`, `get_document`, `delete_document` and `list_collections`. See [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt).
-
-Add `--embedder ollama` to read text with [Ollama](https://ollama.com), or `--embedder api --embed-model NAME` for an OpenAI-compatible API (the key is read from `ZENITH_EMBED_API_KEY`; your text is sent to the provider). Builds: Linux x64, Windows x64, macOS arm64 and x64.
-
-Install also notes in `CLAUDE.md` or `AGENTS.md` when to use ZENITH (`--no-instructions` skips it). Several agents can share one collections folder. The `zenith-mcp` package on npm, without the scope, is somebody else's program.
-
-## For Node and Python apps
+## Quick start
 
 ```bash
 npm install zenith-search
 ```
 
-```ts
-import { index, search } from 'zenith-search';
+```js
+import { index, search, close } from 'zenith-search';
 
-await index({ collection: 'engineering', path: './services' });
+await index({ collection: 'handbook', documents: [
+  { id: 'refunds', text: 'Refunds are accepted within 30 days of delivery.' },
+  { id: 'shipping', text: 'Standard shipping takes five business days.' },
+] });
 
-const evidence = await search({
-  collection: 'engineering',
-  query: 'Why does token refresh intermittently return 401?',
-  topK: 10,
-  contextBudget: 4000,
-});
-evidence.context;   // numbered passages for a prompt
-evidence.sources;   // text, file, startLine, endLine and relevance of each
+const evidence = await search({ collection: 'handbook', query: 'can I get my money back?' });
+for (const s of evidence.sources) console.log(s.relevance.toFixed(2), s.id, s.text);
+// 0.84 refunds Refunds are accepted within 30 days of delivery.
+await close();
 ```
 
-Python is the same in snake_case: `zenith.index(...)`, `zenith.search(..., top_k=10, context_budget=4000)`. The Python package is not on PyPI yet: build it from this repo.
+Point it at a folder instead with `index({ collection: 'project', path: './services' })`. Text, Markdown, code,
+HTML and PDF are read; you get back the file and lines of each passage.
 
-**[The full TypeScript and Python guide](reference/SDK.md)** covers filters, reading more of a result, removing, Ollama and errors. The lower-level `open()` / `add()` / `retrieve()` API, for one index file you manage yourself, is still there.
+Python is the same in snake_case (`zenith.index`, `zenith.search`). It is not on PyPI yet: build it from this repo.
 
-Any other language can load `libzenith`, which is two C functions: `zenith_call(method, json)` and `zenith_free(reply)`.
+## Give your coding agent search
 
-### LangChain.js and LangGraph.js
+```bash
+npm install -g @zenith-search/mcp
+zenith-mcp install --allow-dir .     # inside the project to search
+```
 
-[`bindings/langchain`](bindings/langchain/README.md) is a `ZenithRetriever` and an agent tool, `@zenith-search/langchain`. It is not on npm yet: install it from this repo.
+This registers ZENITH with Claude Code, Cursor and Codex (`--client` picks one). Restart the agent and ask:
+
+> Use the zenith tools to index this folder, then find where request authentication happens. Cite the file and lines.
+
+Tools: `retrieve`, `read_document`, `search_collection`, `index_folder` (only with `--allow-dir`), `upsert_document`,
+`get_document`, `delete_document`, `list_collections`. More in [AGENTS.md](AGENTS.md). The `zenith-mcp` package on
+npm **without** the scope is somebody else's program.
+
+## Use it with your agent framework
+
+The adapters below are in this repository and not on npm yet.
+
+<details open>
+<summary><b>Vercel AI SDK</b></summary>
+
+```js
+import { generateText, stepCountIs } from 'ai';
+import { zenithSearchTool } from '@zenith-search/ai-sdk';
+
+const { text } = await generateText({
+  model,
+  tools: { search_documents: zenithSearchTool({ collection: 'handbook' }) },
+  stopWhen: stepCountIs(5),
+  prompt: 'What is the refund window?',
+});
+```
+[Package](bindings/ai-sdk) · [full example](examples/javascript/6-vercel-ai-sdk.mjs)
+</details>
+
+<details>
+<summary><b>Mastra</b></summary>
+
+```js
+import { Agent } from '@mastra/core/agent';
+import { zenithSearchTool } from '@zenith-search/mastra';
+
+const support = new Agent({
+  id: 'support',
+  name: 'support',
+  instructions: 'Answer from the documents and name your source.',
+  model,
+  tools: { search_documents: zenithSearchTool({ collection: 'handbook' }) },
+});
+```
+[Package](bindings/mastra) · [full example](examples/javascript/7-mastra.mjs)
+</details>
+
+<details>
+<summary><b>LangChain.js and LangGraph.js</b></summary>
+
+```js
+import { createReactAgent } from '@langchain/langgraph/prebuilt';
+import { ZenithRetriever, zenithTool } from '@zenith-search/langchain';
+
+const retriever = new ZenithRetriever({ collection: 'handbook', k: 4 });
+const agent = createReactAgent({ llm, tools: [zenithTool(retriever)] });
+```
+[Package](bindings/langchain) · [full example](bindings/langchain/examples/agent.mjs)
+</details>
+
+<details>
+<summary><b>An app that already uses Chroma</b></summary>
+
+```bash
+zenith serve --http 127.0.0.1:7700
+```
+
+```js
+const client = new ChromaClient({ host: '127.0.0.1', port: 7700 });
+```
+Works with the JavaScript and Python clients for the common collection calls; see
+[what is supported](reference/REFERENCE.md#chroma-clients).
+</details>
+
+**Building an agent with an AI assistant?** Copy [`skills/zenith`](skills/zenith/SKILL.md) into `.claude/skills/`, or
+point your assistant at that file. It says which package to use and how to get good answers.
+
+## Examples
+
+| Example | Shows |
+|---|---|
+| [Quick start](examples/javascript/1-quickstart.mjs) | index documents, ask a question |
+| [A folder](examples/javascript/2-folder.mjs) | cite file and lines, read around a hit |
+| [Filters](examples/javascript/3-filters.mjs) | equals, any of, ranges, none of, removing |
+| [Saying no](examples/javascript/4-say-no.mjs) | "not found" instead of a bad guess |
+| [HTTP endpoint](examples/javascript/5-http-server.mjs) | search over your docs in plain Node |
+
+## How it works
+
+```mermaid
+flowchart LR
+  F[Files and documents] --> C[Passages with file and lines]
+  C --> I[(Local index)]
+  Q[Question] --> K[Keyword, typo, sound-alike]
+  Q --> M[Meaning]
+  I --> K
+  I --> M
+  K --> R[Blend]
+  M --> R
+  R --> A[Numbered passages with relevance]
+```
+
+- **Typos.** `kubernetse clustr` finds the page about Kubernetes clusters.
+- **Sounds-alike names.** `Smyth invoice` finds the note about Smith.
+- **Meaning.** `how do I look after my vehicle` finds a note about engine oil that never says "vehicle".
+- **Saying no.** Ask about pizza in a folder of database notes and the best match scores about 0.1. `score` only
+  orders results; `relevance` says how likely a result answers the question.
 
 ## Command line
 
@@ -85,17 +190,6 @@ CGO_ENABLED=1 go build ./cmd/zenith
 On macOS the downloaded binaries are not signed, so a browser download is blocked at first: run `xattr -d com.apple.quarantine zenith` once after unpacking.
 
 The index follows your files. Delete one and `zenith index` (or `zenith prune`) drops its documents; `zenith prune --dry-run` shows what would go first. Only files that are certainly gone are dropped, and `zenith search` hides their results meanwhile. Run the dry run first on Linux and macOS: files on a drive or share that is not mounted look deleted there. `zenith watch run ~/Documents` keeps it up to date as you work (`zenith watch add` and `zenith watch start` for a saved list), and `zenith search` in another terminal can read it meanwhile.
-
-## What it does that's a bit unusual
-
-It runs several kinds of search on every query and blends the results.
-
-- **Typos.** `kubernetse clustr` finds the page about Kubernetes clusters.
-- **Sounds-alike names.** `Smyth invoice` finds the note about Smith.
-- **Meaning.** `how do I look after my vehicle` finds a note about engine oil that never says "vehicle".
-- **Saying no.** Every result has a `relevance` between 0 and 1: how likely it is that the result really answers the question. Ask about pizza in a folder of database notes and the best match scores about 0.1, so you can show nothing instead of the least-bad guess. This is separate from `score`, which only orders results against each other.
-
-For the meaning part, the recommended setup is `nomic-embed-text` served by [Ollama](https://ollama.com) on your own machine. A small model (gte-small) is also built into the binary as the fallback: it needs no server and no API key, and it is what runs when you choose nothing.
 
 ## From Go
 
@@ -137,21 +231,22 @@ With an API model, **your document and query text is sent to the provider**. Cha
 - **Durability.** Every write goes to a write-ahead log before anything else, and a batch is all-or-nothing. The crash tests replay every possible power-cut point, not just a few.
 - **One file, no daemon.** The index is a file plus a few siblings (`.wal`, segments, a fuzzy dictionary). Copy them together to move it.
 - **Relevance is calibrated against your own index.** The first search measures how similar the model finds unrelated text, and once an index holds 50+ passages it re-measures against the index itself, so a book on databases is not fooled by "capital city of Australia". Questions of three or more words lean on meaning; one or two words are looked up as keywords. Measured on two real PDFs with hand-labelled questions (`demo/eval/`), at `min_relevance` 0.5: a 590-page database book (54 answerable, 30 unanswerable) returns the right page first for 85% of questions, answers 96%, and correctly returns nothing for 93% of unanswerable ones; a 276-slide Linux deck (46 and 30) gets 78%, 100% and 97%. The misses are paraphrases with no shared vocabulary ("show how much disk space is left" for a slide about `df`) and a few questions that share real words with the document ("heartbeat monitor for patients"). These book sets were measured with the bundled model only; check the 0.5 default on your own data (`zenith search --explain` shows the evidence behind each number).
-- **Leave the project's name out of the question.** A word that is all over your documents can make `relevance` high for something they never mention.
+- **Words that are everywhere.** In an index of 50 passages or more, a word found in most of them, such as your product's name, is left out when judging `relevance`. In a smaller index it can still make `relevance` high for something your documents never mention.
 - **Paraphrases with no shared words.** The bundled `gte-small` finds "how do I stop two copies of the same data from disagreeing" but struggles with "how do I find out how much free space I have" (a slide about `df`): on 10 such questions per document it shows the right page for 9 of 10 in the book and 5 of 10 in the Linux deck. The larger `gte-base` (`zenith models pull gte-base`, then `zenith.open(path, model="gte-base")`) lifts the deck to 7 of 10 and the first-result rate from 78% to 85%, but rejects more unanswerable questions wrongly on the book (80% against 93%) and is about three times slower to index. `bge-base-en-v1.5` and `e5-base-v2` were measured too and did not beat it.
 - **Languages.** The bundled model is English, and `relevance` is not to be trusted for other languages: an unrelated file can score 0.7 or more. Multilingual models are available (`zenith models list`) but less tested. Thai and other scripts that need a dictionary to split words are not handled.
 - **Plain text, Markdown, code, HTML, PDF and images** (OCR) are supported. Empty, binary and very large files are skipped with a reason rather than indexed.
 - **Hosted version.** Not built.
 
-## More
+## Documentation
 
 | | |
 |---|---|
-| [reference/REFERENCE.md](reference/REFERENCE.md) | Every command, option, filter, endpoint and setting |
-| [design/](design/) | Why it is built the way it is, on-disk format, query cache |
-| [GLOSSARY.md](GLOSSARY.md) | What "relevance", "chunk", "in sync" and friends mean here |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Building, testing, and what a good change looks like |
-| `demo/zenith_tour.py` | A guided Python tour that doubles as a smoke test |
+| [reference/SDK.md](reference/SDK.md) | TypeScript and Python guide |
+| [reference/REFERENCE.md](reference/REFERENCE.md) | Every command, option, filter and endpoint |
+| [skills/zenith](skills/zenith/SKILL.md) | Guide for AI assistants building with ZENITH |
+| [design/](design/) | Why it is built this way, on-disk format, measurements |
+| [GLOSSARY.md](GLOSSARY.md) | What "relevance", "chunk" and "in sync" mean here |
+| [CHANGELOG.md](CHANGELOG.md) · [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md) | Releases, reporting, contributing |
 
 ## License
 

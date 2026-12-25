@@ -15,5 +15,7 @@
 ## Docs
 - [README](README.md)
 - [Agent guide](AGENTS.md)
+- [Building with ZENITH (skill)](skills/zenith/SKILL.md)
+- [JavaScript examples](examples/javascript/README.md)
 - [Glossary](GLOSSARY.md)
 - [Architecture](CLAUDE.md)
