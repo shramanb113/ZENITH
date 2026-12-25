@@ -89,6 +89,17 @@ func (x *searchExtras) options() (opts []zenith.SearchOption, facetFields []stri
 	return opts, facetFields, facetTopK, nil
 }
 
+// searchBounds refuses values that could only be silently changed.
+func searchBounds(limit int, minSemantic float64) string {
+	switch {
+	case limit < 0:
+		return "limit must not be negative"
+	case minSemantic < -1 || minSemantic > 1:
+		return "min_semantic must be between -1 and 1"
+	}
+	return ""
+}
+
 // skip drops the first offset results (the page is fetched as offset+limit).
 func skip(res []zenith.Result, offset int) []zenith.Result {
 	if offset >= len(res) {

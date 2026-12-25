@@ -76,7 +76,7 @@ func TestAddTransaction_NamesTheBadDocument(t *testing.T) {
 }
 
 func TestMismatchErrorSaysItOnce(t *testing.T) {
-	err := mismatchError(fmt.Errorf("%w: file has %q, engine has %q", index.ErrEmbedderMismatch, "a", "b"))
+	err := mismatchError(fmt.Errorf("%w: file has %q, engine has %q", index.ErrEmbedderMismatch, "a", "b"), true, nil)
 	if !errors.Is(err, ErrEmbedderMismatch) || strings.Count(err.Error(), "different embedder") != 1 || !strings.Contains(err.Error(), `file has "a"`) {
 		t.Fatalf("err = %v", err)
 	}

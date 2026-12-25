@@ -10,6 +10,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -140,17 +141,109 @@ func (s *Server) Handler() http.Handler {
 	s.Register(mux)
 	if !s.cfg.LocalOnly && !s.cfg.NoWebPages {
 		if s.cfg.Key != "" && len(s.cfg.CORSOrigins) > 0 {
-			return cors(s.cfg.CORSOrigins, mux)
+			return cors(s.cfg.CORSOrigins, jsonMisses(mux))
 		}
-		return mux
+		return jsonMisses(mux)
 	}
+	routes := jsonMisses(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !localRequest(r, !s.cfg.LocalOnly) {
-			http.Error(w, "refused: without --key this server answers no web page from elsewhere and no request addressed to it by a name that is not local; set a key", http.StatusForbidden)
+			writeRouteErr(w, r, http.StatusForbidden, "refused", "refused: without --key this server answers no web page from elsewhere and no request addressed to it by a name that is not local; set a key")
 			return
 		}
-		mux.ServeHTTP(w, r)
+		routes.ServeHTTP(w, r)
 	})
+}
+
+// writeRouteErr answers, in the shape the path's clients read, a request no
+// route handled.
+func writeRouteErr(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		writeChromaErr(w, status, msg)
+		return
+	}
+	writeColErr(w, status, code, msg)
+}
+
+// jsonMisses makes the mux's plain-text 404 and 405 answers JSON.
+func jsonMisses(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pattern := mux.Handler(r); pattern != "" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		miss := &missWriter{header: http.Header{}}
+		mux.ServeHTTP(miss, r)
+		switch miss.status {
+		case http.StatusNotFound:
+			writeRouteErr(w, r, miss.status, "not_found", "no such route: "+r.URL.Path)
+		case http.StatusMethodNotAllowed:
+			w.Header().Set("Allow", miss.header.Get("Allow"))
+			writeRouteErr(w, r, miss.status, "method_not_allowed", r.Method+" is not allowed here")
+		default:
+			mux.ServeHTTP(w, r)
+		}
+	})
+}
+
+// missWriter keeps the status and headers of an answer and drops its body.
+type missWriter struct {
+	header http.Header
+	status int
+}
+
+func (m *missWriter) Header() http.Header         { return m.header }
+func (m *missWriter) Write(b []byte) (int, error) { return len(b), nil }
+func (m *missWriter) WriteHeader(code int)        { m.status = code }
+
+// embedDeadline is how long a request that embeds its body may take, in place
+// of the server's read and write timeouts.
+const embedDeadline = 30 * time.Minute
+
+func untimed(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rc := http.NewResponseController(w)
+		until := time.Now().Add(embedDeadline)
+		_ = rc.SetReadDeadline(until)
+		_ = rc.SetWriteDeadline(until)
+		h(w, r)
+	}
+}
+
+var errTrailingData = errors.New("data after the JSON value")
+
+// decodeJSON reads exactly one JSON value.
+func decodeJSON(dec *json.Decoder, v any) error {
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			return err
+		}
+		return errTrailingData
+	}
+	return nil
+}
+
+// jsonProblem says what is wrong with a request body, naming the field.
+func jsonProblem(err error) string {
+	var typ *json.UnmarshalTypeError
+	var syn *json.SyntaxError
+	switch {
+	case errors.Is(err, io.EOF):
+		return "invalid JSON body: it is empty"
+	case errors.Is(err, errTrailingData):
+		return "invalid JSON body: " + errTrailingData.Error()
+	case errors.As(err, &typ) && typ.Field != "":
+		return fmt.Sprintf("invalid JSON body: field %q cannot be a %s", typ.Field, typ.Value)
+	case errors.As(err, &typ):
+		return "invalid JSON body: it cannot be a " + typ.Value
+	case errors.As(err, &syn):
+		return fmt.Sprintf("invalid JSON body: %v at byte %d", syn, syn.Offset)
+	}
+	return "invalid JSON body"
 }
 
 // localRequest reports whether r is addressed to this machine by a loopback
@@ -193,7 +286,7 @@ func localRequest(r *http.Request, network bool) bool {
 // persistent /v1/collections/* routes (collections_http.go).
 func (s *Server) Register(mux *http.ServeMux) {
 	route(mux, "GET /healthz", http.HandlerFunc(s.health))
-	route(mux, "PUT /v1/ns/{ns}/docs", s.guard(s.putDocs))
+	route(mux, "PUT /v1/ns/{ns}/docs", s.guard(untimed(s.putDocs)))
 	route(mux, "POST /v1/ns/{ns}/search", s.guard(s.search))
 	route(mux, "GET /v1/ns/{ns}/suggest", s.guard(s.suggestNS))
 	route(mux, "GET /v1/ns/{ns}/facets", s.guard(s.facetsNS))
@@ -327,12 +420,12 @@ const unknownField = "json: unknown field "
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	// Unknown fields are ignored here: /v1/ns clients send some.
-	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+	if err := decodeJSON(json.NewDecoder(r.Body), v); err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
 			writeErr(w, http.StatusRequestEntityTooLarge, "body too large")
 		} else {
-			writeErr(w, http.StatusBadRequest, "invalid JSON body")
+			writeErr(w, http.StatusBadRequest, jsonProblem(err))
 		}
 		return false
 	}
@@ -484,6 +577,9 @@ type queryOut struct {
 	// value counts over every document the query matched (not just this
 	// page), highest count first.
 	Facets map[string][]facetOut `json:"facets,omitempty"`
+	// IndexSemantic is set on a collection's single-query answer: false means
+	// the search was by keywords only.
+	IndexSemantic *bool `json:"semantic,omitempty"`
 }
 
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
@@ -514,12 +610,20 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	} else if ok {
 		searchOpts = append(searchOpts, opt)
 	}
-	single := req.Query != "" && len(req.Queries) == 0
+	single := req.Query != ""
 	if single {
+		if len(req.Queries) > 0 {
+			writeErr(w, http.StatusBadRequest, `give either "query" or "queries"`)
+			return
+		}
 		req.Queries = []queryIn{{ID: "query", Text: req.Query}}
 	}
 	if len(req.Queries) == 0 || len(req.Queries) > s.cfg.MaxQueries {
 		writeErr(w, http.StatusBadRequest, fmt.Sprintf(`queries must contain 1..%d entries (or send one as {"query": "..."})`, s.cfg.MaxQueries))
+		return
+	}
+	if msg := searchBounds(req.Limit, req.MinSemantic); msg != "" {
+		writeErr(w, http.StatusBadRequest, msg)
 		return
 	}
 	seen := map[string]bool{}

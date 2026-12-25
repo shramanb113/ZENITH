@@ -100,11 +100,11 @@ func (f Filter) indexFilter() *index.Filter {
 func FilterFromJSON(data []byte) (Filter, error) {
 	spec, err := index.ParseFilterSpec(data)
 	if err != nil {
-		return Filter{}, fmt.Errorf("zenith: %w", err)
+		return Filter{}, prefixed(err)
 	}
 	f, err := spec.Compile()
 	if err != nil {
-		return Filter{}, fmt.Errorf("zenith: %w", err)
+		return Filter{}, prefixed(err)
 	}
 	return Filter{pred: f.Pred, spec: f.Spec}, nil
 }

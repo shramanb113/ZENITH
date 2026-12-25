@@ -190,7 +190,7 @@ func TestWatcher_Live_MovedInDirectory(t *testing.T) {
 	startWatching(t, idx, root)
 
 	in := filepath.Join(root, "in")
-	if err := os.Rename(outside, in); err != nil {
+	if err := renameFolder(outside, in); err != nil {
 		t.Fatal(err)
 	}
 	a, b := filepath.Join(in, "a.txt"), filepath.Join(in, "sub", "b.txt")
@@ -214,7 +214,7 @@ func TestWatcher_Live_RenamedDirectory(t *testing.T) {
 	mkFile(t, filepath.Join(old, "sub", "deeper", "b.txt"), "beta 2")
 	waitIDs(t, idx, filepath.Join(old, "a.txt"), filepath.Join(old, "sub", "deeper", "b.txt"))
 
-	if err := os.Rename(old, renamed); err != nil {
+	if err := renameFolder(old, renamed); err != nil {
 		t.Fatalf("renaming a watched folder: %v", err)
 	}
 	a, b := filepath.Join(renamed, "a.txt"), filepath.Join(renamed, "sub", "deeper", "b.txt")
@@ -267,7 +267,7 @@ func TestWatcher_Live_OldNameReused(t *testing.T) {
 	idx := newLiveIndexer()
 	startWatching(t, idx, root)
 
-	if err := os.Rename(old, filepath.Join(base, "away")); err != nil {
+	if err := renameFolder(old, filepath.Join(base, "away")); err != nil {
 		t.Fatalf("moving a watched folder out: %v", err)
 	}
 	b := filepath.Join(old, "sub", "b.txt")
@@ -276,4 +276,19 @@ func TestWatcher_Live_OldNameReused(t *testing.T) {
 	c := filepath.Join(old, "sub", "c.txt")
 	mkFile(t, c, "gamma")
 	waitIDs(t, idx, b, c)
+}
+
+// renameFolder is os.Rename, retried as Explorer would. Windows refuses to
+// rename a folder while any file in it is open, whatever the share mode, and the
+// watcher may be reading one when the event of an earlier write arrives. A
+// watch that kept the folder held would still fail here.
+func renameFolder(from, to string) error {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		err := os.Rename(from, to)
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

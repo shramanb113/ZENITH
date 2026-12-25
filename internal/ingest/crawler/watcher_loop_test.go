@@ -51,7 +51,7 @@ func TestWatcher_Live_RenameWhileManyEventsArePending(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the gate file was never indexed")
 	}
-	if err := os.Rename(moved, filepath.Join(base, "away")); err != nil {
+	if err := renameFolder(moved, filepath.Join(base, "away")); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{filepath.Join(root, "gate.txt")}

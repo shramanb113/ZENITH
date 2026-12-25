@@ -2,6 +2,8 @@ package zenith
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/index"
@@ -32,7 +34,7 @@ var (
 	// is changed on disk. See WithRecoverFromLog.
 	ErrCorrupt             = errors.New("zenith: the index is damaged — restore it from a backup, or open it with WithRecoverFromLog to set the files aside and keep only what the write-ahead log holds")
 	ErrEmbedding           = embedding.ErrRemote
-	ErrEmbedderMismatch    = errors.New("zenith: index file was written with a different embedder — delete it and re-index, or reopen with the original embedder")
+	ErrEmbedderMismatch    = errors.New("zenith: index file was written with a different embedder — use that embedder again, or re-index your documents into a new index")
 )
 
 // IsInvalidInput reports whether err means the caller sent something the
@@ -55,3 +57,11 @@ const DefaultFacetTopK = 10
 // ErrUnreadableFile means AddFile could not read the file's contents: it is
 // corrupt, encrypted or not what its name says.
 var ErrUnreadableFile = errors.New("zenith: unreadable file")
+
+// prefixed adds the package's name to err, unless it already leads with it.
+func prefixed(err error) error {
+	if strings.HasPrefix(err.Error(), "zenith: ") {
+		return err
+	}
+	return fmt.Errorf("zenith: %w", err)
+}

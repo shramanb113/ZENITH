@@ -96,6 +96,8 @@ func (db *DB) noiseFloor(ctx context.Context) (relevance.Noise, error) {
 				}
 			}
 			return vecs, nil
+		}, func(texts []string) ([][]float32, error) {
+			return db.engine.EmbedQueriesStrict(ctx, texts)
 		})
 		if err == nil {
 			db.noise = n
@@ -135,7 +137,7 @@ func (db *DB) remoteVectors(ctx context.Context, query string, wantRelevance boo
 	call, done := db.useRemote(ctx)
 	defer done()
 	if db.closed.Load() {
-		return ctx, ErrClosed
+		return ctx, db.errClosed()
 	}
 	defer func() { err = db.closedDuring(ctx, err) }()
 
@@ -145,8 +147,8 @@ func (db *DB) remoteVectors(ctx context.Context, query string, wantRelevance boo
 		v, err := db.engine.EmbedQueryStrict(call, query)
 		switch {
 		case err == nil:
-		case db.remote || ctx.Err() != nil || db.closing.Err() != nil:
-			return ctx, fmt.Errorf("zenith: %w", err)
+		case db.strict || ctx.Err() != nil || db.closing.Err() != nil:
+			return ctx, db.embedFailure("", err)
 		default:
 			slog.Warn("zenith: search without the semantic signal: embedder failed", "error", err)
 		}
@@ -154,14 +156,14 @@ func (db *DB) remoteVectors(ctx context.Context, query string, wantRelevance boo
 	}
 	if wantRelevance && db.semantic {
 		probes, err := db.calibrateRemote(call)
-		if err != nil && (db.remote || ctx.Err() != nil || db.closing.Err() != nil) {
-			return ctx, fmt.Errorf("zenith: relevance: %w", err)
+		if err != nil && (db.strict || ctx.Err() != nil || db.closing.Err() != nil) {
+			return ctx, db.embedFailure("relevance: ", err)
 		}
 		maps.Copy(vecs, probes)
 		if judged := db.judgedQuery(query); judged != query {
 			v, err := db.engine.EmbedQueryStrict(call, judged)
-			if err != nil && (db.remote || ctx.Err() != nil || db.closing.Err() != nil) {
-				return ctx, fmt.Errorf("zenith: relevance: %w", err)
+			if err != nil && (db.strict || ctx.Err() != nil || db.closing.Err() != nil) {
+				return ctx, db.embedFailure("relevance: ", err)
 			}
 			vecs[judged] = v
 		}
@@ -208,6 +210,12 @@ func (db *DB) calibrateRemote(ctx context.Context) (map[string][]float32, error)
 	if !done {
 		n, err := relevance.Calibrate(func(texts []string) ([][]float32, error) {
 			return db.engine.EmbedTextsStrict(ctx, texts)
+		}, func(texts []string) ([][]float32, error) {
+			vecs, err := db.engine.EmbedQueriesStrict(ctx, texts)
+			if err == nil {
+				db.probeVecs = probeMap(vecs) // also what the corpus is measured with
+			}
+			return vecs, err
 		})
 		if errors.Is(err, embedding.ErrRemote) || (err != nil && ctx.Err() != nil) {
 			return nil, err
@@ -223,18 +231,26 @@ func (db *DB) calibrateRemote(ctx context.Context) (map[string][]float32, error)
 	db.mu.RLock()
 	large := !db.closed.Load() && db.engine.Count() >= minCorpusDocs
 	db.mu.RUnlock()
-	if large && db.probeVecs == nil {
-		vecs := make(map[string][]float32, len(relevance.Probes))
-		for _, p := range relevance.Probes {
-			v, err := db.engine.EmbedQueryStrict(ctx, p)
-			if err != nil {
-				return nil, err
-			}
-			vecs[p] = v
+	if !large {
+		return nil, nil
+	}
+	if db.probeVecs == nil {
+		vecs, err := db.engine.EmbedQueriesStrict(ctx, relevance.Probes)
+		if err != nil {
+			return nil, err
 		}
-		db.probeVecs = vecs
+		db.probeVecs = probeMap(vecs)
 	}
 	return db.probeVecs, nil
+}
+
+// probeMap keys the probes' query vectors by their text.
+func probeMap(vecs [][]float32) map[string][]float32 {
+	m := make(map[string][]float32, len(vecs))
+	for i, p := range relevance.Probes {
+		m[p] = vecs[i]
+	}
+	return m
 }
 
 // measureCorpusNoise finds the best cosine each probe sentence reaches against
@@ -312,7 +328,7 @@ func (db *DB) annotateRelevance(ctx context.Context, query string, f *index.Filt
 func (db *DB) passageRelevance(ctx context.Context, query string, f *index.Filter, ids []string) (map[string]float64, error) {
 	terms, hits, err := db.engine.ExplainIDs(ctx, db.judgedQuery(query), ids, f)
 	if err != nil {
-		return nil, fmt.Errorf("zenith: %w", err)
+		return nil, prefixed(err)
 	}
 	noise, err := db.noiseFloor(ctx)
 	if err != nil {
@@ -350,4 +366,13 @@ func weightsFor(query string, w index.Weights) index.Weights {
 		w.Vector = questionVectorWeight
 	}
 	return w
+}
+
+// embedFailure reports err so that it matches ErrEmbedding, whichever embedder
+// it came from.
+func (db *DB) embedFailure(what string, err error) error {
+	if errors.Is(err, ErrEmbedding) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("zenith: %s%w", what, err)
+	}
+	return fmt.Errorf("zenith: %s%w: %w", what, ErrEmbedding, err)
 }

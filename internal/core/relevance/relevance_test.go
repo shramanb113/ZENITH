@@ -33,7 +33,7 @@ func randomUnit(dims int, seed int64) func([]string) ([][]float32, error) {
 }
 
 func TestCalibrate_FindsTheNoiseOfUnrelatedText(t *testing.T) {
-	n, err := relevance.Calibrate(randomUnit(384, 1))
+	n, err := relevance.Calibrate(randomUnit(384, 1), randomUnit(384, 1))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,6 +23,9 @@ func (s *Server) chromaUpdate(w http.ResponseWriter, r *http.Request) {
 	case len(req.Documents) > 0 && len(req.Documents) != n, len(req.Metadatas) > 0 && len(req.Metadatas) != n:
 		writeChromaErr(w, http.StatusBadRequest, "documents and metadatas must be the same length as ids")
 		return
+	case len(req.Embeddings) > 0 && len(req.Embeddings) != n:
+		writeChromaErr(w, http.StatusBadRequest, "embeddings must be the same length as ids")
+		return
 	}
 	found, err := s.chromaMatching(r.Context(), name, req.IDs, nil, 0, 0)
 	if err != nil {

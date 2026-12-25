@@ -85,7 +85,7 @@ export function open(file?: string | URL, options?: OpenOptions): Database;
  * Where collections live (default ~/.zenith/sdk) and which model reads them (default: the bundled one).
  * Give embedder or apiEmbedder, not both. A collection remembers its model.
  */
-export function configure(options?: { dir?: string; embedder?: 'ollama' | 'keyword'; apiEmbedder?: ApiEmbedderOptions }): void;
+export function configure(options?: { dir?: string; embedder?: 'ollama' | 'keyword'; apiEmbedder?: ApiEmbedderOptions; requireSemantic?: boolean }): void;
 export type Metadata = Attrs;
 export interface IndexRequest extends JobOptions {
   collection: string;
@@ -132,3 +132,6 @@ export class IndexFullError extends ZenithError {}
 export class EmbeddingError extends ZenithError {}
 export class LibraryError extends ZenithError {}
 export class CancelledError extends ZenithError {}
+export class CorruptIndexError extends ZenithError {}
+export class UnreadableFileError extends ZenithError {}
+export class ReadOnlyError extends ZenithError {}

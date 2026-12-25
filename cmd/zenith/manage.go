@@ -154,6 +154,9 @@ var statusCmd = &cobra.Command{
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		setupLogger()
+		if err := requireIndex(); err != nil {
+			return err
+		}
 		db, _, teardown, err := buildDB(zenith.WithReadOnly())
 		if err != nil {
 			return err
@@ -174,6 +177,9 @@ var lsCmd = &cobra.Command{
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		setupLogger()
+		if err := requireIndex(); err != nil {
+			return err
+		}
 		db, _, teardown, err := buildDB(zenith.WithReadOnly())
 		if err != nil {
 			return err
@@ -216,6 +222,9 @@ Run "zenith prune --dry-run" first to see what would be removed.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		setupLogger()
+		if err := requireIndex(); err != nil {
+			return err
+		}
 		db, _, teardown, err := buildDB()
 		if err != nil {
 			return err
@@ -251,6 +260,9 @@ var rmCmd = &cobra.Command{
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		setupLogger()
+		if err := requireIndex(); err != nil {
+			return err
+		}
 		db, _, teardown, err := buildDB()
 		if err != nil {
 			return err
@@ -260,8 +272,7 @@ var rmCmd = &cobra.Command{
 		if hashes != nil {
 			defer hashes.Save()
 		}
-		total := 0
-		var firstErr error
+		total, failed := 0, 0
 		for _, a := range args {
 			target := a
 			// Read a as a path only when a file is really there: ids such as
@@ -274,15 +285,16 @@ var rmCmd = &cobra.Command{
 			n, err := removeTarget(context.Background(), db, hashes, target)
 			if err != nil {
 				fmt.Printf("  %s  %v\n", yellow("!"), err)
-				if firstErr == nil {
-					firstErr = err
-				}
+				failed++
 				continue
 			}
 			total += n
 			fmt.Printf("  %s  removed %d document%s for %s\n", green("✓"), n, plural(int64(n)), a)
 		}
-		return firstErr
+		if failed > 0 {
+			return fmt.Errorf("%d of %d not removed", failed, len(args))
+		}
+		return nil
 	},
 }
 

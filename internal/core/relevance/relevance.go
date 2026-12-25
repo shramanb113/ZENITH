@@ -25,9 +25,9 @@ type Noise struct {
 // Valid reports whether n carries a usable calibration.
 func (n Noise) Valid() bool { return n.Std > 0 }
 
-// Probes are short texts on unrelated subjects. Their pairwise cosines are the
-// background similarity of the embedder. They are fixed so the calibration is
-// repeatable.
+// Probes are short texts on unrelated subjects. The cosine one, asked as a
+// query, reaches against another, stored as a document, is the background
+// similarity of the embedder. They are fixed so the calibration is repeatable.
 var Probes = []string{
 	"The committee postponed the budget vote until next quarter.",
 	"Slow roasting tomatoes concentrates their sweetness.",
@@ -56,26 +56,41 @@ var Probes = []string{
 }
 
 // Calibrate measures an embedder's background noise: the median and spread of
-// the cosine between every pair of Probes. embed must return one vector per
-// text; vectors are normalised here, so unnormalised output is fine.
-func Calibrate(embed func([]string) ([][]float32, error)) (Noise, error) {
-	vecs, err := embed(Probes)
+// the cosine between each of Probes as a query and every other as a document,
+// which is the comparison a search makes. A model that prefixes the two sides
+// differently gives other figures for document against document. Each function
+// must return one vector per text; vectors are normalised here.
+func Calibrate(documents, queries func([]string) ([][]float32, error)) (Noise, error) {
+	embed := func(f func([]string) ([][]float32, error)) ([][]float32, error) {
+		vecs, err := f(Probes)
+		if err != nil {
+			return nil, err
+		}
+		if len(vecs) != len(Probes) {
+			return nil, errors.New("relevance: embedder returned the wrong number of vectors")
+		}
+		out := make([][]float32, len(vecs))
+		for i := range vecs {
+			if out[i] = unit(vecs[i]); len(out[i]) == 0 {
+				return nil, errors.New("relevance: embedder returned an empty vector")
+			}
+		}
+		return out, nil
+	}
+	docs, err := embed(documents)
 	if err != nil {
 		return Noise{}, err
 	}
-	if len(vecs) != len(Probes) {
-		return Noise{}, errors.New("relevance: embedder returned the wrong number of vectors")
-	}
-	for i := range vecs {
-		vecs[i] = unit(vecs[i])
-		if len(vecs[i]) == 0 {
-			return Noise{}, errors.New("relevance: embedder returned an empty vector")
-		}
+	asked, err := embed(queries)
+	if err != nil {
+		return Noise{}, err
 	}
 	var cos []float64
-	for i := 0; i < len(vecs); i++ {
-		for j := i + 1; j < len(vecs); j++ {
-			cos = append(cos, dot(vecs[i], vecs[j]))
+	for i, q := range asked {
+		for j, d := range docs {
+			if i != j {
+				cos = append(cos, dot(q, d))
+			}
 		}
 	}
 	// Median and MAD are robust to the odd pair of probes that happen to be

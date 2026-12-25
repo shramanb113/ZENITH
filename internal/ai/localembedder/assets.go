@@ -10,7 +10,9 @@ import (
 	"github.com/shramanb113/ZENITH/internal/ai/assetfetch"
 )
 
-// errNoAssets says how to get the files a build from the Go module lacks.
+// ErrNoAssets says how to get the files a build from the Go module lacks.
+var ErrNoAssets = errNoAssets
+
 var errNoAssets = errors.New("localembedder: this binary was built without the embedding model; " +
 	"run `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest` once, or use a release build")
 

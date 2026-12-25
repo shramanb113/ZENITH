@@ -172,7 +172,7 @@ func buildEmbedder(kind, model, modelsDir string, logger *slog.Logger, remote em
 	case "", "auto", "local":
 		le, err := localembedder.NewByID(model, modelsDir)
 		if err != nil {
-			if model != "" {
+			if model != "" || kind == "local" {
 				// An explicitly requested model must fail loudly, not
 				// silently swap to a different one.
 				fmt.Fprintf(os.Stderr, "zenith-mcp: model %q unavailable: %v\n", model, err)

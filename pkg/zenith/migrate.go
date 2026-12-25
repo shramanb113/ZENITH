@@ -3,6 +3,7 @@ package zenith
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
@@ -34,7 +35,7 @@ type MigrateResult struct {
 func Migrate(path, embedder string) (MigrateResult, error) {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
-		return MigrateResult{}, fmt.Errorf("zenith: %w", err)
+		return MigrateResult{}, prefixed(err)
 	}
 	fl, err := acquireLock(absPath)
 	if err != nil {
@@ -45,9 +46,29 @@ func Migrate(path, embedder string) (MigrateResult, error) {
 	res, err := index.Migrate(absPath, embedder)
 	if err != nil {
 		if errors.Is(err, index.ErrAlreadyCurrent) {
-			return MigrateResult{}, fmt.Errorf("zenith: %s is already in the current format", path)
+			return MigrateResult{}, fmt.Errorf("zenith: %s: %w", path, err)
 		}
 		return MigrateResult{}, fmt.Errorf("zenith: migrate: %w", err)
 	}
 	return MigrateResult{FromVersion: int(res.FromVersion), Docs: res.Docs, Embedder: res.Embedder, Backup: res.Backup}, nil
+}
+
+// Compact merges every segment of the index at path into one, dropping deleted
+// documents, and reports the segment count before and after. It needs no
+// embedding model. The database must not be open: compacting under a writer
+// would delete segments its next checkpoint still refers to.
+func Compact(path string) (before, after int, err error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return 0, 0, prefixed(err)
+	}
+	if _, err := os.Stat(absPath); err != nil {
+		return 0, 0, prefixed(err)
+	}
+	fl, err := acquireLock(absPath)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer fl.release()
+	return index.CompactFile(absPath)
 }

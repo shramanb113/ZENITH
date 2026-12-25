@@ -86,6 +86,11 @@ type DB struct {
 	// ahead: queries are embedded before mu is taken, because the model may be
 	// slow (a remote one, or the caller's own).
 	ahead bool
+	// strict: a failed embedding is the caller's error, never a document or a
+	// search quietly left without its vector.
+	strict bool
+	// poison is the panic that closed the DB, if one did.
+	poison atomic.Pointer[error]
 	// counter measures texts against the model's window; nil stores all whole.
 	counter embedding.TokenCounter
 	// window is the same, kept also when documents are stored whole; nil when
@@ -152,13 +157,24 @@ func Open(path string, opt ...Option) (*DB, error) {
 	}
 
 	semantic := embedderIsSemantic(emb)
+	// An index written without a model has no vectors. Opening it with one
+	// would search some documents by meaning and not others, so it stays
+	// keyword-only instead of failing.
+	keywordIndex := semantic && path != ":memory:" && keywordOnlyIndex(path)
+	if keywordIndex {
+		if o.requireSemantic {
+			return nil, fmt.Errorf("%w: %s was built without an embedding model, so its documents have no vectors; add them to a new index to search by meaning", ErrSemanticUnavailable, path)
+		}
+		slog.Warn("zenith: this index was built without an embedding model, so it opens keyword-only; add the documents to a new index to search by meaning", "path", path)
+		emb, semantic = &nullEmbedder{}, false
+	}
 	if o.requireSemantic && !semantic {
 		if o.embedErr != nil {
 			return nil, fmt.Errorf("%w: %v", ErrSemanticUnavailable, o.embedErr)
 		}
 		return nil, ErrSemanticUnavailable
 	}
-	if !semantic && !o.bm25Only {
+	if !semantic && !o.bm25Only && !keywordIndex && o.embedder == nil {
 		// One clear line at Open instead of a warning per document later:
 		// search still works, but only on keywords, typos and phonetics.
 		var why []any
@@ -205,6 +221,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 		semantic: semantic,
 		remote:   remote,
 		ahead:    remote || o.embedder != nil,
+		strict:   remote || (o.requireSemantic && o.embedder != nil),
 		calib:    make(chan struct{}, 1),
 	}
 	db.closing, db.stopRemotes = context.WithCancel(context.Background())
@@ -222,7 +239,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 		}
 		rr, err := reranker.New(o.rerankModel, dir)
 		if err != nil {
-			return nil, fmt.Errorf("zenith: %w", err)
+			return nil, prefixed(err)
 		}
 		db.reranker = rr
 	}
@@ -233,7 +250,10 @@ func Open(path string, opt ...Option) (*DB, error) {
 
 	absPath, err := filepath.Abs(path)
 	if err != nil {
-		return nil, fmt.Errorf("zenith: %w", err)
+		return nil, prefixed(err)
+	}
+	if st, err := os.Stat(absPath); err == nil && st.IsDir() {
+		return nil, fmt.Errorf("%w: %s is a directory, not an index file", ErrInvalidOption, path)
 	}
 	db.path = absPath
 
@@ -245,9 +265,9 @@ func Open(path string, opt ...Option) (*DB, error) {
 			case errors.Is(err, index.ErrIncompatibleVersion):
 				return nil, ErrIncompatibleVersion
 			case errors.Is(err, index.ErrEmbedderMismatch):
-				return nil, mismatchError(err)
+				return nil, mismatchError(err, semantic, o.embedErr)
 			}
-			return nil, fmt.Errorf("zenith: %w", err)
+			return nil, prefixed(err)
 		}
 		var logged []wal.Record
 		logs, _ := walArchives(absPath + ".wal")
@@ -296,7 +316,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 		case errors.Is(loadErr, index.ErrIncompatibleVersion):
 			return fail(ErrIncompatibleVersion)
 		case errors.Is(loadErr, index.ErrEmbedderMismatch):
-			return fail(mismatchError(loadErr))
+			return fail(mismatchError(loadErr, semantic, o.embedErr))
 		case !o.recoverFromLog:
 			return fail(fmt.Errorf("%w: %v", ErrCorrupt, loadErr))
 		}
@@ -387,7 +407,7 @@ func (db *DB) Add(ctx context.Context, id, text string) error {
 func (db *DB) AddWithAttrs(ctx context.Context, id, text string, attrs Attrs) error {
 	ia, err := callerAttrs(attrs)
 	if err != nil {
-		return fmt.Errorf("zenith: %w", err)
+		return prefixed(err)
 	}
 	return db.add(ctx, id, text, ia)
 }
@@ -398,8 +418,7 @@ func (db *DB) add(ctx context.Context, id, text string, attrs index.Attrs) (err 
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			db.closed.Store(true)
-			err = fmt.Errorf("zenith: internal error: %v", r)
+			err = db.poisoned(r)
 		}
 	}()
 
@@ -448,8 +467,7 @@ func (db *DB) addDocs(ctx context.Context, docs map[string]string, attrs map[str
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			db.closed.Store(true)
-			err = fmt.Errorf("zenith: internal error: %v", r)
+			err = db.poisoned(r)
 		}
 	}()
 
@@ -500,10 +518,9 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			db.closed.Store(true)
 			results = []Result{}
 			facets = nil
-			err = fmt.Errorf("zenith: internal error: %v", r)
+			err = db.poisoned(r)
 		}
 	}()
 
@@ -526,12 +543,12 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	if db.closed.Load() {
-		return nil, nil, ErrClosed
+		return nil, nil, db.errClosed()
 	}
 
 	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), so.rankingWeights(query))
 	if err != nil {
-		return nil, nil, fmt.Errorf("zenith: %w", err)
+		return nil, nil, prefixed(err)
 	}
 	var ids []string
 	if len(facetFields) > 0 || so.explain {
@@ -552,7 +569,7 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 		}
 		f, err := db.engine.FacetCounts(one, facetFields, topK)
 		if err != nil {
-			return nil, nil, fmt.Errorf("zenith: %w", err)
+			return nil, nil, prefixed(err)
 		}
 		facets = facetsFromIndex(f)
 	}
@@ -565,7 +582,7 @@ func (db *DB) search(ctx context.Context, query string, facetFields []string, to
 		// cost is bounded by the candidate list instead of the index size.
 		terms, hits, err := db.engine.ExplainIDs(ctx, query, ids, so.indexFilter())
 		if err != nil {
-			return nil, nil, fmt.Errorf("zenith: %w", err)
+			return nil, nil, prefixed(err)
 		}
 		out = buildExplained(terms, hits, raw, 0)
 		for i := range out {
@@ -631,19 +648,18 @@ func (db *DB) Facets(fields []string, topK int) (facets Facets, err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			db.closed.Store(true)
-			err = fmt.Errorf("zenith: internal error: %v", r)
+			err = db.poisoned(r)
 		}
 	}()
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	if db.closed.Load() {
-		return nil, ErrClosed
+		return nil, db.errClosed()
 	}
 	// Parts after a document's first are left out, so it counts once.
 	f, err := db.engine.CorpusFacetCountsExcept(fields, topK, "_part")
 	if err != nil {
-		return nil, fmt.Errorf("zenith: %w", err)
+		return nil, prefixed(err)
 	}
 	return facetsFromIndex(f), nil
 }
@@ -670,18 +686,17 @@ func (db *DB) Suggest(prefix string, n int) (terms []string, err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			db.closed.Store(true)
-			err = fmt.Errorf("zenith: internal error: %v", r)
+			err = db.poisoned(r)
 		}
 	}()
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	if db.closed.Load() {
-		return nil, ErrClosed
+		return nil, db.errClosed()
 	}
 	terms, err = db.engine.Suggest(prefix, n)
 	if err != nil {
-		return nil, fmt.Errorf("zenith: %w", err)
+		return nil, prefixed(err)
 	}
 	return terms, nil
 }
@@ -694,8 +709,7 @@ func (db *DB) GetAttrs(id string) (attrs Attrs, err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			db.closed.Store(true)
-			err = fmt.Errorf("zenith: internal error: %v", r)
+			err = db.poisoned(r)
 		}
 	}()
 	if id == "" {
@@ -704,7 +718,7 @@ func (db *DB) GetAttrs(id string) (attrs Attrs, err error) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	if db.closed.Load() {
-		return nil, ErrClosed
+		return nil, db.errClosed()
 	}
 	if _, whole := db.engine.GetText(id); whole {
 		return Attrs(index.AttrsToAny(db.engine.GetAttrs(id))), nil
@@ -734,8 +748,7 @@ func (db *DB) Get(id string) (text string, found bool, err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			db.closed.Store(true)
-			err = fmt.Errorf("zenith: internal error: %v", r)
+			err = db.poisoned(r)
 		}
 	}()
 
@@ -746,7 +759,7 @@ func (db *DB) Get(id string) (text string, found bool, err error) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	if db.closed.Load() {
-		return "", false, ErrClosed
+		return "", false, db.errClosed()
 	}
 
 	if text, found = db.engine.GetText(id); found {
@@ -764,8 +777,7 @@ func (db *DB) Delete(ctx context.Context, id string) (err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			db.closed.Store(true)
-			err = fmt.Errorf("zenith: internal error: %v", r)
+			err = db.poisoned(r)
 		}
 	}()
 
@@ -779,7 +791,7 @@ func (db *DB) Delete(ctx context.Context, id string) (err error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.closed.Load() {
-		return ErrClosed
+		return db.errClosed()
 	}
 	if db.opts.readOnly {
 		return ErrReadOnly
@@ -988,12 +1000,22 @@ func (db *DB) Close() (err error) {
 
 // mismatchError says an embedder mismatch once: the engine's own sentence says
 // the same as ErrEmbedderMismatch, so only its detail (which models) is kept.
-func mismatchError(err error) error {
+func mismatchError(err error, semantic bool, why error) error {
 	detail := err.Error()
 	if _, after, ok := strings.Cut(detail, index.ErrEmbedderMismatch.Error()+": "); ok {
 		detail = after
 	}
+	if !semantic && why != nil {
+		return fmt.Errorf("%w (%s): the model is not available here: %v", ErrEmbedderMismatch, detail, why)
+	}
 	return fmt.Errorf("%w (%s)", ErrEmbedderMismatch, detail)
+}
+
+// keywordOnlyIndex reports whether the index at path holds documents that were
+// added without an embedding model.
+func keywordOnlyIndex(path string) bool {
+	info, err := index.Inspect(path)
+	return err == nil && info.Docs > 0 && index.KeywordOnly(info.Embedder)
 }
 
 func validateID(id string) error {
@@ -1281,11 +1303,11 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 		}
 		shared, err := sharedLocalEmbedder(o.model, dir)
 		if err != nil {
-			return nil, fmt.Errorf("zenith: %w", err)
+			return nil, prefixed(err)
 		}
 		m, err := withWindow(shared, o.chunking.Window)
 		if err != nil {
-			return nil, fmt.Errorf("zenith: %w", err)
+			return nil, prefixed(err)
 		}
 		if o.cacheSize > 0 {
 			if cached, err := embedding.NewCachingEmbedder(m, o.cacheSize); err == nil {
@@ -1303,7 +1325,7 @@ func buildEmbedder(o *options) (embedding.Embedder, error) {
 	if err == nil {
 		localEmb, err := withWindow(shared, o.chunking.Window)
 		if err != nil {
-			return nil, fmt.Errorf("zenith: %w", err)
+			return nil, prefixed(err)
 		}
 		if o.cacheSize > 0 {
 			if cached, err := embedding.NewCachingEmbedder(localEmb, o.cacheSize); err == nil {
@@ -1354,6 +1376,21 @@ func (n *nullEmbedder) Dimensions() int { return 0 }
 // embedding.Named). BM25-only mode never touches vectors, so it's recorded
 // distinctly rather than as an absent/unknown identity.
 func (n *nullEmbedder) Name() string { return "none:bm25-only" }
+
+func (db *DB) poisoned(r any) error {
+	err := fmt.Errorf("zenith: internal error: %v", r)
+	db.poison.CompareAndSwap(nil, &err)
+	db.closed.Store(true)
+	return err
+}
+
+// errClosed is ErrClosed, saying why when the DB closed itself.
+func (db *DB) errClosed() error {
+	if cause := db.poison.Load(); cause != nil {
+		return fmt.Errorf("%w after an %s", ErrClosed, strings.TrimPrefix((*cause).Error(), "zenith: "))
+	}
+	return ErrClosed
+}
 
 // Semantic reports whether meaning-based (vector) search is active. It is false
 // when the DB was opened WithBM25Only, or when no embedding model could be

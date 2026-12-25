@@ -23,6 +23,7 @@ import (
 
 const (
 	codeParseError     = -32700
+	codeInvalidRequest = -32600
 	codeMethodNotFound = -32601
 	codeInvalidParams  = -32602
 )
@@ -154,8 +155,13 @@ func (s *server) run(ctx context.Context, in io.Reader, out io.Writer) error {
 		if trimmed := trimSpace(line); trimmed != "" {
 			var req rpcRequest
 			if perr := json.Unmarshal([]byte(trimmed), &req); perr != nil {
+				code, msg := codeParseError, "parse error: "+perr.Error()
+				if json.Valid([]byte(trimmed)) {
+					code, msg = codeInvalidRequest, "invalid request: not a JSON-RPC request object"
+				}
 				mu.Lock()
-				if e := writeResponse(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: codeParseError, Message: "parse error: " + perr.Error()}}); e != nil && werr == nil {
+				// JSON-RPC wants an explicit null id when the request's is unknown.
+				if e := writeResponse(w, *errResp(json.RawMessage("null"), code, msg)); e != nil && werr == nil {
 					werr = e
 				}
 				mu.Unlock()

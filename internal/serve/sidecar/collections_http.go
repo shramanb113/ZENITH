@@ -25,8 +25,8 @@ func (s *Server) registerCollections(mux *http.ServeMux) {
 	route(mux, "DELETE /v1/collections/{id}", s.adminGuard(s.deleteCollection))
 	route(mux, "POST /v1/collections/{id}/rotate-key", s.adminGuard(s.rotateKey))
 
-	route(mux, "PUT /v1/collections/{id}/docs", s.colGuard(s.putCollectionDocs))
-	route(mux, "POST /v1/collections/{id}/ingest", s.colGuard(s.ingestCollection))
+	route(mux, "PUT /v1/collections/{id}/docs", s.colGuard(untimed(s.putCollectionDocs)))
+	route(mux, "POST /v1/collections/{id}/ingest", s.colGuard(untimed(s.ingestCollection)))
 	route(mux, "GET /v1/collections/{id}/docs/{doc...}", s.colGuard(s.getCollectionDoc))
 	route(mux, "DELETE /v1/collections/{id}/docs/{doc...}", s.colGuard(s.deleteCollectionDoc))
 	route(mux, "POST /v1/collections/{id}/search", s.colGuard(s.searchCollection))
@@ -45,6 +45,9 @@ func writeColErr(w http.ResponseWriter, code int, errCode, msg string) {
 	writeJSON(w, code, colErrBody{Error: msg, Code: errCode})
 }
 
+// corruptAdvice leaves out the server's file paths.
+const corruptAdvice = "the collection's index is damaged: restore it from a backup, or on the server run `zenith recover <collections-dir>/<id>/index.db`, which keeps what the write-ahead log holds"
+
 // colErr maps an error from the collections package or pkg/zenith to the
 // wire error shape. The catch-all branch logs err (never request text, since
 // err never carries doc or query bodies) before reporting a generic 500.
@@ -62,6 +65,9 @@ func (s *Server) colErr(w http.ResponseWriter, err error) {
 		// Carries no key, text or response body (see embedding.Remote).
 		s.cfg.Log.Error("collections: embedding model failed", "error", err)
 		writeColErr(w, http.StatusBadGateway, "embedding_failed", err.Error())
+	case errors.Is(err, zenith.ErrCorrupt):
+		s.cfg.Log.Error("collections: damaged index", "error", err)
+		writeColErr(w, http.StatusInternalServerError, "corrupt", corruptAdvice)
 	case errors.Is(err, zenith.ErrEmbedderMismatch):
 		writeColErr(w, http.StatusConflict, "embedder_mismatch", err.Error())
 	case errors.Is(err, zenith.ErrIncompatibleVersion):
@@ -83,24 +89,28 @@ func (s *Server) colErr(w http.ResponseWriter, err error) {
 // decodeCol reads a request body, ignoring fields it does not know: Chroma
 // clients send some. The native routes use decodeStrict.
 func decodeCol(w http.ResponseWriter, r *http.Request, v any) bool {
-	return decodeBody(w, json.NewDecoder(r.Body), v)
+	return decodeBody(json.NewDecoder(r.Body), v, func(status int, code, msg string) {
+		writeRouteErr(w, r, status, code, msg)
+	})
 }
 
 func decodeStrict(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	return decodeBody(w, dec, v)
+	return decodeBody(dec, v, func(status int, code, msg string) {
+		writeColErr(w, status, code, msg)
+	})
 }
 
-func decodeBody(w http.ResponseWriter, dec *json.Decoder, v any) bool {
-	if err := dec.Decode(v); err != nil {
+func decodeBody(dec *json.Decoder, v any, fail func(status int, code, msg string)) bool {
+	if err := decodeJSON(dec, v); err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
-			writeColErr(w, http.StatusRequestEntityTooLarge, "body_too_large", "body too large")
+			fail(http.StatusRequestEntityTooLarge, "body_too_large", "body too large")
 		} else if name, ok := strings.CutPrefix(err.Error(), unknownField); ok {
-			writeColErr(w, http.StatusBadRequest, "invalid_request", "unknown field "+name)
+			fail(http.StatusBadRequest, "invalid_request", "unknown field "+name)
 		} else {
-			writeColErr(w, http.StatusBadRequest, "invalid_json", "invalid JSON body")
+			fail(http.StatusBadRequest, "invalid_json", jsonProblem(err))
 		}
 		return false
 	}
@@ -172,18 +182,7 @@ func (s *Server) createCollection(w http.ResponseWriter, r *http.Request) {
 		MaxDocs: req.MaxDocs, MaxBodyBytes: req.MaxBodyBytes,
 	})
 	if err != nil {
-		switch {
-		case errors.Is(err, collections.ErrInvalidID):
-			writeColErr(w, http.StatusBadRequest, "invalid_id", err.Error())
-		case errors.Is(err, collections.ErrExists):
-			writeColErr(w, http.StatusConflict, "exists", err.Error())
-		case errors.Is(err, collections.ErrTooManyCollections):
-			writeColErr(w, http.StatusForbidden, "collection_limit", err.Error())
-		case errors.Is(err, collections.ErrShuttingDown):
-			writeColErr(w, http.StatusServiceUnavailable, "unavailable", err.Error())
-		default:
-			writeColErr(w, http.StatusBadRequest, "invalid_request", err.Error())
-		}
+		s.colErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -396,12 +395,22 @@ func (s *Server) searchCollection(w http.ResponseWriter, r *http.Request) {
 		seen[q.ID] = true
 	}
 
+	if msg := searchBounds(req.Limit, req.MinSemantic); msg != "" {
+		writeColErr(w, http.StatusBadRequest, "invalid_request", msg)
+		return
+	}
+	if req.Limit > s.cfg.MaxLimit {
+		writeColErr(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("limit must be at most %d", s.cfg.MaxLimit))
+		return
+	}
 	limit := req.Limit
-	if limit <= 0 {
+	if limit == 0 {
 		limit = 10
 	}
-	if limit > s.cfg.MaxLimit {
-		limit = s.cfg.MaxLimit
+	semantic, err := s.cfg.Collections.Semantic(r.Context(), id)
+	if err != nil {
+		s.colErr(w, err)
+		return
 	}
 
 	start := time.Now()
@@ -424,10 +433,12 @@ func (s *Server) searchCollection(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cfg.Log.Info("collection searched", "id", id, "queries", len(req.Queries), "ms", time.Since(start).Milliseconds())
 	if single {
-		writeJSON(w, http.StatusOK, out["query"])
+		qo := out["query"]
+		qo.IndexSemantic = &semantic
+		writeJSON(w, http.StatusOK, qo)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": out})
+	writeJSON(w, http.StatusOK, map[string]any{"results": out, "semantic": semantic})
 }
 
 func (s *Server) statCollection(w http.ResponseWriter, r *http.Request) {
@@ -512,6 +523,14 @@ func (s *Server) retrieveCollection(w http.ResponseWriter, r *http.Request) {
 		writeColErr(w, http.StatusBadRequest, "invalid_request", "query is required")
 		return
 	}
+	if req.MaxTokens < 0 {
+		writeColErr(w, http.StatusBadRequest, "invalid_request", "max_tokens must not be negative")
+		return
+	}
+	if req.MinRel > 1 {
+		writeColErr(w, http.StatusBadRequest, "invalid_request", "min_relevance must be at most 1 (a negative value keeps every passage)")
+		return
+	}
 	var opts []zenith.SearchOption
 	if opt, ok, err := parseFilter(req.Filter); err != nil {
 		writeColErr(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -525,12 +544,17 @@ func (s *Server) retrieveCollection(w http.ResponseWriter, r *http.Request) {
 		s.colErr(w, err)
 		return
 	}
+	semantic, err := s.cfg.Collections.Semantic(r.Context(), id)
+	if err != nil {
+		s.colErr(w, err)
+		return
+	}
 	cites := make([]cite, len(pc.Citations))
 	for i, c := range pc.Citations {
 		cites[i] = citeOf(c)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"context": pc.Text, "citations": cites, "tokens": pc.Tokens, "truncated": pc.Truncated,
+		"context": pc.Text, "citations": cites, "tokens": pc.Tokens, "truncated": pc.Truncated, "semantic": semantic,
 	})
 }
 

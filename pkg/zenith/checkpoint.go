@@ -83,7 +83,7 @@ func (db *DB) beginCheckpointLocked() (*checkpointJob, error) {
 	}
 	froze, pending, err := db.engine.BeginCheckpoint(db.path)
 	if err != nil {
-		return nil, fmt.Errorf("zenith: %w", err)
+		return nil, prefixed(err)
 	}
 	if !pending {
 		return nil, nil
@@ -112,7 +112,7 @@ func (db *DB) beginCheckpointLocked() (*checkpointJob, error) {
 // deletes the journal archives they made redundant. It needs no lock on db.mu.
 func (db *DB) finishCheckpoint(job *checkpointJob) error {
 	if err := db.engine.FinishCheckpoint(db.path); err != nil {
-		return fmt.Errorf("zenith: %w", err)
+		return prefixed(err)
 	}
 	ckptStage("after-flush")
 	var removed []string

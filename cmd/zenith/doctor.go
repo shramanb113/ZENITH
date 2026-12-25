@@ -6,6 +6,7 @@ import (
 	"strings"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -32,7 +33,8 @@ func init() {
 }
 
 var doctorCmd = &cobra.Command{
-	Use:   "doctor",
+	Use:   "doctor [index-file]",
+	Args:  cobra.MaximumNArgs(1),
 	Short: "Diagnose install problems (PATH, data dir, auto-start, embedder)",
 	Long: `Checks the things that most often go wrong after installing:
 
@@ -44,6 +46,9 @@ var doctorCmd = &cobra.Command{
 Each problem comes with the command that fixes it. Exit status is non-zero if
 anything needs attention.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := dbArg(cmd, args, &doctorFlags.db); err != nil {
+			return err
+		}
 		return runDoctor()
 	},
 }
@@ -230,9 +235,21 @@ func embedderCheck(dbPath, ollamaURL string) doctorCheck {
 	if _, err := localembedder.New(); err != nil {
 		return doctorCheck{name: "embedder", warn: true,
 			msg: "ONNX model unavailable — semantic search disabled, lexical search works normally (" + err.Error() + ")",
-			fix: "use a build with CGO_ENABLED=1 and a C compiler, or run 'zenith index --embedder ollama'"}
+			fix: modelFix(err)}
 	}
 	return doctorCheck{name: "embedder", ok: true, msg: "embedded ONNX model loads (semantic search on)"}
+}
+
+// modelFix is what to do about a model that did not load.
+func modelFix(err error) string {
+	const remote = "or use your own model: zenith index --embedder ollama"
+	switch {
+	case errors.Is(err, localembedder.ErrNoAssets):
+		return "go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest, " + remote
+	case localembedder.Available() != nil:
+		return "use a release build, or build with CGO_ENABLED=1 and a C compiler, " + remote
+	}
+	return "see the error above, " + remote
 }
 
 // indexChecks inspects the index file without loading it: on-disk format,

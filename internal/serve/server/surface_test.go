@@ -206,7 +206,7 @@ func TestGRPC_IndexBatchAndDeleteBatch(t *testing.T) {
 		t.Fatalf("DeleteBatch with empty id: code = %v", codeOf(err))
 	}
 	del, err := s.DeleteBatch(ctx, &zenithproto.DeleteBatchRequest{Ids: []string{"a", "b", "never-existed"}})
-	if err != nil || del.GetDeleted() != 3 {
+	if err != nil || del.GetDeleted() != 2 {
 		t.Fatalf("DeleteBatch: %v %v", del, err)
 	}
 	for _, id := range []string{"a", "b"} {

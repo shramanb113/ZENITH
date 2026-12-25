@@ -450,14 +450,14 @@ func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
 	case maxDocs == 0:
 		maxDocs = m.cfg.DefaultMaxDocs
 	case maxDocs < 1 || maxDocs > 10_000_000:
-		return Info{}, "", fmt.Errorf("collections: invalid option: max_docs must be 1..10000000")
+		return Info{}, "", fmt.Errorf("%w: max_docs must be 1..10000000", zenith.ErrInvalidOption)
 	}
 	maxBody := o.MaxBodyBytes
 	switch {
 	case maxBody == 0:
 		maxBody = m.cfg.DefaultMaxBody
 	case maxBody < 1024 || maxBody > 64<<20:
-		return Info{}, "", fmt.Errorf("collections: invalid option: max_body_bytes must be 1024..%d", 64<<20)
+		return Info{}, "", fmt.Errorf("%w: max_body_bytes must be 1024..%d", zenith.ErrInvalidOption, 64<<20)
 	}
 
 	m.mu.Lock()
@@ -893,6 +893,17 @@ func (m *Manager) GetDocAttrs(ctx context.Context, id, docID string) (zenith.Att
 func (m *Manager) Search(ctx context.Context, id, query string, opts ...zenith.SearchOption) ([]zenith.Result, error) {
 	res, _, err := m.SearchWithFacets(ctx, id, query, nil, 0, opts...)
 	return res, err
+}
+
+// Semantic reports whether collection id is searched by meaning as well as by
+// keywords.
+func (m *Manager) Semantic(ctx context.Context, id string) (bool, error) {
+	var semantic bool
+	err := m.With(ctx, id, func(db *zenith.DB) error {
+		semantic = db.Semantic()
+		return nil
+	})
+	return semantic, err
 }
 
 // Retrieve runs zenith.DB.Retrieve against collection id: diversified,

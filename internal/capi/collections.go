@@ -26,6 +26,8 @@ type collectionArgs struct {
 	Embedder   string `json:"embedder"` // "" (bundled model), "ollama" or "keyword"
 	// APIEmbedder selects an OpenAI-compatible API instead; not with Embedder.
 	APIEmbedder *apiOpts `json:"api_embedder"`
+	// RequireSemantic fails instead of searching by keywords only.
+	RequireSemantic bool `json:"require_semantic"`
 
 	// index, remove
 	Path      string               `json:"path"`
@@ -55,14 +57,19 @@ type collectionDocument struct {
 	Metadata zenith.Attrs `json:"metadata"`
 }
 
+// openCollection is one collection's state. Each has its own locks, so that a
+// long index call does not hold up work on another collection.
 type openCollection struct {
+	life  sync.RWMutex // held for reading while db is in use, for writing to open or close it
+	write sync.Mutex   // one index or remove at a time
 	db    *zenith.DB
 	model string // what the collection was opened with (collectionArgs.model)
+	dead  bool   // dropped from collections; look the path up again
 }
 
 var (
-	collectionsMu sync.Mutex
-	collections   = map[string]openCollection{} // by file path
+	collectionsMu sync.Mutex                     // guards the map only
+	collections   = map[string]*openCollection{} // by file path
 
 	collectionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
@@ -91,89 +98,181 @@ func callCollection(ctx context.Context, method, optsJSON string) (any, error) {
 			}
 		}
 	}
-	// Held for the whole call: a collection is not closed under a user of it.
-	collectionsMu.Lock()
-	defer collectionsMu.Unlock()
-	db, err := a.open(method == "collection_index")
+	c, path, created, err := a.acquire(method == "collection_index")
 	if err != nil {
 		return nil, err
 	}
-	switch method {
-	case "collection_index":
-		return a.index(ctx, db)
-	case "collection_search":
-		return a.search(db)
-	case "collection_read":
-		return a.read(db)
+	out, err := a.run(ctx, method, c)
+	c.life.RUnlock()
+	if err != nil && created {
+		dropEmpty(path, c)
 	}
-	return a.remove(db)
+	return out, err
+}
+
+// run does the call on an acquired collection.
+func (a *collectionArgs) run(ctx context.Context, method string, c *openCollection) (any, error) {
+	switch method {
+	case "collection_search":
+		return a.search(c.db)
+	case "collection_read":
+		return a.read(c.db)
+	}
+	c.write.Lock()
+	defer c.write.Unlock()
+	if method == "collection_index" {
+		return a.index(ctx, c.db)
+	}
+	return a.remove(c.db)
+}
+
+// dropEmpty removes a collection that a failed index call created and left empty.
+func dropEmpty(path string, c *openCollection) {
+	collectionsMu.Lock()
+	defer collectionsMu.Unlock()
+	c.life.Lock()
+	defer c.life.Unlock()
+	if c.dead || c.db == nil || c.db.Count() > 0 {
+		return
+	}
+	c.dead = true
+	delete(collections, path)
+	if c.db.Close() != nil {
+		return
+	}
+	files, _ := filepath.Glob(path + "*")
+	for _, f := range files {
+		_ = os.Remove(f)
+	}
 }
 
 // model names the choice of model, to tell when an open collection has to be
 // reopened. The API key is not part of it.
 func (a *collectionArgs) model() string {
-	b, _ := json.Marshal([]any{a.Embedder, a.APIEmbedder}) // strings and bools only
+	b, _ := json.Marshal([]any{a.Embedder, a.APIEmbedder, a.RequireSemantic}) // strings and bools only
 	return string(b)
 }
 
-// open returns the collection's database; only indexing creates one.
-func (a *collectionArgs) open(create bool) (*zenith.DB, error) {
+// acquire returns the collection with life held for reading, opening it first if
+// need be; only indexing creates one. created reports that this call did.
+func (a *collectionArgs) acquire(create bool) (c *openCollection, path string, created bool, err error) {
+	path, opts, err := a.settings()
+	if err != nil {
+		return nil, "", false, err
+	}
+	model := a.model()
+	for {
+		collectionsMu.Lock()
+		c = collections[path]
+		if c == nil {
+			c = &openCollection{}
+			collections[path] = c
+		}
+		collectionsMu.Unlock()
+
+		c.life.RLock()
+		if !c.dead && c.db != nil && c.model == model {
+			return c, path, created, nil
+		}
+		c.life.RUnlock()
+
+		made, err := a.openInto(c, path, model, opts, create)
+		if err != nil {
+			return nil, "", false, err
+		}
+		created = created || made
+	}
+}
+
+// openInto opens c's database, reopening it when the model choice changed.
+func (a *collectionArgs) openInto(c *openCollection, path, model string, opts []zenith.Option, create bool) (created bool, err error) {
+	c.life.Lock()
+	defer c.life.Unlock()
+	if c.dead || (c.db != nil && c.model == model) {
+		return false, nil
+	}
+	if c.db != nil {
+		db := c.db
+		c.db = nil
+		if err := db.Close(); err != nil {
+			return false, err
+		}
+	}
+	if !indexExists(path) {
+		if !create {
+			return false, fmt.Errorf("%w: collection %q (index something into it first)", errNotFound, a.Collection)
+		}
+		if other := sameNameOtherCase(path); other != "" {
+			return false, badArg("collection %q: %q already exists, and names may not differ only in case", a.Collection, other)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return false, fmt.Errorf("zenith: %w", err)
+		}
+		created = true
+	}
+	db, err := zenith.Open(path, opts...)
+	if err != nil {
+		return false, err
+	}
+	c.db, c.model = db, model
+	return created, nil
+}
+
+// sameNameOtherCase returns the name of a collection beside path whose name
+// differs only in case: on Windows and macOS both would be the same file.
+func sameNameOtherCase(path string) string {
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	base := filepath.Base(path)
+	for _, e := range entries {
+		for _, suffix := range []string{"", ".wal"} {
+			n := e.Name()
+			if n != base+suffix && strings.EqualFold(n, base+suffix) {
+				return strings.TrimSuffix(strings.TrimSuffix(n, ".wal"), ".zdb")
+			}
+		}
+	}
+	return ""
+}
+
+// settings checks the arguments that choose a collection, and returns its file
+// and how to open it.
+func (a *collectionArgs) settings() (string, []zenith.Option, error) {
 	if !collectionName.MatchString(a.Collection) {
-		return nil, badArg("collection %q: use letters, digits, dot, dash and underscore, at most 64", a.Collection)
+		return "", nil, badArg("collection %q: use letters, digits, dot, dash and underscore, at most 64", a.Collection)
 	}
 	var opts []zenith.Option
 	if a.Embedder != "" && a.APIEmbedder != nil {
-		return nil, badArg("give either embedder or api_embedder, not both")
+		return "", nil, badArg("give either embedder or api_embedder, not both")
 	}
 	switch a.Embedder {
 	case "":
 		var err error
 		if opts, err = remoteOptions(nil, a.APIEmbedder); err != nil {
-			return nil, err
+			return "", nil, err
 		}
 	case "ollama":
 		opts = append(opts, zenith.WithOllama("", "nomic-embed-text"))
 	case "keyword":
 		opts = append(opts, zenith.WithBM25Only())
 	default:
-		return nil, badArg("embedder %q: use \"ollama\", \"keyword\" or leave it out for the bundled model", a.Embedder)
+		return "", nil, badArg("embedder %q: use \"ollama\", \"keyword\" or leave it out for the bundled model", a.Embedder)
+	}
+	if a.RequireSemantic {
+		opts = append(opts, zenith.WithRequireSemantic())
 	}
 	dir := a.Dir
 	if dir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return nil, fmt.Errorf("zenith: %w", err)
+			return "", nil, fmt.Errorf("zenith: %w", err)
 		}
 		dir = filepath.Join(home, ".zenith", "sdk")
 	}
 	path, err := filepath.Abs(filepath.Join(dir, a.Collection+".zdb"))
 	if err != nil {
-		return nil, fmt.Errorf("zenith: %w", err)
+		return "", nil, fmt.Errorf("zenith: %w", err)
 	}
-	model := a.model()
-	if c, ok := collections[path]; ok {
-		if c.model == model {
-			return c.db, nil
-		}
-		delete(collections, path)
-		if err := c.db.Close(); err != nil {
-			return nil, err
-		}
-	}
-	if !indexExists(path) {
-		if !create {
-			return nil, fmt.Errorf("%w: collection %q (index something into it first)", errNotFound, a.Collection)
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return nil, fmt.Errorf("zenith: %w", err)
-		}
-	}
-	db, err := zenith.Open(path, opts...)
-	if err != nil {
-		return nil, err
-	}
-	collections[path] = openCollection{db, model}
-	return db, nil
+	return path, opts, nil
 }
 
 // indexExists reports whether there is an index at path. The index file itself is
@@ -193,14 +292,20 @@ func closeCollections() error {
 	defer collectionsMu.Unlock()
 	var errs []error
 	for path, c := range collections {
-		errs = append(errs, c.db.Close())
+		c.life.Lock()
+		if c.db != nil {
+			errs = append(errs, c.db.Close())
+			c.db = nil
+		}
+		c.dead = true
+		c.life.Unlock()
 		delete(collections, path)
 	}
 	return errors.Join(errs...)
 }
 
 func (a *collectionArgs) index(ctx context.Context, db *zenith.DB) (any, error) {
-	out := map[string]any{"added": 0, "updated": 0, "unchanged": 0, "removed": 0, "failed": []string{}}
+	out := map[string]any{"added": 0, "updated": 0, "unchanged": 0, "removed": 0, "failed": []string{}, "semantic": db.Semantic()}
 	if a.Documents != nil {
 		if len(a.Documents) == 0 {
 			return out, nil
@@ -284,6 +389,9 @@ func (a *collectionArgs) search(db *zenith.DB) (any, error) {
 	if a.Mode != "" && a.Mode != "hybrid" {
 		return nil, badArg("mode %q: only \"hybrid\"; for keyword search only, configure the embedder as \"keyword\"", a.Mode)
 	}
+	if a.MinRelevance > 1 {
+		return nil, badArg("min_relevance must be at most 1")
+	}
 	if a.TopK < 0 || a.ContextBudget < 0 {
 		return nil, badArg("top_k and context_budget must not be negative")
 	}
@@ -309,11 +417,18 @@ func (a *collectionArgs) search(db *zenith.DB) (any, error) {
 		sources[i] = sourceOf(c)
 		sources[i]["text"] = c.Text
 	}
-	return map[string]any{"context": pc.Text, "sources": sources, "tokens": pc.Tokens, "truncated": pc.Truncated}, nil
+	return map[string]any{"context": pc.Text, "sources": sources, "tokens": pc.Tokens, "truncated": pc.Truncated, "semantic": db.Semantic()}, nil
 }
 
 func (a *collectionArgs) read(db *zenith.DB) (any, error) {
-	span, found, err := db.ReadRange(a.ID, zenith.ReadOptions{StartLine: a.StartLine, EndLine: a.EndLine, Page: a.Page, MaxTokens: a.MaxTokens})
+	ro := zenith.ReadOptions{StartLine: a.StartLine, EndLine: a.EndLine, Page: a.Page, MaxTokens: a.MaxTokens}
+	span, found, err := db.ReadRange(a.ID, ro)
+	// A file indexed by a relative path is stored under its absolute one.
+	if err == nil && !found && !filepath.IsAbs(a.ID) {
+		if abs, aerr := filepath.Abs(a.ID); aerr == nil {
+			span, found, err = db.ReadRange(abs, ro)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

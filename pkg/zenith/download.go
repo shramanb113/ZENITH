@@ -25,11 +25,11 @@ func DownloadModel(w io.Writer) error {
 	}
 	spec, err := modelspec.Lookup(modelspec.DefaultID)
 	if err != nil {
-		return fmt.Errorf("zenith: %w", err)
+		return prefixed(err)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("zenith: %w", err)
+		return prefixed(err)
 	}
 	model, lib := assetfetch.ModelPath(home, spec.ID), assetfetch.LibPath(home)
 	if fileExists(model) && fileExists(lib) {
@@ -39,7 +39,7 @@ func DownloadModel(w io.Writer) error {
 		w = io.Discard
 	}
 	if err := assetfetch.Fetch(w, spec, model, lib); err != nil {
-		return fmt.Errorf("zenith: %w", err)
+		return prefixed(err)
 	}
 	return nil
 }

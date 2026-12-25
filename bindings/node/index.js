@@ -263,7 +263,12 @@ const API_NAMES = ['url', 'model', 'queryPrefix', 'documentPrefix', 'allowInsecu
  * { dir, embedder: 'ollama' | 'keyword' } or { dir, apiEmbedder: { model, url } }.
  */
 function configure(o = {}) {
-  const next = options('configure', o, ['dir', 'embedder', 'apiEmbedder']);
+  const next = options('configure', o, ['dir', 'embedder', 'apiEmbedder', 'requireSemantic']);
+  if (next.requireSemantic !== undefined) {
+    if (typeof next.requireSemantic !== 'boolean') throw new InvalidArgumentError('requireSemantic must be a boolean');
+    next.require_semantic = next.requireSemantic;
+    delete next.requireSemantic;
+  }
   if (next.dir !== undefined) next.dir = path.resolve(text('dir', next.dir));
   if (next.apiEmbedder !== undefined) {
     if (next.embedder !== undefined) throw new InvalidArgumentError('configure(): give either embedder or apiEmbedder, not both');
@@ -369,3 +374,6 @@ module.exports.IndexFullError = errors.IndexFullError;
 module.exports.EmbeddingError = errors.EmbeddingError;
 module.exports.LibraryError = errors.LibraryError;
 module.exports.CancelledError = errors.CancelledError;
+module.exports.CorruptIndexError = errors.CorruptIndexError;
+module.exports.UnreadableFileError = errors.UnreadableFileError;
+module.exports.ReadOnlyError = errors.ReadOnlyError;

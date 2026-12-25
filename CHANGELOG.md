@@ -9,6 +9,45 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 - Fix (`@zenith-search/langchain` 0.2.3): `zenithTool()` now type-checks when passed to `ToolNode`,
   `createReactAgent` or `createAgent`; a retriever without a collection is refused when it is made.
 
+### Behaviour changes
+
+- `zenith compact` and `migrate` (and `zenith.Compact`) refuse an index that is open for writing.
+  They and `doctor` also take the file as an argument.
+- Commands that take no arguments now reject them.
+- `status`, `ls`, `prune`, `rm`, `suggest` and `txn remove` fail on a missing index instead of creating one.
+- `--embedder local` fails when the model cannot load instead of searching by keywords only.
+- An index built without a model opens keyword-only, with a warning, where a model is now available.
+  `WithRequireSemantic` refuses it.
+- With `WithRequireSemantic` and your own embedder, a failed embedding is an error matching
+  `ErrEmbedding`; the document is not stored without a vector.
+- `Retrieve` scores relevance with a negative `MinRelevance` too, and rejects NaN.
+- Opening a directory as an index is `ErrInvalidOption`.
+- Node and Python: new error classes for damaged, unreadable and read-only, a `semantic` flag on
+  collection results, `require_semantic`, one slow call no longer blocks other collections, names
+  differing only in case are refused, a failed first `index` leaves no files, and
+  `min_relevance` above 1 is rejected.
+- HTTP: errors are JSON everywhere, including unknown routes (404), wrong methods (405) and refused
+  requests (403). Rejected with 400 instead of accepted: data after the JSON body, negative or
+  too-large `limit`, `min_semantic` outside -1..1, negative `max_tokens`, `min_relevance` above 1,
+  `query` together with `queries`, Chroma `embeddings` of the wrong length. A damaged collection is
+  500 `corrupt`; a disk error creating one is no longer 400. Collection results carry `semantic`.
+- HTTP: `--metrics-addr` off loopback asks for the key, and a port already in use stops the start.
+- gRPC: negative `limit` or `offset`, and part ids in `DeleteBatch`, are `INVALID_ARGUMENT`;
+  `DeleteBatch` counts only documents that existed; a failing embedding server is `UNAVAILABLE`;
+  `IndexPDF` answers `NOT_FOUND` or `PERMISSION_DENIED` without server paths.
+- MCP: unknown arguments are rejected by every tool, a failed write leaves no empty collection, and
+  keyword-only results say so.
+
+### Fixes and additions
+
+- Relevance with an embedding model that treats queries and documents differently (Ollama's
+  `nomic-embed-text`, API models with prefixes) is now calibrated on query against document. Right
+  answers no longer score near 0 or get dropped by `Retrieve`.
+- `zenith recover` opens a damaged index from its write-ahead log.
+- `zenith serve` finishes requests in progress before closing on shutdown, and large uploads are no
+  longer cut off by the server's write timeout.
+- Embedding API errors include the provider's own message (never the key or your text).
+
 ## 0.2.2
 
 - Chroma: the Python client now connects (it did not in 0.2.1), and `update` works.

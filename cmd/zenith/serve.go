@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -155,6 +157,7 @@ moment of a kill are still lost, same as any other crash-safe system.`,
 		metrics.RegisterIndexDocuments(func() float64 { return float64(db.Count()) })
 		metricsSrv, err := startMetrics(serveFlags.metricsAddr, serveFlags.key, serveFlags.allowUnauthed)
 		if err != nil {
+			teardown()
 			return err
 		}
 
@@ -260,15 +263,39 @@ func startMetrics(addr, key string, allowUnauthed bool) (*http.Server, error) {
 		return nil, fmt.Errorf("metrics-addr: %w", err)
 	}
 	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", metrics.Handler())
-	hs := &http.Server{Addr: addr, Handler: mux}
+	handler := metrics.Handler()
+	// Labels carry collection ids: off this machine, ask for the key.
+	if key != "" && !loopbackAddr(addr) {
+		handler = requireKey(key, handler)
+	}
+	mux.Handle("GET /metrics", handler)
+	lis, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("metrics-addr: %w", err)
+	}
+	hs := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
-		if err := hs.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := hs.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("metrics server error", "error", err)
 		}
 	}()
 	slog.Info("metrics ready", "addr", addr)
 	return hs, nil
+}
+
+// requireKey wants the shared key as X-Zenith-Key or as a bearer token.
+func requireKey(key string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := r.Header.Get("X-Zenith-Key")
+		if got == "" {
+			got = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		}
+		if subtle.ConstantTimeCompare([]byte(got), []byte(key)) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // runHTTP serves the HTTP/JSON API: ephemeral per-request namespaces (/v1/ns/*, in-memory, for
@@ -355,7 +382,13 @@ func runHTTP(addr string) error {
 	if mgr != nil {
 		go mgr.Run(ctx, time.Minute)
 	}
+	drained := make(chan struct{})
+	lis, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", addr, err)
+	}
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
 		// 30s: long enough for hs.Shutdown to drain an in-flight collection
 		// upsert before CloseAll below checkpoints every open collection.
@@ -368,9 +401,11 @@ func runHTTP(addr string) error {
 	}()
 	printHeader("serve", addr)
 	fmt.Printf("  %s  HTTP sidecar on %s (model %s, key %v)\n", green("✓"), bold(addr), model, serveFlags.key != "")
-	if err := hs.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := hs.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	// Serve returns as soon as Shutdown starts; wait for it to finish.
+	<-drained
 	srv.Close()
 	if mgr != nil {
 		if err := mgr.CloseAll(); err != nil {
@@ -396,7 +431,7 @@ func sidecarEmbedder(kind, model string) (zenith.Embedder, string, error) {
 	case "", "auto", "local":
 		le, err := localembedder.NewByID(model, modelsDir())
 		if err != nil {
-			if model != "" {
+			if model != "" || kind == "local" {
 				return nil, "", err
 			}
 			slog.Warn("ONNX embedder unavailable; sidecar runs BM25 + fuzzy only", "error", err)

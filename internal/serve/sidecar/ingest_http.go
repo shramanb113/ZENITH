@@ -70,6 +70,11 @@ func (s *Server) ingestCollection(w http.ResponseWriter, r *http.Request) {
 	defer file.Close()
 
 	ext := strings.ToLower(filepath.Ext(header.Filename))
+	// Checked before the name, which the client chose, goes near a path.
+	if ext != ".pdf" && !files.IsImageExt(ext) {
+		writeColErr(w, http.StatusBadRequest, "invalid_request", "unsupported file type: "+ext)
+		return
+	}
 	tmp, err := os.CreateTemp("", "zenith-ingest-*"+ext)
 	if err != nil {
 		writeColErr(w, http.StatusInternalServerError, "internal", "could not stage upload")
@@ -87,10 +92,6 @@ func (s *Server) ingestCollection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if ext != ".pdf" && !files.IsImageExt(ext) {
-		writeColErr(w, http.StatusBadRequest, "invalid_request", "unsupported file type: "+ext)
-		return
-	}
 	start := time.Now()
 	res, err := s.cfg.Collections.AddFile(r.Context(), id, tmpPath,
 		zenith.FileID(docID), zenith.FileSource(header.Filename), zenith.FileAttrs(attrs),

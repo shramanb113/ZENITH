@@ -40,6 +40,14 @@ var searchFlags struct {
 
 // indexExists reports whether anything was ever written at path: the index, or
 // the log of one not yet saved, or an old journal still to be imported.
+// requireIndex refuses to report on, or create, an index that is not there.
+func requireIndex() error {
+	if indexExists(cliFlags.dbPath) {
+		return nil
+	}
+	return fmt.Errorf("no index at %s: run \"zenith index <folder>\" first, or point --db at your index", cliFlags.dbPath)
+}
+
 func indexExists(path string) bool {
 	for _, p := range []string{path, path + ".wal", effectiveStorageDir()} {
 		if _, err := os.Stat(p); err == nil {
@@ -103,8 +111,18 @@ With --facets and no query, it counts over every document in the index.`,
 			return err
 		}
 
-		if !indexExists(cliFlags.dbPath) {
-			return fmt.Errorf("no index at %s: run \"zenith index <folder>\" first, or point --db at your index", cliFlags.dbPath)
+		if searchFlags.facetTopK < 0 {
+			return errors.New("--facet-top must not be negative")
+		}
+		if searchFlags.sortDesc && searchFlags.sortField == "" {
+			return errors.New("--desc needs --sort")
+		}
+		if searchFlags.showAll && cmd.Flags().Changed("min-relevance") {
+			return errors.New("give --all or --min-relevance, not both")
+		}
+
+		if err := requireIndex(); err != nil {
+			return err
 		}
 
 		dbOpts := []zenith.Option{zenith.WithReadOnly()}

@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"errors"
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
@@ -478,6 +479,24 @@ func (e *Engine) EmbedTextsStrict(ctx context.Context, texts []string) ([][]floa
 		if len(v) == 0 {
 			return nil, fmt.Errorf("index: embed: %w: got an empty vector", embedding.ErrRemote)
 		}
+	}
+	return vecs, nil
+}
+
+// EmbedQueriesStrict is EmbedQueryStrict for many queries, batched when the
+// embedder can.
+func (e *Engine) EmbedQueriesStrict(ctx context.Context, queries []string) ([][]float32, error) {
+	vecs, err := embedding.EmbedQueries(ctx, e.embedder, queries)
+	if err == nil && len(vecs) != len(queries) {
+		err = fmt.Errorf("%w: got %d vectors for %d queries", embedding.ErrRemote, len(vecs), len(queries))
+	}
+	for _, v := range vecs {
+		if err == nil && len(v) == 0 {
+			err = fmt.Errorf("%w: got an empty vector", embedding.ErrRemote)
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("index: embed: %w", err)
 	}
 	return vecs, nil
 }
@@ -1017,7 +1036,9 @@ func (e *Engine) applyInternal(ctx context.Context, d BatchDoc) error {
 					}
 				}
 			} else {
-				warnOnce("batch-embed-tokens", "Batch embedding failed for tokens", "error", err)
+				if !errors.Is(err, embedding.ErrEmbeddingUnavailable) {
+					warnOnce("batch-embed-tokens", "Batch embedding failed for tokens", "error", err)
+				}
 				for _, t := range chunk {
 					delete(tempWordVectors, t)
 				}

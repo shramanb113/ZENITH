@@ -35,10 +35,14 @@ func codeOf(err error) string {
 		return "closed"
 	case errors.Is(err, errNotFound):
 		return "not_found"
-	case errors.Is(err, errBadArg), errors.Is(err, zenith.ErrInvalidID), errors.Is(err, zenith.ErrIDTooLong),
-		errors.Is(err, zenith.ErrEmptyDocument), errors.Is(err, zenith.ErrInvalidOption), errors.Is(err, zenith.ErrInvalidAttrs),
-		errors.Is(err, zenith.ErrInvalidFilter):
+	case errors.Is(err, errBadArg), zenith.IsInvalidInput(err):
 		return "invalid_argument"
+	case errors.Is(err, zenith.ErrCorrupt):
+		return "corrupt"
+	case errors.Is(err, zenith.ErrUnreadableFile):
+		return "unreadable_file"
+	case errors.Is(err, zenith.ErrReadOnly):
+		return "read_only"
 	case errors.Is(err, zenith.ErrLocked):
 		return "locked"
 	case errors.Is(err, zenith.ErrSemanticUnavailable):

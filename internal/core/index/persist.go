@@ -7,6 +7,7 @@ import (
 	"os"
 	pathutil "path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
@@ -15,9 +16,18 @@ import (
 	"github.com/shramanb113/ZENITH/internal/core/segment"
 )
 
+// KeywordOnly reports whether an index's recorded embedder name means it was
+// written without an embedding model, and so holds no vectors.
+func KeywordOnly(embedder string) bool { return strings.HasPrefix(embedder, "none:") }
+
 // checkEmbedder refuses to combine vectors from a different embedding space.
 func (e *Engine) checkEmbedder(savedName string, savedDims int) error {
 	curName, curDims := e.embedderIdentity()
+	// "none:..." means keyword-only: such a file holds no vectors, so it does
+	// not matter which keyword-only stand-in wrote it.
+	if KeywordOnly(savedName) && KeywordOnly(curName) {
+		return nil
+	}
 	// A remote model does not know its vector size until it has answered, so
 	// only the name is compared, and the model is told the size to insist on.
 	if a, ok := e.embedder.(embedding.DimensionAdopter); ok && curName == savedName && embedding.IsRemote(e.embedder) {
@@ -529,8 +539,15 @@ func (e *Engine) loadOnceLocked(path string) error {
 		}
 		return err
 	}
-	if err := e.checkEmbedder(name, dims); err != nil {
-		return err
+	// An empty keyword-only index has nothing to mix, so any model may take it.
+	docs := 0
+	for _, s := range m.Segments {
+		docs += s.Docs
+	}
+	if !(KeywordOnly(name) && docs == 0) {
+		if err := e.checkEmbedder(name, dims); err != nil {
+			return err
+		}
 	}
 
 	// Open every segment before touching engine state, so a failure leaves the

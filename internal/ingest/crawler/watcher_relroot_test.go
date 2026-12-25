@@ -34,11 +34,11 @@ func TestWatcher_Live_RelativeRoot(t *testing.T) {
 			a := filepath.Join(in, "sub", "a.txt")
 			mkFile(t, filepath.Join(away, "sub", "a.txt"), "alpha")
 			for range 2 {
-				if err := os.Rename(away, in); err != nil {
+				if err := renameFolder(away, in); err != nil {
 					t.Fatal(err)
 				}
 				waitIDs(t, idx, a)
-				if err := os.Rename(in, away); err != nil {
+				if err := renameFolder(in, away); err != nil {
 					t.Fatal(err)
 				}
 				waitIDs(t, idx)
@@ -66,7 +66,7 @@ func TestWatcher_Live_DotRootFoldersStayRenamable(t *testing.T) {
 	waitIDs(t, idx, first, second)
 	time.Sleep(200 * time.Millisecond) // for the Create event of y to be handled
 
-	if err := os.Rename(filepath.Join(root, "x"), filepath.Join(root, "z")); err != nil {
+	if err := renameFolder(filepath.Join(root, "x"), filepath.Join(root, "z")); err != nil {
 		t.Fatalf("renaming a folder beneath the watched root: %v", err)
 	}
 	waitIDs(t, idx, filepath.Join(root, "z", "first.txt"), filepath.Join(root, "z", "y", "second.txt"))

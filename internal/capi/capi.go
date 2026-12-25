@@ -55,6 +55,9 @@ func Open(path, optsJSON string) (int64, error) {
 	if err := decode(optsJSON, &o); err != nil {
 		return 0, err
 	}
+	if o.Limit < 0 {
+		return 0, badArg("limit must not be negative")
+	}
 	var opts []zenith.Option
 	if o.BM25Only {
 		opts = append(opts, zenith.WithBM25Only())
@@ -268,6 +271,9 @@ func Retrieve(h int64, query, optsJSON string) (string, error) {
 	// Retrieve takes its own relevance bar (0 = default, negative = keep all),
 	// so it is not also passed down as a search option.
 	minRel := ro.MinRelevance
+	if minRel > 1 {
+		return "", badArg("min_relevance must be at most 1 (a negative value keeps every passage)")
+	}
 	ro.MinRelevance = 0
 	opts, err := ro.options()
 	if err != nil {

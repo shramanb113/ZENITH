@@ -73,7 +73,7 @@ test('metadata as LangChain splitters write it, and the search controls', async 
   const more = await zenith.search({ collection, query: 'refund window', maxPerSource: -1, minRelevance: -1 });
   assert.ok(more.sources.length > 1, `${more.sources.length} passages`);
   assert.ok(more.sources.every((s) => s.text.includes('refund window')));
-  const none = await zenith.search({ collection, query: 'refund window', minRelevance: 1.1 });
+  const none = await zenith.search({ collection, query: 'refund window', minRelevance: 1 });
   assert.deepStrictEqual(none.sources, []);
   await assert.rejects(zenith.search({ collection, query: 'x', filters: { kind: { $eq: 'a' } } }), /unknown operator "\$eq"/);
 });

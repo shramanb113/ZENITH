@@ -70,9 +70,9 @@ func (s *Server) registerChroma(mux *http.ServeMux) {
 	route(mux, "DELETE /api/v1/collections/{name}", s.chromaGuard(s.chromaDeleteCollection))
 	route(mux, "GET /api/v1/collections/{name}/count", s.chromaGuard(s.chromaCount))
 
-	route(mux, "POST /api/v1/collections/{name}/add", s.chromaGuard(s.chromaAdd))
-	route(mux, "POST /api/v1/collections/{name}/upsert", s.chromaGuard(s.chromaAdd))
-	route(mux, "POST /api/v1/collections/{name}/update", s.chromaGuard(s.chromaUpdate))
+	route(mux, "POST /api/v1/collections/{name}/add", s.chromaGuard(untimed(s.chromaAdd)))
+	route(mux, "POST /api/v1/collections/{name}/upsert", s.chromaGuard(untimed(s.chromaAdd)))
+	route(mux, "POST /api/v1/collections/{name}/update", s.chromaGuard(untimed(s.chromaUpdate)))
 	route(mux, "POST /api/v1/collections/{name}/get", s.chromaGuard(s.chromaGet))
 	route(mux, "POST /api/v1/collections/{name}/query", s.chromaGuard(s.chromaQuery))
 	route(mux, "POST /api/v1/collections/{name}/delete", s.chromaGuard(s.chromaDelete))
@@ -225,6 +225,9 @@ func (s *Server) chromaErr(w http.ResponseWriter, err error) {
 		writeChromaErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, collections.ErrQuota), errors.Is(err, collections.ErrTooManyCollections):
 		writeChromaErr(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, zenith.ErrCorrupt):
+		s.cfg.Log.Error("chroma shim: damaged index", "error", err)
+		writeChromaErr(w, http.StatusInternalServerError, corruptAdvice)
 	case errors.Is(err, zenith.ErrEmbedding):
 		writeChromaErr(w, http.StatusBadGateway, err.Error())
 	case errors.Is(err, collections.ErrShuttingDown), errors.Is(err, zenith.ErrLocked), errors.Is(err, zenith.ErrClosed):
@@ -271,6 +274,11 @@ func (s *Server) chromaAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.Metadatas) > 0 && len(req.Metadatas) != len(req.IDs) {
 		writeChromaErr(w, http.StatusBadRequest, "metadatas must be the same length as ids")
+		return
+	}
+
+	if len(req.Embeddings) > 0 && len(req.Embeddings) != len(req.IDs) {
+		writeChromaErr(w, http.StatusBadRequest, "embeddings must be the same length as ids")
 		return
 	}
 

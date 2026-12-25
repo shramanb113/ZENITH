@@ -4,8 +4,9 @@ package embedding
 // a local or networked Ollama, or an OpenAI-compatible API.
 //
 // Two rules hold for both. A failure is returned, never replaced by another
-// model or by no vector at all. And no error carries the API key, the text
-// being embedded or the response body (providers echo both into their errors).
+// model or by no vector at all. And no error carries the API key or the text
+// being embedded: providers echo both into their errors, so only the message of
+// an error reply is kept, and only when it repeats neither (see reason).
 
 import (
 	"bytes"
@@ -114,6 +115,7 @@ type Remote struct {
 	budget    int
 	client    *http.Client
 	authorize func(*http.Request) // a closure, so printing Remote cannot show the key
+	hide      func(string) string // removes the key from a provider's message
 	dims      atomic.Int32
 	sleep     func(context.Context, time.Duration) error
 }
@@ -241,6 +243,12 @@ func newRemote(provider string, cfg RemoteConfig) (*Remote, error) {
 			// not name.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
+		hide: func(s string) string {
+			if key == "" {
+				return s
+			}
+			return strings.ReplaceAll(s, key, "[key]")
+		},
 		authorize: func(req *http.Request) {
 			if key != "" {
 				req.Header.Set("Authorization", "Bearer "+key)
@@ -306,6 +314,15 @@ func (r *Remote) EmbedQuery(ctx context.Context, text string) ([]float32, error)
 // EmbedBatch embeds documents, in as many requests as their number and size
 // need. It returns every vector or an error.
 func (r *Remote) EmbedBatch(ctx context.Context, texts []string) ([][]float32, error) {
+	return r.embedAll(ctx, r.docPre, texts)
+}
+
+// EmbedQueries is EmbedQuery for many queries, in as few requests.
+func (r *Remote) EmbedQueries(ctx context.Context, texts []string) ([][]float32, error) {
+	return r.embedAll(ctx, r.queryPre, texts)
+}
+
+func (r *Remote) embedAll(ctx context.Context, prefix string, texts []string) ([][]float32, error) {
 	out := make([][]float32, 0, len(texts))
 	var inputs []string
 	tokens := 0
@@ -322,7 +339,7 @@ func (r *Remote) EmbedBatch(ctx context.Context, texts []string) ([][]float32, e
 		return nil
 	}
 	for _, t := range texts {
-		t = r.docPre + t
+		t = prefix + t
 		n := chunk.Estimate(t)
 		if len(inputs) >= r.batch || tokens+n > maxRequestTokens {
 			if err := send(); err != nil {
@@ -382,7 +399,7 @@ func (r *Remote) request(ctx context.Context, inputs []string) ([][]float32, err
 			resp.Body.Close()
 			return vecs, err
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10)) // never reported
+		reply, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		resp.Body.Close()
 
 		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
@@ -394,7 +411,15 @@ func (r *Remote) request(ctx context.Context, inputs []string) ([][]float32, err
 			wait = after
 		}
 		if !retryable || attempt >= maxRetries {
-			return nil, r.errorf("HTTP %d %s%s", resp.StatusCode, http.StatusText(resp.StatusCode), r.statusHint(resp.StatusCode))
+			why := r.reason(reply, inputs)
+			hint := r.statusHint(resp.StatusCode)
+			// The provider's own words beat a guess.
+			if why != "" && resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
+				why, hint = ": "+why, ""
+			} else if why != "" {
+				why = ": " + why
+			}
+			return nil, r.errorf("HTTP %d %s%s%s", resp.StatusCode, http.StatusText(resp.StatusCode), hint, why)
 		}
 		if err := r.sleep(ctx, wait); err != nil {
 			return nil, r.errorf("%w", err)
@@ -416,6 +441,54 @@ func (r *Remote) statusHint(code int) string {
 	}
 	return ""
 }
+
+// reason is the message of a provider's error reply, without the API key; ""
+// when there is none or it repeats any of the text that was sent.
+func (r *Remote) reason(reply []byte, inputs []string) string {
+	var res struct {
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
+		Detail  json.RawMessage `json:"detail"`
+		Title   string          `json:"title"`
+	}
+	if json.Unmarshal(reply, &res) != nil {
+		return ""
+	}
+	var nested struct {
+		Message string `json:"message"`
+	}
+	var msg, detail string
+	if json.Unmarshal(res.Error, &msg) != nil && json.Unmarshal(res.Error, &nested) == nil {
+		msg = nested.Message
+	}
+	_ = json.Unmarshal(res.Detail, &detail)
+	for _, alt := range []string{res.Message, detail, res.Title} {
+		if msg == "" {
+			msg = alt
+		}
+	}
+	msg = r.hide(msg)
+	msg = strings.Join(strings.Fields(msg), " ")
+	if len(msg) > maxReason {
+		msg = strings.ToValidUTF8(msg[:maxReason], "") + "…"
+	}
+	// A quoted run of the input, even a part of it, drops the whole message.
+	const run = 12
+	for _, in := range inputs {
+		in = strings.Join(strings.Fields(in), " ")
+		if len(in) >= 4 && len(in) <= run && strings.Contains(msg, in) {
+			return ""
+		}
+		for i := 0; i+run <= len(msg); i++ {
+			if strings.Contains(in, msg[i:i+run]) {
+				return ""
+			}
+		}
+	}
+	return msg
+}
+
+const maxReason = 200
 
 // decode reads one response holding want vectors, in input order.
 func (r *Remote) decode(body io.Reader, want int) ([][]float32, error) {

@@ -41,7 +41,7 @@ func DefaultPaths() Paths {
 func OpenDB(ctx context.Context, p Paths, opts ...zenith.Option) (*zenith.DB, legacyimport.Result, error) {
 	db, err := zenith.Open(p.DB, opts...)
 	if err != nil {
-		return nil, legacyimport.Result{}, fmt.Errorf("open index %s: %w", p.DB, err)
+		return nil, legacyimport.Result{}, err // the caller names the file
 	}
 	res, err := legacyimport.ImportJournal(ctx, p.LegacyJournal, db)
 	if err != nil {
