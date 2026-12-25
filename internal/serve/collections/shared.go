@@ -1,9 +1,12 @@
 package collections
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
 // entry returns the collection called id. A shared manager also finds one that
@@ -81,4 +84,15 @@ func (m *Manager) rescan() {
 			e.life.Unlock()
 		}
 	}
+}
+
+// WithDir is With for a caller that keeps a file of its own beside collection
+// id's index, in dir. Deleting the collection removes it too.
+func (m *Manager) WithDir(ctx context.Context, id string, fn func(db *zenith.DB, dir string) error) error {
+	e, err := m.acquire(id)
+	if err != nil {
+		return err
+	}
+	defer m.release(e)
+	return fn(e.db, e.dir)
 }

@@ -559,3 +559,14 @@ func (s *BM25Scorer) DocCount() int {
 	n, _ := s.corpus()
 	return n
 }
+
+// Share is the fraction of the corpus's documents that contain term.
+func (s *BM25Scorer) Share(term string) float64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	docs, _ := s.corpus()
+	if docs == 0 {
+		return 0
+	}
+	return float64(s.dfOf(term)) / float64(docs)
+}

@@ -96,6 +96,8 @@ type Server struct {
 	mu  sync.Mutex
 	ns  map[string]*namespace
 	lru *list.List // front = most recently used; values are namespace names
+
+	vectors vectorStore // embeddings Chroma clients sent with their documents
 }
 
 var nsName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)

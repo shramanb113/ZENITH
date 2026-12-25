@@ -602,3 +602,15 @@ path prefix) is deferred: embedded passages are unchanged.
 
 The long-fact set and the book guards for the final configuration are also **pending**. `Search` is
 not changed by the new `Retrieve` defaults.
+
+## Words most passages share
+
+A question that names the product ("Kerberos login ZENITH configuration") was judged relevant (0.99) against
+ZENITH's own manual, which says nothing about Kerberos. In an index of 50 passages or more, relevance now
+ignores the question's words found in 70% or more of passages. Ranking is unchanged.
+
+Measured on `reference/` and the README (95 passages), best relevance over ten unanswerable questions naming
+the product went from 0.94-1.00 to 0.06-0.38, with one still at 0.79 ("how does ZENITH shard an index across a
+cluster"); fourteen answerable ones stayed at 0.91 or higher. The relevance gate's scores did not change. The
+name was in 84% of passages there, ordinary subject words ("index", "search") in up to 64%. A name in fewer
+than 70% of passages is still counted.
