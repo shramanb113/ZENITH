@@ -19,6 +19,9 @@ from typing import Any, Dict, Iterable, List, Optional
 from . import _native
 from .errors import (
     CancelledError,
+    CorruptIndexError,
+    ReadOnlyError,
+    UnreadableFileError,
     ClosedError,
     EmbedderMismatchError,
     EmbeddingError,
@@ -42,6 +45,7 @@ __all__ = [
     "ZenithError", "InvalidArgumentError", "NotFoundError", "ClosedError", "LockedError",
     "SemanticUnavailableError", "EmbedderMismatchError", "IncompatibleVersionError",
     "IndexFullError", "EmbeddingError", "LibraryError", "CancelledError", "ForkError",
+    "CorruptIndexError", "UnreadableFileError", "ReadOnlyError",
 ]
 
 
@@ -353,15 +357,20 @@ _config: Dict[str, Any] = {}
 
 
 def configure(dir: Any = None, embedder: Optional[str] = None,  # noqa: A002
-              api_embedder: Optional[dict] = None) -> None:
+              api_embedder: Optional[dict] = None, require_semantic: bool = False) -> None:
     """Where collections live (default ``~/.zenith/sdk``) and which model reads
     them: ``"ollama"``, ``"keyword"`` or, left out, the bundled one.
 
     ``api_embedder={"model": ..., "url": ...}`` uses an OpenAI-compatible API
     instead; the key is read from ``ZENITH_EMBED_API_KEY``, and the text of
     every document and query is sent to the provider.
+
+    With ``require_semantic=True`` a call fails instead of searching by keywords
+    only when no model is available.
     """
     config: Dict[str, Any] = {}
+    if require_semantic:
+        config["require_semantic"] = True
     if dir is not None:
         config["dir"] = os.path.abspath(os.path.expanduser(os.fspath(dir)))
     if embedder is not None:
@@ -421,8 +430,9 @@ def search(*, collection: str, query: str, mode: Optional[str] = None, top_k: Op
     for name, value in (("top_k", top_k), ("context_budget", context_budget)):
         if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
             raise InvalidArgumentError(f"{name} must be a positive integer")
-    if min_relevance is not None and (not isinstance(min_relevance, (int, float)) or not math.isfinite(min_relevance)):
-        raise InvalidArgumentError("min_relevance must be a number")
+    if min_relevance is not None and (not isinstance(min_relevance, (int, float)) or not math.isfinite(min_relevance)
+                                      or min_relevance > 1):
+        raise InvalidArgumentError("min_relevance must be a number up to 1")
     if max_per_source is not None and (not isinstance(max_per_source, int) or isinstance(max_per_source, bool)):
         raise InvalidArgumentError("max_per_source must be an integer")
     return _collection("collection_search", collection, query=_text("query", query), mode=mode,

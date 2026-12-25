@@ -65,6 +65,24 @@ class EmbeddingError(ZenithError):
     code = "embedding"
 
 
+class CorruptIndexError(ZenithError):
+    """The index files are damaged and could not be opened."""
+
+    code = "corrupt"
+
+
+class UnreadableFileError(ZenithError):
+    """The file is corrupt, encrypted or not what its name says."""
+
+    code = "unreadable_file"
+
+
+class ReadOnlyError(ZenithError):
+    """The database is open read-only."""
+
+    code = "read_only"
+
+
 class CancelledError(ZenithError):
     """The call was stopped by its cancel_event before anything more was stored."""
 
@@ -91,5 +109,6 @@ BY_CODE = {
     for c in (
         InvalidArgumentError, NotFoundError, ClosedError, LockedError, SemanticUnavailableError,
         EmbedderMismatchError, IncompatibleVersionError, IndexFullError, EmbeddingError, CancelledError,
+        CorruptIndexError, UnreadableFileError, ReadOnlyError,
     )
 }

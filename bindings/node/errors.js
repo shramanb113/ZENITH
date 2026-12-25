@@ -6,6 +6,7 @@ class ZenithError extends Error {
     this.name = this.constructor.name;
   }
 }
+ZenithError.prototype.code = 'internal';
 const make = (name, code) => {
   const C = { [name]: class extends ZenithError {} }[name];
   C.prototype.code = code;
@@ -24,7 +25,14 @@ const EmbeddingError = make('EmbeddingError', 'embedding');
 const LibraryError = make('LibraryError', 'library');
 const CancelledError = make('CancelledError', 'cancelled');
 
+const CorruptIndexError = make('CorruptIndexError', 'corrupt');
+const UnreadableFileError = make('UnreadableFileError', 'unreadable_file');
+const ReadOnlyError = make('ReadOnlyError', 'read_only');
+
 const BY_CODE = {
+  corrupt: CorruptIndexError,
+  unreadable_file: UnreadableFileError,
+  read_only: ReadOnlyError,
   invalid_argument: InvalidArgumentError,
   not_found: NotFoundError,
   closed: ClosedError,
@@ -40,5 +48,5 @@ const BY_CODE = {
 module.exports = {
   ZenithError, InvalidArgumentError, NotFoundError, ClosedError, LockedError,
   SemanticUnavailableError, EmbedderMismatchError, IncompatibleVersionError, IndexFullError,
-  EmbeddingError, LibraryError, CancelledError, BY_CODE,
+  EmbeddingError, LibraryError, CancelledError, CorruptIndexError, UnreadableFileError, ReadOnlyError, BY_CODE,
 };

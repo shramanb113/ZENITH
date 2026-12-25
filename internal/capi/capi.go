@@ -55,6 +55,9 @@ func Open(path, optsJSON string) (int64, error) {
 	if err := decode(optsJSON, &o); err != nil {
 		return 0, err
 	}
+	if o.Limit < 0 {
+		return 0, badArg("limit must not be negative")
+	}
 	var opts []zenith.Option
 	if o.BM25Only {
 		opts = append(opts, zenith.WithBM25Only())
