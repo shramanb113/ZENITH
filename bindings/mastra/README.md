@@ -17,17 +17,25 @@ import { Agent } from '@mastra/core/agent';
 import zenith from 'zenith-search';
 import { zenithSearchTool } from '@zenith-search/mastra';
 
-await zenith.index({ collection: 'docs', path: './handbook' }); // a folder, a file, or { documents: [...] }
+await zenith.index({
+  collection: 'docs',
+  documents: [ // or path: './handbook', a folder or a file
+    { id: 'refunds', text: 'Refunds are accepted for thirty days.' },
+    { id: 'shipping', text: 'Orders ship within two working days.' },
+  ],
+});
 
 const support = new Agent({
   id: 'support',
   name: 'support',
   instructions: 'Answer from the documents and name your source.',
-  model, // any model Mastra accepts
+  model: 'openai/gpt-4o-mini', // reads OPENAI_API_KEY; any model Mastra accepts
   tools: { search_documents: zenithSearchTool({ collection: 'docs' }) },
 });
 
 const { text } = await support.generate('How long do customers have to ask for a refund?');
+console.log(text);
+await zenith.close();
 ```
 
 The model gets up to `k` passages, each as `{ source, relevance, text }`. `relevance` (0 to 1) says how
@@ -45,3 +53,6 @@ likely the passage answers the query; when every result is low, the answer is pr
 | `contextBudget` | most tokens over all passages | room for `k` |
 | `description` | what the model is told the tool does | a general one |
 | `id` | the tool id | `search_documents` |
+
+An option the tool does not have, or a `k` below 1, throws when the tool is made. A collection with nothing
+indexed yet gives no passages. Needs Node 22.13 or newer.

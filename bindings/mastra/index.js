@@ -6,8 +6,12 @@ import zenith from 'zenith-search';
  * A ZENITH collection as a Mastra tool: the model passes a query and
  * gets the best passages back, each with its source and relevance.
  */
-export function zenithSearchTool({ collection, k = 4, filters, minRelevance, maxPerSource, contextBudget, description, id = 'search_documents' } = {}) {
+export function zenithSearchTool({ collection, k = 4, filters, minRelevance, maxPerSource, contextBudget, description, id = 'search_documents', ...unknown } = {}) {
   if (!collection) throw new Error('@zenith-search/mastra: collection is required');
+  // A misspelt option (topK for k) would otherwise be ignored without a word.
+  const [extra] = Object.keys(unknown);
+  if (extra !== undefined) throw new Error(`@zenith-search/mastra: unknown option "${extra}"`);
+  if (!Number.isInteger(k) || k < 1) throw new Error('@zenith-search/mastra: k must be a positive integer');
   return createTool({
     id,
     description: description ?? 'Search the indexed documents. Low relevance on every result means the answer is probably not there.',

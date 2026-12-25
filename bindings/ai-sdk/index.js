@@ -5,8 +5,12 @@ import zenith from 'zenith-search';
  * A ZENITH collection as a Vercel AI SDK tool: the model passes a query and
  * gets the best passages back, each with its source and relevance.
  */
-export function zenithSearchTool({ collection, k = 4, filters, minRelevance, maxPerSource, contextBudget, description } = {}) {
+export function zenithSearchTool({ collection, k = 4, filters, minRelevance, maxPerSource, contextBudget, description, ...unknown } = {}) {
   if (!collection) throw new Error('@zenith-search/ai-sdk: collection is required');
+  // A misspelt option (topK for k) would otherwise be ignored without a word.
+  const [extra] = Object.keys(unknown);
+  if (extra !== undefined) throw new Error(`@zenith-search/ai-sdk: unknown option "${extra}"`);
+  if (!Number.isInteger(k) || k < 1) throw new Error('@zenith-search/ai-sdk: k must be a positive integer');
   return tool({
     description: description ?? 'Search the indexed documents. Low relevance on every result means the answer is probably not there.',
     inputSchema: jsonSchema({

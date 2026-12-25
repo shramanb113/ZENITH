@@ -12,13 +12,17 @@
     }
   },
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.13"
   },
   "files": [
     "index.js",
     "index.d.ts",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "keywords": [
     "mastra",
@@ -35,15 +39,15 @@
   "peerDependencies": {
     "@mastra/core": ">=1 <2",
     "zod": ">=3.25 <5",
-    "zenith-search": ">=0.2.1"
+    "zenith-search": ">=0.2.2"
   },
   "devDependencies": {
-    "@mastra/core": "^1",
-    "zod": "^4.0.0",
+    "@mastra/core": "^1.91.0",
+    "zod": "^4.6.7",
     "zenith-search": "file:../node",
-    "ai": "^7.0.0"
+    "ai": "^7.1.20"
   },
   "scripts": {
-    "test": "node --test test/tool.test.js"
+    "test": "node --test test/tool.test.js test/package.test.js"
   }
 }

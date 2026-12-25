@@ -6,6 +6,8 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 
 - New: `@zenith-search/ai-sdk` and `@zenith-search/mastra`, search tools for Vercel AI SDK and Mastra agents.
 - Docs: a guide to using Ollama or your own API key (`reference/EMBEDDERS.md`) and a `.env.example`.
+- Fix (`@zenith-search/langchain` 0.2.3): `zenithTool()` now type-checks when passed to `ToolNode`,
+  `createReactAgent` or `createAgent`; a retriever without a collection is refused when it is made.
 
 ## 0.2.2
 

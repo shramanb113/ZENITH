@@ -25,8 +25,9 @@ const idOf = (d) => d.id ?? `lc-${createHash('sha256').update(JSON.stringify([d.
 class ZenithRetriever extends BaseRetriever {
   static lc_name() { return 'ZenithRetriever'; }
 
-  constructor({ collection, k = 4, filters, minRelevance, maxPerSource, contextBudget, ...rest }) {
+  constructor({ collection, k = 4, filters, minRelevance, maxPerSource, contextBudget, ...rest } = {}) {
     super(rest);
+    if (!collection) throw new Error('@zenith-search/langchain: collection is required');
     this.lc_namespace = ['zenith', 'retrievers'];
     this.collection = collection;
     this.k = k;

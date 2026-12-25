@@ -198,13 +198,13 @@ zenith-mcp install --allow-dir .</pre></div>
 
 <section id="langchain"><h2><b>11</b>LangChain and LangGraph</h2>
 <div class="code"><div class="bar"><span>JavaScript</span><button class="copy">copy</button></div>
-<pre><span class="c">// npm install @zenith-search/langchain zenith-search @langchain/core</span>
-<span class="k">import</span> { createReactAgent } <span class="k">from</span> <span class="s">'@langchain/langgraph/prebuilt'</span>;
+<pre><span class="c">// npm install @zenith-search/langchain zenith-search @langchain/core langchain</span>
+<span class="k">import</span> { createAgent } <span class="k">from</span> <span class="s">'langchain'</span>;
 <span class="k">import</span> { ZenithRetriever, zenithTool } <span class="k">from</span> <span class="s">'@zenith-search/langchain'</span>;
 
 <span class="k">const</span> retriever = <span class="k">new</span> ZenithRetriever({ collection: <span class="s">'handbook'</span>, k: 4 });
 <span class="k">await</span> retriever.addDocuments(chunks); <span class="c">// Document[] from a text splitter</span>
-<span class="k">const</span> agent = createReactAgent({ llm, tools: [zenithTool(retriever)] });</pre></div>
+<span class="k">const</span> agent = createAgent({ model, tools: [zenithTool(retriever)] });</pre></div>
 <p>ZENITH embeds the text itself, so this is a retriever, not a <code>VectorStore</code>: it takes no LangChain <code>Embeddings</code> object.</p></section>
 
 <section id="http"><h2><b>12</b>HTTP and Chroma</h2>

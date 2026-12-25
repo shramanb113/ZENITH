@@ -52,3 +52,8 @@ test('splitter output goes in and comes back as documents', async () => {
   await retriever.delete({ ids });
   assert.deepStrictEqual(await retriever.invoke('refunds'), []);
 });
+
+test('a retriever without a collection is refused when it is made', () => {
+  assert.throws(() => new ZenithRetriever(), /collection is required/);
+  assert.throws(() => new ZenithRetriever({ k: 2 }), /collection is required/);
+});

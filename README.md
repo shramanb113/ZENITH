@@ -109,11 +109,11 @@ const support = new Agent({
 <summary><b>LangChain.js and LangGraph.js</b></summary>
 
 ```js
-import { createReactAgent } from '@langchain/langgraph/prebuilt';
+import { createAgent } from 'langchain';
 import { ZenithRetriever, zenithTool } from '@zenith-search/langchain';
 
 const retriever = new ZenithRetriever({ collection: 'handbook', k: 4 });
-const agent = createReactAgent({ llm, tools: [zenithTool(retriever)] });
+const agent = createAgent({ model, tools: [zenithTool(retriever)] });
 ```
 [Package](bindings/langchain) · [full example](bindings/langchain/examples/agent.mjs)
 </details>

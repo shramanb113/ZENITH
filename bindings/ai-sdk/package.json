@@ -12,13 +12,17 @@
     }
   },
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22"
   },
   "files": [
     "index.js",
     "index.d.ts",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "keywords": [
     "ai-sdk",
@@ -35,13 +39,13 @@
   },
   "peerDependencies": {
     "ai": ">=7 <8",
-    "zenith-search": ">=0.2.1"
+    "zenith-search": ">=0.2.2"
   },
   "devDependencies": {
-    "ai": "^7",
+    "ai": "^7.1.20",
     "zenith-search": "file:../node"
   },
   "scripts": {
-    "test": "node --test test/tool.test.js"
+    "test": "node --test test/tool.test.js test/package.test.js"
   }
 }

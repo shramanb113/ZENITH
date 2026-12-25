@@ -1,15 +1,23 @@
 {
   "name": "@zenith-search/langchain",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "LangChain.js retriever and tool for ZENITH: embedded hybrid search, no server.",
   "main": "index.js",
   "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "import": { "types": "./index.d.mts", "default": "./index.js" },
+      "require": { "types": "./index.d.ts", "default": "./index.js" }
+    },
+    "./*": "./*"
+  },
   "license": "MIT",
+  "publishConfig": { "access": "public" },
   "engines": { "node": ">=18" },
-  "files": ["index.js", "index.d.ts", "README.md", "examples/"],
+  "files": ["index.js", "index.d.ts", "index.d.mts", "README.md", "examples/"],
   "keywords": ["langchain", "langgraph", "retriever", "rag", "hybrid-search"],
   "repository": { "type": "git", "url": "https://github.com/shramanb113/ZENITH", "directory": "bindings/langchain" },
-  "peerDependencies": { "@langchain/core": ">=0.3.0 <2", "zenith-search": ">=0.2.1" },
-  "devDependencies": { "@langchain/core": "^1.0.0", "@langchain/langgraph": "^1.0.0", "@langchain/textsplitters": "^1.0.0", "zenith-search": "file:../node" },
+  "peerDependencies": { "@langchain/core": ">=0.3.0 <2", "zenith-search": ">=0.2.2" },
+  "devDependencies": { "@langchain/core": "^1.5.7", "@langchain/langgraph": "^1.8.2", "@langchain/textsplitters": "^1.0.2", "zenith-search": "file:../node" },
   "scripts": { "test": "node --test test/retriever.test.js test/package.test.js" }
 }

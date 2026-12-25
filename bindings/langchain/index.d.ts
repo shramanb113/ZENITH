@@ -1,6 +1,6 @@
 import type { BaseRetriever, BaseRetrieverInput } from '@langchain/core/retrievers';
 import type { Document } from '@langchain/core/documents';
-import type { StructuredTool } from '@langchain/core/tools';
+import type { DynamicStructuredTool } from '@langchain/core/tools';
 import type { SearchRequest } from 'zenith-search';
 
 export interface ZenithRetrieverInput extends BaseRetrieverInput {
@@ -25,4 +25,4 @@ export declare class ZenithRetriever extends BaseRetriever {
   delete(params: { ids: string[] }): Promise<void>;
 }
 
-export declare function zenithTool(retriever: ZenithRetriever, options?: { name?: string; description?: string }): StructuredTool;
+export declare function zenithTool(retriever: ZenithRetriever, options?: { name?: string; description?: string }): DynamicStructuredTool;

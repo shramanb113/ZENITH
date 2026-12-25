@@ -16,10 +16,26 @@ const ids = await retriever.addDocuments(chunks); // Document[], e.g. from a tex
 const docs = await retriever.invoke('How long is the refund window?');
 await retriever.delete({ ids });
 
-const tools = [zenithTool(retriever)]; // for LangGraph's createReactAgent or ToolNode
+const tools = [zenithTool(retriever)]; // for LangChain's createAgent, or LangGraph's ToolNode
 ```
 
-[examples/agent.mjs](examples/agent.mjs) is a complete LangGraph.js agent.
+Run it without a model or a key (save as `quickstart.mjs`):
+
+```js
+import { Document } from '@langchain/core/documents';
+import { ZenithRetriever, zenithTool } from '@zenith-search/langchain';
+import { close } from 'zenith-search';
+
+const retriever = new ZenithRetriever({ collection: 'quickstart' });
+await retriever.addDocuments([
+  new Document({ pageContent: 'Refunds are accepted for thirty days.', metadata: { source: 'refunds.md' } }),
+  new Document({ pageContent: 'Orders ship within two working days.', metadata: { source: 'shipping.md' } }),
+]);
+console.log(await zenithTool(retriever).invoke({ query: 'how long are refunds accepted' }));
+await close();
+```
+
+[examples/agent.mjs](examples/agent.mjs) is a complete LangChain.js agent.
 
 - **Options**: `collection`, `k`, `filters`, `minRelevance`, `maxPerSource`, `contextBudget`.
   `configure()` from `zenith-search` sets the folder and the embedding model.

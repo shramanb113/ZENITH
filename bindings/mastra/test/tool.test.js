@@ -39,6 +39,11 @@ test('a Mastra agent calls the tool and gets the passage', async () => {
   assert.strictEqual(out.text, 'thirty days');
 });
 
+test('a misspelt option or a bad k is refused when the tool is made', () => {
+  assert.throws(() => zenithSearchTool({ collection: 'docs', topK: 1 }), /unknown option "topK"/);
+  assert.throws(() => zenithSearchTool({ collection: 'docs', k: 0 }), /k must be a positive integer/);
+});
+
 test('a collection is required', () => {
   assert.throws(() => zenithSearchTool({}), /collection is required/);
 });
