@@ -101,6 +101,31 @@ jobs:
           mkdir -p dist
           npm pack --pack-destination dist
 
+      # Plain JavaScript too: tested and packed once. Both frameworks need Node 22.
+      - uses: actions/setup-node@v7
+        if: matrix.nodeplat == 'linux-x64'
+        with:
+          node-version: 22
+
+      - name: Vercel AI SDK and Mastra tools
+        if: matrix.nodeplat == 'linux-x64'
+        shell: bash
+        run: |
+          library=$(node -p "require('./bindings/node/package.json').version")
+          for name in ai-sdk mastra; do
+            (
+              cd "bindings/$name"
+              version=$(node -p "require('./package.json').version")
+              if [ "$version" != "$library" ]; then
+                echo "bindings/$name is $version but bindings/node is $library"; exit 1
+              fi
+              npm install --no-audit --no-fund
+              ZENITH_LIB="${{ runner.temp }}/${{ matrix.lib }}" npm test
+              mkdir -p dist
+              npm pack --pack-destination dist
+            )
+          done
+
       - uses: actions/upload-artifact@v7
         with:
           name: libzenith-${{ matrix.nodeplat }}
@@ -109,3 +134,5 @@ jobs:
             bindings/python/dist/*.whl
             bindings/node/dist/*.tgz
             bindings/langchain/dist/*.tgz
+            bindings/ai-sdk/dist/*.tgz
+            bindings/mastra/dist/*.tgz

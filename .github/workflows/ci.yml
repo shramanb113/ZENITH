@@ -223,6 +223,6 @@ jobs:
       - name: npm audit
         shell: bash
         run: |
-          for dir in bindings/node bindings/mcp-npm bindings/langchain; do
+          for dir in bindings/node bindings/mcp-npm bindings/langchain bindings/ai-sdk bindings/mastra; do
             (cd "$dir" && npm install --package-lock-only --ignore-scripts --no-audit && npm audit --omit=dev --audit-level=high)
           done

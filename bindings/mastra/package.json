@@ -1,0 +1,49 @@
+{
+  "name": "@zenith-search/mastra",
+  "version": "0.2.2",
+  "description": "Mastra search tool for ZENITH: embedded hybrid search, no server.",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "README.md"
+  ],
+  "keywords": [
+    "mastra",
+    "tool",
+    "rag",
+    "hybrid-search",
+    "agents"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shramanb113/ZENITH",
+    "directory": "bindings/mastra"
+  },
+  "peerDependencies": {
+    "@mastra/core": ">=1 <2",
+    "zod": ">=3.25 <5",
+    "zenith-search": ">=0.2.1"
+  },
+  "devDependencies": {
+    "@mastra/core": "^1",
+    "zod": "^4.0.0",
+    "zenith-search": "file:../node",
+    "ai": "^7.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/tool.test.js"
+  }
+}

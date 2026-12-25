@@ -33,4 +33,8 @@ design/AGENT_RETRIEVAL*.md
 design/SENTENCE_VECTORS.md
 design/RELEVANCE_EXPERIMENTS.md
 bindings/langchain/node_modules/
+bindings/ai-sdk/node_modules/
+bindings/ai-sdk/dist/
+bindings/mastra/node_modules/
+bindings/mastra/dist/
 bindings/langchain/package-lock.json

@@ -2,6 +2,10 @@
 
 Every release is also on the [releases page](https://github.com/shramanb113/ZENITH/releases), with downloads.
 
+## Unreleased
+
+- New: `@zenith-search/ai-sdk` and `@zenith-search/mastra`, search tools for Vercel AI SDK and Mastra agents.
+
 ## 0.2.2
 
 - Chroma: the Python client now connects (it did not in 0.2.1), and `update` works.
