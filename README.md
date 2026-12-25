@@ -193,7 +193,7 @@ The index follows your files. Delete one and `zenith index` (or `zenith prune`) 
 
 ## From Go
 
-`go get github.com/shramanb113/ZENITH` (0.2.1 or later). For the built-in model, run `zenith-assets` (above) once on each machine your program runs on; until then search is keyword-only and says so. Ollama and API models need nothing extra.
+`go get github.com/shramanb113/ZENITH/pkg/zenith` (0.2.1 or later). For search by meaning, pass your API key (`zenith.WithAPIEmbedder`) or Ollama (`zenith.WithOllama`): no C compiler, no download. The offline alternative is the smaller built-in model: build with CGO and run `zenith-assets` (above) once on each machine your program runs on. With neither, search is keyword-only and says so.
 
 ```go
 db, err := zenith.Open("notes.db")

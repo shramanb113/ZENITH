@@ -230,7 +230,7 @@ db, err := zenith.Open(<span class="s">"notes.db"</span>)
 <span class="k">defer</span> db.Close()
 err = db.Add(ctx, <span class="s">"runbook"</span>, <span class="s">"When logins fail, rotate the signing key."</span>)
 results, err := db.Search(ctx, <span class="s">"authentication broken"</span>)</pre></div>
-<p>For the built-in model in Go, run <code>go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest</code> once. Without it, search is keyword-only and says so.</p></section>
+<p>In Go, pass your API key (<code>zenith.WithAPIEmbedder</code>) or Ollama (<code>zenith.WithOllama</code>). The offline alternative, the built-in model, needs a C compiler and <code>go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest</code> once. With neither, search is keyword-only and says so.</p></section>
 
 <section id="trouble"><h2><b>14</b>Troubleshooting</h2>
 <div class="tbl"><table><tr><th>You see</th><th>Do this</th></tr>

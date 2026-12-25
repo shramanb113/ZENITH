@@ -2,14 +2,19 @@
 // with no search server to operate.
 //
 // Keyword, typo-tolerant and phonetic search work in any build. Search by
-// meaning also needs an embedding model: either the built-in one, which needs
-// CGO_ENABLED=1, a C compiler and, on each machine that runs your program, a
-// one-time download:
+// meaning also needs an embedding model. The usual way is your own, with an API
+// key for an OpenAI-compatible service or with Ollama; neither needs a C
+// compiler or a download:
 //
-//	go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest
+//	db, err := zenith.Open("search.db", zenith.WithAPIEmbedder("", "text-embedding-3-small", key))
+//	db, err := zenith.Open("search.db", zenith.WithOllama("", "nomic-embed-text"))
 //
-// or your own, served by Ollama or an OpenAI-compatible API. Without a model,
-// Open still works, search is keyword-only and [DB.Semantic] reports false.
+// With an API, the text of every document and query is sent to the provider.
+//
+// The offline alternative is the smaller built-in model. It needs
+// CGO_ENABLED=1, a C compiler and one call to [DownloadModel] on each machine
+// that runs your program. Without any model, Open still works, search is
+// keyword-only and [DB.Semantic] reports false.
 //
 // Usage:
 //
@@ -160,7 +165,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 		if o.embedErr != nil {
 			why = []any{"error", o.embedErr}
 		}
-		slog.Warn("zenith: no embedding model available; running keyword-only (build with CGO_ENABLED=1 or pass WithEmbedder). Use WithRequireSemantic() to make this an error.", why...)
+		slog.Warn("zenith: no embedding model; running keyword-only. Pass WithAPIEmbedder or WithOllama, or for the built-in model build with CGO_ENABLED=1 and call DownloadModel once. WithRequireSemantic() makes this an error.", why...)
 	}
 
 	cfg := config.DefaultConfig()

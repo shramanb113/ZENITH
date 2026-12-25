@@ -14,6 +14,9 @@ import (
 var errNoAssets = errors.New("localembedder: this binary was built without the embedding model; " +
 	"run `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest` once, or use a release build")
 
+// Available reports why this build cannot run a local model, or nil.
+func Available() error { return unavailable() }
+
 // embeddedAsset returns a file compiled into this binary, or nil.
 func embeddedAsset(name string) []byte {
 	b, _ := assetFS.ReadFile("assets/" + name)

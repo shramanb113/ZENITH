@@ -183,7 +183,7 @@ This kills any running nerve process, removes `~/.zenith/nerve/`, and recovers t
 go get github.com/shramanb113/ZENITH/pkg/zenith
 ```
 
-The model files are not part of the Go module. For the built-in model, build with a C compiler and run `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest` once on each machine your program runs on. Without them search is keyword-only and says so, unless you pass `zenith.WithOllama` or `zenith.WithAPIEmbedder`.
+For search by meaning, pass your API key (`zenith.WithAPIEmbedder`) or Ollama (`zenith.WithOllama`): neither needs a C compiler or a download. The offline alternative is the built-in model, which is not part of the Go module: build with a C compiler and run `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest` once on each machine your program runs on. With neither, search is keyword-only and says so.
 
 ### Usage
 
