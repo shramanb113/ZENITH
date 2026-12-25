@@ -1355,7 +1355,9 @@ func TestAdd_ManySingleAddsStayFastAndNewWordsAreFuzzyFindable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if d := time.Since(start); d > 2*time.Second {
+	// Generous: a laptop under load takes 2-3 s, and the failure this guards
+	// against is quadratic.
+	if d := time.Since(start); d > 10*time.Second {
 		t.Fatalf("3000 single adds took %v; per-add cost is growing with the index", d)
 	}
 

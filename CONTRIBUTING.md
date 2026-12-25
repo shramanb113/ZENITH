@@ -5,23 +5,52 @@ this file is to make it cheap to get productive and cheap to get a change merged
 
 ## Get running
 
+You need Go 1.26 or newer and git. This much needs no C compiler:
+
 ```bash
 git clone https://github.com/shramanb113/ZENITH && cd ZENITH
-go build ./...
-go test ./...                      # lexical mode, no C toolchain needed
+CGO_ENABLED=0 go build ./...
+CGO_ENABLED=0 go test ./...        # keyword search only
 ```
 
-Semantic search needs the ONNX model and runtime bundled at build time and a C
-compiler (`CGO_ENABLED=1`; MinGW-w64 on Windows, gcc/clang elsewhere):
+Semantic search needs a C compiler (gcc or clang; on Windows, gcc from [MSYS2](https://www.msys2.org/)'s
+UCRT64 environment) and the model and ONNX Runtime, which are downloaded once and not committed:
 
 ```bash
-go run scripts/download_assets.go            # fetches model + onnxruntime for your OS
+go run scripts/download_assets.go  # model + onnxruntime for your OS
 CGO_ENABLED=1 go test ./...
 CGO_ENABLED=1 go test -race ./internal/core/index/ ./internal/core/ann/ ./internal/core/segment/
 ```
 
-Both legs matter and both run in CI: **the lexical-only (no CGo) build is a
-supported, first-class mode**, not a fallback to be left broken.
+In PowerShell, set the variable first: `$env:CGO_ENABLED=0; go test ./...`
+
+Both modes run in CI. **The keyword-only build is a supported mode**, not a fallback that may break.
+
+### Node, Python and the JavaScript adapters
+
+They load `libzenith`, built from this checkout (needs the C compiler and the assets above):
+
+```bash
+# name it libzenith.so on Linux, libzenith.dylib on macOS, libzenith.dll on Windows
+CGO_ENABLED=1 go build -buildmode=c-shared -o libzenith.so ./cmd/libzenith
+export ZENITH_LIB="$PWD/libzenith.so"
+
+(cd bindings/python && python -m unittest discover -s tests -t .)
+(cd bindings/node && npm install && npm test)
+(cd bindings/langchain && npm install && npm test)   # same for ai-sdk and mastra
+```
+
+## Finding something to do
+
+Issues labelled [good first issue](https://github.com/shramanb113/ZENITH/labels/good%20first%20issue)
+are self-contained; [help wanted](https://github.com/shramanb113/ZENITH/labels/help%20wanted) ones are
+larger. Comment on an issue before you start so two people do not do the same work. For a new feature or
+a change to the public API or the on-disk format, open an issue or a
+[discussion](https://github.com/shramanb113/ZENITH/discussions) first.
+
+To send a change: fork, make a branch from `main`, and open a pull request against `main`. Keep it to
+one thing. By contributing you agree that your work is released under the [MIT license](LICENSE).
+There is one maintainer; expect a first answer within a week.
 
 ## Where things live
 
@@ -50,21 +79,6 @@ Read `CLAUDE.md` (architecture in one page) and `design/DECISIONS.md` (why). Bri
    latency. `ZENITH_MSMARCO_LEX=1 go test ./internal/core/index -run TestMSMARCOLexicalLatency -v`
    measures both on real MS MARCO (`cd bench && go run ./cmd/fetch` downloads it
    once). "Faster" without a recall number is not an accepted claim here.
-
-## Good first issues
-
-Each is self-contained:
-
-- **Filter surface area**: expose attribute filters on the gRPC/HTTP/CLI surfaces
-  (the library has them). `internal/core/index/attrs.go` has the predicate model.
-- **A model for another language**: the registry (`internal/ai/modelspec`) only lists
-  models that share the BERT-uncased vocabulary. A SentencePiece tokenizer would
-  unlock multilingual models.
-- **Windows/Linux arm64 release builds**: `release.yml` builds amd64 and darwin
-  arm64 with the model; add linux-arm64 (needs an onnxruntime arm64 entry in
-  `scripts/download_assets.go`).
-- **Benchmarks**: human-authored code-mixed (e.g. Hinglish) query sets — the
-  current `codemixed` set is a synthetic proxy.
 
 ## Ground rules
 
