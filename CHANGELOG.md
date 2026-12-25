@@ -11,6 +11,8 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 
 ### Behaviour changes
 
+- Building from source and using the Go module needs Go 1.26 or newer. Dependencies with known
+  vulnerabilities were upgraded (`grpc`, `x/net`, `go-redis`, `compress`).
 - `zenith compact` and `migrate` (and `zenith.Compact`) refuse an index that is open for writing.
   They and `doctor` also take the file as an argument.
 - Commands that take no arguments now reject them.
