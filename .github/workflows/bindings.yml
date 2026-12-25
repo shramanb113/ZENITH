@@ -101,12 +101,7 @@ jobs:
           mkdir -p dist
           npm pack --pack-destination dist
 
-      # Plain JavaScript too: tested and packed once. Both frameworks need Node 22.
-      - uses: actions/setup-node@v7
-        if: matrix.nodeplat == 'linux-x64'
-        with:
-          node-version: 22
-
+      # Plain JavaScript too: tested and packed once.
       - name: Vercel AI SDK and Mastra tools
         if: matrix.nodeplat == 'linux-x64'
         shell: bash
