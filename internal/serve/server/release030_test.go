@@ -8,9 +8,9 @@ import (
 
 	"google.golang.org/grpc/codes"
 
+	"github.com/shramanb113/ZENITH/gen/go/zenithproto"
 	"github.com/shramanb113/ZENITH/internal/serve/server"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
-	"github.com/shramanb113/ZENITH/gen/go/zenithproto"
 )
 
 func TestGRPC_CallerMistakesAreNotInternal(t *testing.T) {

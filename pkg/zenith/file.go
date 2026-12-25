@@ -83,8 +83,7 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			db.closed.Store(true)
-			err = fmt.Errorf("zenith: internal error: %v", r)
+			err = db.poisoned(r)
 		}
 	}()
 	if strings.TrimSpace(path) == "" {
@@ -166,7 +165,7 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 		}
 		ia, err := toIndexAttrs(a)
 		if err != nil {
-			return 0, fmt.Errorf("zenith: %w", err)
+			return 0, prefixed(err)
 		}
 		batch[i] = index.BatchDoc{ID: p.ID, Text: sanitiseText(p.Text), Attrs: ia}
 		embeds[p.ID] = sanitiseText(p.Embed)
@@ -223,7 +222,7 @@ func (db *DB) RemoveFile(ctx context.Context, id string) (n int, err error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.closed.Load() {
-		return 0, ErrClosed
+		return 0, db.errClosed()
 	}
 	if db.opts.readOnly {
 		return 0, ErrReadOnly
@@ -257,7 +256,7 @@ func (db *DB) dropFile(ctx context.Context, id, source string) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.closed.Load() {
-		return ErrClosed
+		return db.errClosed()
 	}
 	stale := db.staleLocked(id, source, nil)
 	if len(stale) == 0 {

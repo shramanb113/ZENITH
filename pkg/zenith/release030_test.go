@@ -13,7 +13,9 @@ import (
 // constEmbedder is a stand-in for a real model: same vector for every text.
 type constEmbedder struct{}
 
-func (constEmbedder) Embed(context.Context, string) ([]float32, error) { return []float32{1, 0, 0}, nil }
+func (constEmbedder) Embed(context.Context, string) ([]float32, error) {
+	return []float32{1, 0, 0}, nil
+}
 func (constEmbedder) EmbedBatch(_ context.Context, t []string) ([][]float32, error) {
 	out := make([][]float32, len(t))
 	for i := range out {
@@ -125,5 +127,46 @@ func TestRetrieveKeepEverythingStillScores(t *testing.T) {
 	pc, err := db.Retrieve(context.Background(), "reset password", zenith.RetrieveOptions{MinRelevance: -1})
 	if err != nil || len(pc.Citations) != 1 || pc.Citations[0].Relevance <= 0 {
 		t.Fatalf("got %+v %v", pc.Citations, err)
+	}
+}
+
+type brokenEmbedder struct{ panics bool }
+
+func (b brokenEmbedder) Embed(context.Context, string) ([]float32, error) {
+	if b.panics {
+		panic("model exploded")
+	}
+	return nil, errors.New("model is down")
+}
+func (b brokenEmbedder) EmbedBatch(ctx context.Context, t []string) ([][]float32, error) {
+	_, err := b.Embed(ctx, "")
+	return nil, err
+}
+func (brokenEmbedder) Dimensions() int { return 8 }
+
+func TestRequiredSemanticDoesNotFailSilently(t *testing.T) {
+	db, err := zenith.Open(":memory:", zenith.WithEmbedder(brokenEmbedder{}), zenith.WithRequireSemantic())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Add(context.Background(), "a", "text"); !errors.Is(err, zenith.ErrEmbedding) {
+		t.Errorf("Add: %v", err)
+	}
+	if _, err := db.Search(context.Background(), "text"); !errors.Is(err, zenith.ErrEmbedding) {
+		t.Errorf("Search: %v", err)
+	}
+}
+
+func TestClosedAfterPanicSaysWhy(t *testing.T) {
+	db, err := zenith.Open(":memory:", zenith.WithEmbedder(brokenEmbedder{panics: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_ = db.Add(context.Background(), "a", "text")
+	_, _, err = db.Get("a")
+	if !errors.Is(err, zenith.ErrClosed) || !strings.Contains(err.Error(), "model exploded") {
+		t.Errorf("err = %v", err)
 	}
 }

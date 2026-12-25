@@ -172,7 +172,7 @@ func (db *DB) dropLocked(id string, puts []index.BatchDoc) []string {
 // writable reports why nothing can be written, if nothing can.
 func (db *DB) writable() error {
 	if db.closed.Load() {
-		return ErrClosed
+		return db.errClosed()
 	}
 	if db.opts.readOnly {
 		return ErrReadOnly
@@ -222,15 +222,15 @@ func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[str
 	vecs := make([][]float32, 0, len(texts))
 	for from := 0; from < len(texts); from += step {
 		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("zenith: %w", err)
+			return nil, prefixed(err)
 		}
 		part := texts[from:min(from+step, len(texts))]
 		var got [][]float32
-		if db.remote {
+		if db.strict {
 			// Every vector or nothing: a document stored without one would be
 			// missing from semantic search with nothing to show it.
 			if got, err = db.engine.EmbedTextsStrict(ctx, part); err != nil {
-				return nil, fmt.Errorf("zenith: %w", err)
+				return nil, db.embedFailure("", err)
 			}
 		} else if len(texts) == 1 {
 			got = [][]float32{db.engine.EmbedText(ctx, part[0])}
@@ -260,7 +260,7 @@ func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[str
 		// A cancelled call stores nothing, rather than documents that are
 		// silently missing their groups.
 		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("zenith: %w", err)
+			return nil, prefixed(err)
 		}
 		if len(missing) > 0 {
 			slog.Warn(fmt.Sprintf("zenith: %d of %d documents have no sentence vectors because embedding failed; "+
@@ -303,7 +303,7 @@ func (db *DB) commit(ctx context.Context, docs []index.BatchDoc, o commitOptions
 	// Cancelled while embedding ended or while waiting for the lock: the last
 	// point at which nothing has been stored.
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("zenith: %w", err)
+		return prefixed(err)
 	}
 	for i, d := range docs {
 		writes[i].dels = db.dropLocked(d.ID, writes[i].puts)
@@ -369,7 +369,7 @@ func (db *DB) writeLocked(ctx context.Context, writes []docWrite, atomic bool) e
 		// does, so there is one before the first record.
 		err := db.engine.Bind(db.path)
 		if err != nil {
-			return fmt.Errorf("zenith: %w", err)
+			return prefixed(err)
 		}
 		switch {
 		case atomic || len(flat) == 1 && flat[0].Op == wal.OpTypeDelete:
@@ -394,18 +394,18 @@ func (db *DB) writeLocked(ctx context.Context, writes []docWrite, atomic bool) e
 	}
 	for _, id := range dels {
 		if err := db.engine.Remove(ctx, id); err != nil {
-			return fmt.Errorf("zenith: %w", err)
+			return prefixed(err)
 		}
 	}
 	switch len(puts) {
 	case 0:
 	case 1:
 		if err := db.engine.AddDoc(ctx, puts[0]); err != nil {
-			return fmt.Errorf("zenith: %w", err)
+			return prefixed(err)
 		}
 	default:
 		if err := db.engine.AddBatch(ctx, puts); err != nil {
-			return fmt.Errorf("zenith: %w", err)
+			return prefixed(err)
 		}
 	}
 	db.checkpointIfWALTooLarge()

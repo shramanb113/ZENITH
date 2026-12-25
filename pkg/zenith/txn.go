@@ -38,8 +38,7 @@ func (db *DB) RemoveBatch(ctx context.Context, ids []string) (err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			db.closed.Store(true)
-			err = fmt.Errorf("zenith: internal error: %v", r)
+			err = db.poisoned(r)
 		}
 	}()
 	if len(ids) == 0 {
@@ -60,7 +59,7 @@ func (db *DB) RemoveBatch(ctx context.Context, ids []string) (err error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.closed.Load() {
-		return ErrClosed
+		return db.errClosed()
 	}
 	if db.opts.readOnly {
 		return ErrReadOnly
@@ -86,8 +85,7 @@ func (db *DB) RemoveByPrefix(ctx context.Context, prefix string) (n int, err err
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			db.closed.Store(true)
-			n, err = 0, fmt.Errorf("zenith: internal error: %v", r)
+			n, err = 0, db.poisoned(r)
 		}
 	}()
 	if prefix == "" {
@@ -99,7 +97,7 @@ func (db *DB) RemoveByPrefix(ctx context.Context, prefix string) (n int, err err
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.closed.Load() {
-		return 0, ErrClosed
+		return 0, db.errClosed()
 	}
 	if db.opts.readOnly {
 		return 0, ErrReadOnly

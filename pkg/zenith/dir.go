@@ -74,12 +74,12 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 	}
 	root, err := filepath.Abs(dir)
 	if err != nil {
-		return rep, fmt.Errorf("zenith: %w", err)
+		return rep, prefixed(err)
 	}
 	// Ids are paths: one folder spelled two ways must not be two sets of ids.
 	root = crawler.TrueCase(root)
 	if info, err := os.Stat(root); err != nil {
-		return rep, fmt.Errorf("zenith: %w", err)
+		return rep, prefixed(err)
 	} else if !info.IsDir() {
 		return rep, fmt.Errorf("zenith: %w: %s is not a folder", ErrInvalidOption, dir)
 	}

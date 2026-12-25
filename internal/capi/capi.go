@@ -271,6 +271,9 @@ func Retrieve(h int64, query, optsJSON string) (string, error) {
 	// Retrieve takes its own relevance bar (0 = default, negative = keep all),
 	// so it is not also passed down as a search option.
 	minRel := ro.MinRelevance
+	if minRel > 1 {
+		return "", badArg("min_relevance must be at most 1 (a negative value keeps every passage)")
+	}
 	ro.MinRelevance = 0
 	opts, err := ro.options()
 	if err != nil {

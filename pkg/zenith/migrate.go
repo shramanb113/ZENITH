@@ -35,7 +35,7 @@ type MigrateResult struct {
 func Migrate(path, embedder string) (MigrateResult, error) {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
-		return MigrateResult{}, fmt.Errorf("zenith: %w", err)
+		return MigrateResult{}, prefixed(err)
 	}
 	fl, err := acquireLock(absPath)
 	if err != nil {
@@ -60,10 +60,10 @@ func Migrate(path, embedder string) (MigrateResult, error) {
 func Compact(path string) (before, after int, err error) {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
-		return 0, 0, fmt.Errorf("zenith: %w", err)
+		return 0, 0, prefixed(err)
 	}
 	if _, err := os.Stat(absPath); err != nil {
-		return 0, 0, fmt.Errorf("zenith: %w", err)
+		return 0, 0, prefixed(err)
 	}
 	fl, err := acquireLock(absPath)
 	if err != nil {

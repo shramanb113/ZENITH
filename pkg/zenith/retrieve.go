@@ -138,9 +138,8 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			db.closed.Store(true)
 			pc = PromptContext{}
-			err = fmt.Errorf("zenith: internal error: %v", r)
+			err = db.poisoned(r)
 		}
 	}()
 
@@ -259,14 +258,14 @@ func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	if db.closed.Load() {
-		return nil, ErrClosed
+		return nil, db.errClosed()
 	}
 
 	weights := so.rankingWeights(query)
 	weights.SentenceGroups = !db.opts.noSentenceVectors
 	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), weights)
 	if err != nil {
-		return nil, fmt.Errorf("zenith: %w", err)
+		return nil, prefixed(err)
 	}
 	raw = db.rerank(ctx, query, so.weights, raw)
 	if so.byDocument {
@@ -353,7 +352,7 @@ func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.H
 		defer db.embedding.RUnlock()
 	}
 	if db.closed.Load() {
-		return nil, ErrClosed
+		return nil, db.errClosed()
 	}
 	embed := func(ctx context.Context, texts []string) ([]float32, [][]float32, error) {
 		q := db.engine.EmbedQueryText(ctx, query)

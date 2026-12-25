@@ -2,6 +2,8 @@ package zenith
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/index"
@@ -55,3 +57,11 @@ const DefaultFacetTopK = 10
 // ErrUnreadableFile means AddFile could not read the file's contents: it is
 // corrupt, encrypted or not what its name says.
 var ErrUnreadableFile = errors.New("zenith: unreadable file")
+
+// prefixed adds the package's name to err, unless it already leads with it.
+func prefixed(err error) error {
+	if strings.HasPrefix(err.Error(), "zenith: ") {
+		return err
+	}
+	return fmt.Errorf("zenith: %w", err)
+}

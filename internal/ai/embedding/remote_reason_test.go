@@ -11,7 +11,7 @@ import (
 func TestRemoteErrorGivesTheProvidersReason(t *testing.T) {
 	for body, want := range map[string]string{
 		`{"status":404,"title":"Not Found","detail":"Function 'x': Not found for account 'y'"}`: "Not found for account",
-		`{"error":{"message":"model is DEGRADED"}}`:                                            "DEGRADED",
+		`{"error":{"message":"model is DEGRADED"}}`:                                             "DEGRADED",
 		`{"error":"model \"nope\" not found"}`:                                                  "not found",
 	} {
 		f := &fakeProvider{fail: func(_ int, w http.ResponseWriter) bool {
