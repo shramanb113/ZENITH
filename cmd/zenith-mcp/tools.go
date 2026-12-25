@@ -25,6 +25,9 @@ type toolOptions struct {
 	// not offered.
 	AllowDirs []string
 }
+
+// filterHelp is what a model reads to write a filter, so it names every operator.
+const filterHelp = "Optional filter on document attrs. Operators: {\"op\":\"eq\",\"field\":\"tenant\",\"value\":\"acme\"}; in with \"values\":[...]; range with \"min\" and/or \"max\" (numbers); prefix and contains with a string \"value\"; exists with only \"field\"; and, or, not with \"args\":[filters]."
 
 func buildTools(mgr *collections.Manager) ([]toolDef, map[string]toolHandler) {
 	return buildToolsWith(mgr, toolOptions{})
@@ -54,7 +57,7 @@ func buildToolsWith(mgr *collections.Manager, o toolOptions) ([]toolDef, map[str
 					"min_relevance": map[string]any{"type": "number", "description": "0-1: hide hits less likely than this to truly answer the query (0.5 is a good bar). Each hit shows its relevance."},
 					"filter": map[string]any{
 						"type":        "object",
-						"description": "Optional ZENITH FilterSpec restricting results to documents whose attrs match, e.g. {\"op\":\"eq\",\"field\":\"tenant\",\"value\":\"acme\"}.",
+						"description": filterHelp,
 					},
 				},
 				"required":             []string{"collection", "query"},
@@ -78,7 +81,7 @@ func buildToolsWith(mgr *collections.Manager, o toolOptions) ([]toolDef, map[str
 					"max_per_source": map[string]any{"type": "integer", "description": "Most passages to take from any one document (default 1; -1 is no limit)."},
 					"filter": map[string]any{
 						"type":        "object",
-						"description": "Optional ZENITH FilterSpec restricting results to documents whose attrs match.",
+						"description": filterHelp,
 					},
 				},
 				"required":             []string{"collection", "query"},
