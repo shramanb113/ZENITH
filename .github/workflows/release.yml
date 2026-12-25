@@ -242,3 +242,49 @@ jobs:
             --title "${GITHUB_REF_NAME}" \
             --generate-notes \
             --verify-tag
+
+  # What a user gets, tried on a clean machine: the published archive, and a
+  # build from the Go module with the model fetched afterwards.
+  verify:
+    name: verify released / ${{ matrix.os }}
+    needs: publish
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, goarch: arm64 }
+          - { os: macos-26-intel, goarch: amd64 }
+    env:
+      CGO_ENABLED: "1"
+    steps:
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      - name: Released archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
+            --pattern "zenith_${GITHUB_REF_NAME}_darwin_${{ matrix.goarch }}.tar.gz"
+          tar -xzf zenith_*.tar.gz
+          mkdir notes
+          echo "A refund is possible for thirty days after purchase." > notes/refunds.txt
+          echo "Penguins live in the southern hemisphere." > notes/penguins.txt
+          ./zenith version
+          ./zenith index notes --db "$PWD/a.db"
+          ./zenith search "how long can I get my money back" --db "$PWD/a.db" | tee found.txt
+          grep -q refunds.txt found.txt
+
+      - name: go install
+        run: |
+          go install "github.com/${GITHUB_REPOSITORY}/cmd/zenith@${GITHUB_REF_NAME}"
+          go run "github.com/${GITHUB_REPOSITORY}/cmd/zenith-assets@${GITHUB_REF_NAME}"
+          zenith="$(go env GOPATH)/bin/zenith"
+          "$zenith" index notes --db "$PWD/b.db"
+          "$zenith" search "how long can I get my money back" --db "$PWD/b.db" | tee found.txt
+          grep -q refunds.txt found.txt
+          "$zenith" doctor --json > doctor.json || true
+          grep -A1 '"name": "embedder"' doctor.json | grep -q '"status": "ok"'
