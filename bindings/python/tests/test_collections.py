@@ -33,7 +33,7 @@ class Collections(unittest.TestCase):
         self.assertEqual(len(zenith.search(collection="splitter", query="refund window")["sources"]), 1)
         more = zenith.search(collection="splitter", query="refund window", max_per_source=-1, min_relevance=-1)
         self.assertGreater(len(more["sources"]), 1)
-        self.assertEqual(zenith.search(collection="splitter", query="refund window", min_relevance=1.1)["sources"], [])
+        self.assertEqual(zenith.search(collection="splitter", query="refund window", min_relevance=1)["sources"], [])
 
     def test_index_search_read_remove(self):
         with open(os.path.join(self.src.name, "token.py"), "w", newline="\n") as f:

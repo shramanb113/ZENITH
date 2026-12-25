@@ -96,6 +96,8 @@ func (db *DB) noiseFloor(ctx context.Context) (relevance.Noise, error) {
 				}
 			}
 			return vecs, nil
+		}, func(texts []string) ([][]float32, error) {
+			return db.engine.EmbedQueriesStrict(ctx, texts)
 		})
 		if err == nil {
 			db.noise = n
@@ -208,6 +210,12 @@ func (db *DB) calibrateRemote(ctx context.Context) (map[string][]float32, error)
 	if !done {
 		n, err := relevance.Calibrate(func(texts []string) ([][]float32, error) {
 			return db.engine.EmbedTextsStrict(ctx, texts)
+		}, func(texts []string) ([][]float32, error) {
+			vecs, err := db.engine.EmbedQueriesStrict(ctx, texts)
+			if err == nil {
+				db.probeVecs = probeMap(vecs) // also what the corpus is measured with
+			}
+			return vecs, err
 		})
 		if errors.Is(err, embedding.ErrRemote) || (err != nil && ctx.Err() != nil) {
 			return nil, err
@@ -223,18 +231,26 @@ func (db *DB) calibrateRemote(ctx context.Context) (map[string][]float32, error)
 	db.mu.RLock()
 	large := !db.closed.Load() && db.engine.Count() >= minCorpusDocs
 	db.mu.RUnlock()
-	if large && db.probeVecs == nil {
-		vecs := make(map[string][]float32, len(relevance.Probes))
-		for _, p := range relevance.Probes {
-			v, err := db.engine.EmbedQueryStrict(ctx, p)
-			if err != nil {
-				return nil, err
-			}
-			vecs[p] = v
+	if !large {
+		return nil, nil
+	}
+	if db.probeVecs == nil {
+		vecs, err := db.engine.EmbedQueriesStrict(ctx, relevance.Probes)
+		if err != nil {
+			return nil, err
 		}
-		db.probeVecs = vecs
+		db.probeVecs = probeMap(vecs)
 	}
 	return db.probeVecs, nil
+}
+
+// probeMap keys the probes' query vectors by their text.
+func probeMap(vecs [][]float32) map[string][]float32 {
+	m := make(map[string][]float32, len(vecs))
+	for i, p := range relevance.Probes {
+		m[p] = vecs[i]
+	}
+	return m
 }
 
 // measureCorpusNoise finds the best cosine each probe sentence reaches against

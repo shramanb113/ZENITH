@@ -40,6 +40,9 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 
 ### Fixes and additions
 
+- Relevance with an embedding model that treats queries and documents differently (Ollama's
+  `nomic-embed-text`, API models with prefixes) is now calibrated on query against document. Right
+  answers no longer score near 0 or get dropped by `Retrieve`.
 - `zenith recover` opens a damaged index from its write-ahead log.
 - `zenith serve` finishes requests in progress before closing on shutdown, and large uploads are no
   longer cut off by the server's write timeout.

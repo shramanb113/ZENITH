@@ -314,6 +314,15 @@ func (r *Remote) EmbedQuery(ctx context.Context, text string) ([]float32, error)
 // EmbedBatch embeds documents, in as many requests as their number and size
 // need. It returns every vector or an error.
 func (r *Remote) EmbedBatch(ctx context.Context, texts []string) ([][]float32, error) {
+	return r.embedAll(ctx, r.docPre, texts)
+}
+
+// EmbedQueries is EmbedQuery for many queries, in as few requests.
+func (r *Remote) EmbedQueries(ctx context.Context, texts []string) ([][]float32, error) {
+	return r.embedAll(ctx, r.queryPre, texts)
+}
+
+func (r *Remote) embedAll(ctx context.Context, prefix string, texts []string) ([][]float32, error) {
 	out := make([][]float32, 0, len(texts))
 	var inputs []string
 	tokens := 0
@@ -330,7 +339,7 @@ func (r *Remote) EmbedBatch(ctx context.Context, texts []string) ([][]float32, e
 		return nil
 	}
 	for _, t := range texts {
-		t = r.docPre + t
+		t = prefix + t
 		n := chunk.Estimate(t)
 		if len(inputs) >= r.batch || tokens+n > maxRequestTokens {
 			if err := send(); err != nil {

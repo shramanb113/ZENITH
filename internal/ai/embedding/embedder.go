@@ -28,6 +28,27 @@ type QueryEmbedder interface {
 	EmbedQuery(ctx context.Context, text string) ([]float32, error)
 }
 
+// QueryBatcher is a QueryEmbedder that can embed several queries at once.
+type QueryBatcher interface {
+	EmbedQueries(ctx context.Context, texts []string) ([][]float32, error)
+}
+
+// EmbedQueries is EmbedQuery for each of texts, in one call when e can.
+func EmbedQueries(ctx context.Context, e Embedder, texts []string) ([][]float32, error) {
+	if b, ok := e.(QueryBatcher); ok {
+		return b.EmbedQueries(ctx, texts)
+	}
+	out := make([][]float32, len(texts))
+	for i, t := range texts {
+		v, err := EmbedQuery(ctx, e, t)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
 // EmbedQuery embeds text as a search query using e's query mode if it has one.
 func EmbedQuery(ctx context.Context, e Embedder, text string) ([]float32, error) {
 	if v, ok := queryVectors(ctx)[text]; ok {

@@ -483,6 +483,24 @@ func (e *Engine) EmbedTextsStrict(ctx context.Context, texts []string) ([][]floa
 	return vecs, nil
 }
 
+// EmbedQueriesStrict is EmbedQueryStrict for many queries, batched when the
+// embedder can.
+func (e *Engine) EmbedQueriesStrict(ctx context.Context, queries []string) ([][]float32, error) {
+	vecs, err := embedding.EmbedQueries(ctx, e.embedder, queries)
+	if err == nil && len(vecs) != len(queries) {
+		err = fmt.Errorf("%w: got %d vectors for %d queries", embedding.ErrRemote, len(vecs), len(queries))
+	}
+	for _, v := range vecs {
+		if err == nil && len(v) == 0 {
+			err = fmt.Errorf("%w: got an empty vector", embedding.ErrRemote)
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("index: embed: %w", err)
+	}
+	return vecs, nil
+}
+
 // EmbedQueryStrict embeds a search query and returns the model's error.
 func (e *Engine) EmbedQueryStrict(ctx context.Context, query string) ([]float32, error) {
 	v, err := embedding.EmbedQuery(ctx, e.embedder, query)

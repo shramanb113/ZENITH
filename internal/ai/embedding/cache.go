@@ -208,6 +208,36 @@ func (c *CachingEmbedder) Name() string {
 	return "unknown"
 }
 
+// EmbedQueries embeds several queries: in one call for a symmetric model or a
+// QueryBatcher, else one at a time.
+func (c *CachingEmbedder) EmbedQueries(ctx context.Context, texts []string) ([][]float32, error) {
+	if _, asymmetric := c.base.(QueryEmbedder); !asymmetric {
+		return c.EmbedBatch(ctx, texts)
+	}
+	b, ok := c.base.(QueryBatcher)
+	if !ok {
+		out := make([][]float32, len(texts))
+		for i, t := range texts {
+			v, err := c.EmbedQuery(ctx, t)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = v
+		}
+		return out, nil
+	}
+	vecs, err := b.EmbedQueries(ctx, texts)
+	if err != nil {
+		return nil, err
+	}
+	for i, v := range vecs {
+		if len(v) > 0 && i < len(texts) {
+			c.queryCache.Add(texts[i], cloneVec(v))
+		}
+	}
+	return vecs, nil
+}
+
 // EmbedQuery forwards to the wrapped embedder's query mode when it has one,
 // through queryCache — a separate cache/dedup path from Embed's (see
 // queryCache's doc comment). Caching queries pays off specifically under
