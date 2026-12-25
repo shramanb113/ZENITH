@@ -13,6 +13,9 @@ import (
 
 // Searches must go on while an add makes the FST and the ANN graph be rebuilt.
 func TestSearchDuringRebuildIsNotStalled(t *testing.T) {
+	if raceEnabled {
+		t.Skip("a latency measurement over 20,000 documents: meaningless and very slow under -race")
+	}
 	if testing.Short() {
 		t.Skip("builds a large graph")
 	}
