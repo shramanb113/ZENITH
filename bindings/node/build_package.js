@@ -94,10 +94,12 @@ function smoke(tarballs) {
   delete env.ZENITH_LIB;
   fs.writeFileSync(path.join(dir, 'smoke.js'), [
     "const z = require('zenith-search');",
-    "const db = z.open(':memory:', { bm25Only: true });",
-    "db.add('a', 'installed package works');",
-    "if (db.search('installed')[0].id !== 'a') process.exit(1);",
-    "console.log('smoke ok', z.libraryInfo());",
+    // requireSemantic: a package whose model or runtime is missing fails here.
+    "const db = z.open(':memory:', { requireSemantic: true });",
+    "db.add('a', 'Users cannot sign in after the certificate expired.');",
+    "db.add('b', 'The cafeteria menu changes every Monday.');",
+    "if (db.search('authentication failure')[0].id !== 'a') process.exit(1);",
+    "console.log('smoke ok, semantic,', z.libraryInfo());",
   ].join('\n'));
   execFileSync(process.execPath, ['smoke.js'], { cwd: dir, env, stdio: 'inherit' });
 }

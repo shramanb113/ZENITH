@@ -60,11 +60,15 @@ def main() -> None:
         run(sys.executable, "-m", "venv", venv)
         py = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
         run(py, "-m", "pip", "install", "--quiet", "--no-index", wheel)
+        # require_semantic: a wheel whose model or runtime is missing or unloadable
+        # fails here, and so does one that loads them but ranks by words alone.
         smoke = (
             "import zenith;"
-            "db=zenith.open(bm25_only=True);db.add('a','installed wheel works');"
-            "assert db.search('installed')[0]['id']=='a';"
-            "print('smoke ok, library', zenith.library_info())"
+            "db=zenith.open(require_semantic=True);"
+            "db.add('a','Users cannot sign in after the certificate expired.');"
+            "db.add('b','The cafeteria menu changes every Monday.');"
+            "assert db.search('authentication failure')[0]['id']=='a';"
+            "print('smoke ok, semantic, library', zenith.library_info())"
         )
         env2 = {k: v for k, v in os.environ.items() if k != "ZENITH_LIB"}
         run(py, "-I", "-c", smoke, cwd=td, env=env2)
