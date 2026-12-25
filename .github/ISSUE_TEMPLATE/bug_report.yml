@@ -1,0 +1,33 @@
+name: Bug report
+description: Something is wrong, crashes or loses data
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+      description: Commands or a short program. Do not paste private documents.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Version and platform
+      description: For example `zenith 0.2.2, Windows 11 x64`. `zenith version` prints it.
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: How you use it
+      options: [CLI, Go library, Node, Python, HTTP server, gRPC server, MCP, LangChain.js]
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Output of `zenith doctor --json`
+      description: It contains no index contents.
+      render: json

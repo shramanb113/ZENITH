@@ -1,0 +1,13 @@
+name: Feature request
+description: Something ZENITH should do
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: What you are trying to do
+      description: The task, not only the feature you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What you do today

@@ -196,3 +196,33 @@ jobs:
 
       - name: Ranking gate
         run: go test ./pkg/zenith/ -run TestRelevanceGate -count=1 -v
+
+  # Known vulnerabilities in the Go and npm dependencies that are actually used.
+  vulnerabilities:
+    name: vulnerability scan
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache: true
+
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # --package-lock-only resolves the published dependency ranges without installing.
+      - name: npm audit
+        shell: bash
+        run: |
+          for dir in bindings/node bindings/mcp-npm bindings/langchain; do
+            (cd "$dir" && npm install --package-lock-only --ignore-scripts --no-audit && npm audit --omit=dev --audit-level=high)
+          done
