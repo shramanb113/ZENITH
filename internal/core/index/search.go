@@ -418,7 +418,10 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 		if embedding.IsRemote(e.embedder) {
 			return cacheResult{}, qe.err
 		}
-		warnOnce("search-vectors-degraded", "Search vectors degraded — embedder unreachable", "error", qe.err)
+		// Keyword-only by design was said once, when the index was opened.
+		if !errors.Is(qe.err, embedding.ErrEmbeddingUnavailable) {
+			warnOnce("search-vectors-degraded", "Search vectors degraded — embedder unreachable", "error", qe.err)
+		}
 	}
 	queryVec := normalizeVector(qe.vec)
 

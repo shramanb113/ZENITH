@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"errors"
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
@@ -1017,7 +1018,9 @@ func (e *Engine) applyInternal(ctx context.Context, d BatchDoc) error {
 					}
 				}
 			} else {
-				warnOnce("batch-embed-tokens", "Batch embedding failed for tokens", "error", err)
+				if !errors.Is(err, embedding.ErrEmbeddingUnavailable) {
+					warnOnce("batch-embed-tokens", "Batch embedding failed for tokens", "error", err)
+				}
 				for _, t := range chunk {
 					delete(tempWordVectors, t)
 				}
