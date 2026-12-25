@@ -163,6 +163,9 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	if !(ro.EmptyBelow <= 1) {
 		return PromptContext{}, fmt.Errorf("%w: EmptyBelow must be at most 1, got %v", ErrInvalidOption, ro.EmptyBelow)
 	}
+	if ro.MinRelevance != ro.MinRelevance {
+		return PromptContext{}, fmt.Errorf("%w: MinRelevance must be a number", ErrInvalidOption)
+	}
 	if ro.Diversity == 0 {
 		ro.Diversity = 0.5
 	}
@@ -208,7 +211,7 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		return PromptContext{}, so.err
 	}
 
-	ctx, err = db.remoteVectors(ctx, query, ro.MinRelevance > 0)
+	ctx, err = db.remoteVectors(ctx, query, true)
 	if err != nil {
 		return PromptContext{}, err
 	}
@@ -274,7 +277,8 @@ func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions
 	}
 
 	var rel map[string]float64
-	if (ro.MinRelevance > 0 || ro.RelativeFloor > 0) && len(raw) > 0 {
+	// Always scored: citations report Relevance even when nothing is dropped.
+	if len(raw) > 0 {
 		ids := make([]string, len(raw))
 		for i, r := range raw {
 			ids[i] = r.ID

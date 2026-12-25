@@ -152,13 +152,24 @@ func Open(path string, opt ...Option) (*DB, error) {
 	}
 
 	semantic := embedderIsSemantic(emb)
+	// An index written without a model has no vectors. Opening it with one
+	// would search some documents by meaning and not others, so it stays
+	// keyword-only instead of failing.
+	keywordIndex := semantic && path != ":memory:" && keywordOnlyIndex(path)
+	if keywordIndex {
+		if o.requireSemantic {
+			return nil, fmt.Errorf("%w: %s was built without an embedding model, so its documents have no vectors; add them to a new index to search by meaning", ErrSemanticUnavailable, path)
+		}
+		slog.Warn("zenith: this index was built without an embedding model, so it opens keyword-only; add the documents to a new index to search by meaning", "path", path)
+		emb, semantic = &nullEmbedder{}, false
+	}
 	if o.requireSemantic && !semantic {
 		if o.embedErr != nil {
 			return nil, fmt.Errorf("%w: %v", ErrSemanticUnavailable, o.embedErr)
 		}
 		return nil, ErrSemanticUnavailable
 	}
-	if !semantic && !o.bm25Only {
+	if !semantic && !o.bm25Only && !keywordIndex && o.embedder == nil {
 		// One clear line at Open instead of a warning per document later:
 		// search still works, but only on keywords, typos and phonetics.
 		var why []any
@@ -235,6 +246,9 @@ func Open(path string, opt ...Option) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("zenith: %w", err)
 	}
+	if st, err := os.Stat(absPath); err == nil && st.IsDir() {
+		return nil, fmt.Errorf("%w: %s is a directory, not an index file", ErrInvalidOption, path)
+	}
 	db.path = absPath
 
 	if o.readOnly {
@@ -245,7 +259,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 			case errors.Is(err, index.ErrIncompatibleVersion):
 				return nil, ErrIncompatibleVersion
 			case errors.Is(err, index.ErrEmbedderMismatch):
-				return nil, mismatchError(err)
+				return nil, mismatchError(err, semantic, o.embedErr)
 			}
 			return nil, fmt.Errorf("zenith: %w", err)
 		}
@@ -296,7 +310,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 		case errors.Is(loadErr, index.ErrIncompatibleVersion):
 			return fail(ErrIncompatibleVersion)
 		case errors.Is(loadErr, index.ErrEmbedderMismatch):
-			return fail(mismatchError(loadErr))
+			return fail(mismatchError(loadErr, semantic, o.embedErr))
 		case !o.recoverFromLog:
 			return fail(fmt.Errorf("%w: %v", ErrCorrupt, loadErr))
 		}
@@ -988,12 +1002,22 @@ func (db *DB) Close() (err error) {
 
 // mismatchError says an embedder mismatch once: the engine's own sentence says
 // the same as ErrEmbedderMismatch, so only its detail (which models) is kept.
-func mismatchError(err error) error {
+func mismatchError(err error, semantic bool, why error) error {
 	detail := err.Error()
 	if _, after, ok := strings.Cut(detail, index.ErrEmbedderMismatch.Error()+": "); ok {
 		detail = after
 	}
+	if !semantic && why != nil {
+		return fmt.Errorf("%w (%s): the model is not available here: %v", ErrEmbedderMismatch, detail, why)
+	}
 	return fmt.Errorf("%w (%s)", ErrEmbedderMismatch, detail)
+}
+
+// keywordOnlyIndex reports whether the index at path holds documents that were
+// added without an embedding model.
+func keywordOnlyIndex(path string) bool {
+	info, err := index.Inspect(path)
+	return err == nil && info.Docs > 0 && index.KeywordOnly(info.Embedder)
 }
 
 func validateID(id string) error {
