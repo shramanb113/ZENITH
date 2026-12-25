@@ -13,11 +13,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
-	"github.com/shramanb113/ZENITH/internal/core/retrieval"
 	"github.com/shramanb113/ZENITH/internal/serve/filterform"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
@@ -69,7 +67,7 @@ var (
 	collectionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
 
-func callCollection(method, optsJSON string) (any, error) {
+func callCollection(ctx context.Context, method, optsJSON string) (any, error) {
 	if method == "collection_close" {
 		return true, closeCollections()
 	}
@@ -102,7 +100,7 @@ func callCollection(method, optsJSON string) (any, error) {
 	}
 	switch method {
 	case "collection_index":
-		return a.index(db)
+		return a.index(ctx, db)
 	case "collection_search":
 		return a.search(db)
 	case "collection_read":
@@ -201,8 +199,7 @@ func closeCollections() error {
 	return errors.Join(errs...)
 }
 
-func (a *collectionArgs) index(db *zenith.DB) (any, error) {
-	ctx := context.Background()
+func (a *collectionArgs) index(ctx context.Context, db *zenith.DB) (any, error) {
 	out := map[string]any{"added": 0, "updated": 0, "unchanged": 0, "removed": 0, "failed": []string{}}
 	if a.Documents != nil {
 		if len(a.Documents) == 0 {
@@ -303,19 +300,6 @@ func (a *collectionArgs) search(db *zenith.DB) (any, error) {
 	if a.TopK > 10 {
 		ro.Candidates = 3 * a.TopK
 	}
-	// Citations carry no text, and cutting it out of the context by its "[n] "
-	// marks is unsafe: a document may hold such a mark itself. So keep each
-	// piece as the assembler measures it; the last one numbered n is the one
-	// it put in.
-	pieces := map[int]string{}
-	ro.CountTokens = func(s string) int {
-		if mark, body, ok := strings.Cut(s, " "); ok {
-			if n, err := strconv.Atoi(strings.Trim(mark, "[]")); err == nil && mark == fmt.Sprintf("[%d]", n) {
-				pieces[n] = body
-			}
-		}
-		return retrieval.ApproxTokens(s)
-	}
 	pc, err := db.Retrieve(context.Background(), a.Query, ro, opts...)
 	if err != nil {
 		return nil, err
@@ -323,7 +307,7 @@ func (a *collectionArgs) search(db *zenith.DB) (any, error) {
 	sources := make([]map[string]any, len(pc.Citations))
 	for i, c := range pc.Citations {
 		sources[i] = sourceOf(c)
-		sources[i]["text"] = pieces[c.N]
+		sources[i]["text"] = c.Text
 	}
 	return map[string]any{"context": pc.Text, "sources": sources, "tokens": pc.Tokens, "truncated": pc.Truncated}, nil
 }

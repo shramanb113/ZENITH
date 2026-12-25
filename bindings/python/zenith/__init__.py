@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import math
 import os
+import threading
 import weakref
 from typing import Any, Dict, Iterable, List, Optional
 
 from . import _native
 from .errors import (
+    CancelledError,
     ClosedError,
     EmbedderMismatchError,
     EmbeddingError,
@@ -39,7 +41,7 @@ __all__ = [
     "open", "Database", "library_info", "ABI_VERSION", "__version__",
     "ZenithError", "InvalidArgumentError", "NotFoundError", "ClosedError", "LockedError",
     "SemanticUnavailableError", "EmbedderMismatchError", "IncompatibleVersionError",
-    "IndexFullError", "EmbeddingError", "LibraryError", "ForkError",
+    "IndexFullError", "EmbeddingError", "LibraryError", "CancelledError", "ForkError",
 ]
 
 
@@ -64,6 +66,9 @@ def _attr_value(key: str, v: Any) -> Any:
     if isinstance(v, (str, bool)):
         return _text(f"attribute {key!r}", v, allow_empty=True) if isinstance(v, str) else v
     if isinstance(v, (int, float)):
+        # Numbers are stored as 64-bit floats, which would round a larger int.
+        if isinstance(v, int) and abs(v) > 2**53:
+            raise InvalidArgumentError(f"attribute {key!r}: {v} is too large to store exactly; store it as a str")
         if isinstance(v, float) and not math.isfinite(v):
             raise InvalidArgumentError(f"attribute {key!r} must be a finite number")
         return v
@@ -110,6 +115,56 @@ def _flatten(md: Any, prefix: str = "", out: Optional[dict] = None, depth: int =
     return out
 
 
+def _run_job(call: Any, on_progress: Any, cancel_event: Any) -> Any:
+    """Run a long native call with progress reports and cancellation. call is
+    given the extra arguments to send with it. It runs on another thread, so
+    that this one can report (and take Ctrl+C)."""
+    if on_progress is None and cancel_event is None:
+        return call({})
+    if on_progress is not None and not callable(on_progress):
+        raise InvalidArgumentError("on_progress must be callable")
+    if cancel_event is not None and cancel_event.is_set():
+        raise CancelledError("cancelled before it started")
+    job = _native.call("job_start")["job"]
+    outcome: List[Any] = []
+
+    def run() -> None:
+        try:
+            outcome.append((True, call({"job": job})))
+        except BaseException as e:  # noqa: BLE001  - raised again by the caller's thread
+            outcome.append((False, e))
+
+    seen = 0
+
+    def report() -> None:
+        nonlocal seen
+        if on_progress is None:
+            return
+        status = _native.call("job_status", job=job)
+        if status["seq"] != seen:
+            seen = status["seq"]
+            on_progress(status["done"], status["total"])
+
+    worker = threading.Thread(target=run, name="zenith-job")
+    try:
+        worker.start()
+        while worker.is_alive():
+            if cancel_event is not None and cancel_event.is_set():
+                _native.call("job_cancel", job=job)
+            worker.join(0.05)
+            report()
+        ok, value = outcome[0]
+        if not ok:
+            raise value
+        report()
+        return value
+    finally:
+        if worker.is_alive():  # on_progress raised, or Ctrl+C
+            _native.call("job_cancel", job=job)
+            worker.join()
+        _native.call("job_end", job=job)
+
+
 def _close_handle(handle: int) -> None:
     try:
         _native.call("close", handle=handle)
@@ -146,11 +201,16 @@ class Database:
         _native.call("add", handle=self._handle(), id=_text("id", id), text=_text("text", text),
                      attrs=_attrs(attrs))
 
-    def add_many(self, docs: Iterable[Any]) -> int:
+    def add_many(self, docs: Iterable[Any], on_progress: Any = None,
+                 cancel_event: Optional[threading.Event] = None) -> int:
         """Store many documents at once, all or nothing, and far faster than ``add`` in a loop.
 
         Each item is ``(id, text)``, ``(id, text, attrs_dict)`` or
         ``{"id": ..., "text": ..., "attrs": {...}}``. Returns how many were stored.
+
+        ``on_progress(done, total)`` is told how many passages are embedded so far.
+        Setting ``cancel_event`` from another thread (or from ``on_progress``) raises
+        CancelledError and stores nothing.
         """
         batch = []
         for i, d in enumerate(docs):
@@ -167,12 +227,16 @@ class Database:
                     f"document {i} must be (id, text), (id, text, attrs) or a dict, not {d!r:.60}")
             if attrs is not None and not isinstance(attrs, dict):
                 raise InvalidArgumentError(f"document {i}: attrs must be a dict")
-            batch.append({"id": _text("id", did), "text": _text("text", text), "attrs": _attrs(attrs or {})})
+            batch.append({"id": _text(f"document {i}: id", did),
+                          "text": _text(f"document {i} ({did!r}): text", text), "attrs": _attrs(attrs or {})})
         if not batch:
             return 0
-        return _native.call("add_many", handle=self._handle(), docs=batch)
+        handle = self._handle()
+        return _run_job(lambda job: _native.call("add_many", handle=handle, docs=batch, **job),
+                        on_progress, cancel_event)
 
-    def add_file(self, path: Any, id: Optional[str] = None, **attrs: Any) -> int:
+    def add_file(self, path: Any, id: Optional[str] = None, *, on_progress: Any = None,
+                 cancel_event: Optional[threading.Event] = None, **attrs: Any) -> int:
         """Read a PDF or text file, cut it into passages and store them all at once.
 
         Every passage keeps ``source`` (the file's path) and, for a PDF, ``page`` as
@@ -181,12 +245,13 @@ class Database:
         its passages are stored as ``<id>#p<page>#c<n>``. Adding the same file again
         replaces it. Returns how many passages were stored. Empty, binary and
         unsupported files raise InvalidArgumentError; a missing file, NotFoundError.
+        ``on_progress`` and ``cancel_event`` work as in ``add_many``.
         """
         args: Dict[str, Any] = {"handle": self._handle(), "path": _text("path", os.fspath(path)),
                                 "attrs": _attrs(attrs)}
         if id is not None:
             args["id"] = _text("id", id)
-        return _native.call("add_file", **args)
+        return _run_job(lambda job: _native.call("add_file", **args, **job), on_progress, cancel_event)
 
     def delete(self, id: str) -> None:
         """Remove a document, or the file add_file stored under id; a missing id is not an error."""
@@ -311,30 +376,37 @@ def configure(dir: Any = None, embedder: Optional[str] = None,  # noqa: A002
     _config.update(config)
 
 
-def _collection(method: str, collection: str, **args: Any) -> Any:
+def _collection(method: str, collection: str, job: Optional[dict] = None, **args: Any) -> Any:
     options = dict(_config, collection=_text("collection", collection))
     options.update({k: v for k, v in args.items() if v is not None})
-    return _native.call(method, options=options)
+    return _native.call(method, options=options, **(job or {}))
 
 
 def index(*, collection: str, path: Any = None, documents: Optional[Iterable[Any]] = None,
-          metadata: Optional[dict] = None) -> Dict[str, Any]:
+          metadata: Optional[dict] = None, on_progress: Any = None,
+          cancel_event: Optional[threading.Event] = None) -> Dict[str, Any]:
     """Index a file, a folder, or ``documents=[{"id", "text", "metadata"}]``.
 
     Running it again on a folder updates changed files and drops deleted ones.
     Returns ``{"added", "updated", "unchanged", "removed", "failed"}``.
+
+    ``on_progress(done, total)`` counts the passages embedded of the documents or
+    of the file at hand. Setting ``cancel_event`` raises CancelledError: a batch of
+    documents is then not stored; files of a folder already finished stay.
     """
     if documents is not None:
         docs = []
         for i, d in enumerate(documents):
             if not isinstance(d, dict) or set(d) - {"id", "text", "metadata"}:
                 raise InvalidArgumentError(f"documents[{i}] must be a dict with id, text and optionally metadata")
-            docs.append({"id": _text("id", d.get("id")), "text": _text("text", d.get("text")),
+            docs.append({"id": _text(f"documents[{i}].id", d.get("id")),
+                         "text": _text(f"documents[{i}] ({d.get('id')!r}): text", d.get("text")),
                          "metadata": _attrs(_flatten(d.get("metadata") or {}))})
         documents = docs
-    return _collection("collection_index", collection,
-                       path=None if path is None else _text("path", os.fspath(path)),
-                       documents=documents, metadata=_attrs(_flatten(metadata or {})))
+    args = dict(path=None if path is None else _text("path", os.fspath(path)),
+                documents=documents, metadata=_attrs(_flatten(metadata or {})))
+    return _run_job(lambda job: _collection("collection_index", collection, job, **args),
+                    on_progress, cancel_event)
 
 
 def search(*, collection: str, query: str, mode: Optional[str] = None, top_k: Optional[int] = None,

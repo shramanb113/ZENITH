@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -124,8 +123,9 @@ type Manager struct {
 	embName string // EmbedderName(cfg.Embedder), computed once
 	rootKey string // filepath.Abs(cfg.Root), for registeredRoots
 
-	mu      sync.Mutex
-	entries map[string]*entry
+	mu       sync.Mutex
+	creating map[string]bool // ids a Create of this Manager is working on
+	entries  map[string]*entry
 	openLRU *list.List // front = most recently used; values are *entry
 	closed  bool
 }
@@ -191,6 +191,8 @@ func New(cfg Config) (*Manager, error) {
 		embName: EmbedderName(cfg.Embedder),
 		rootKey: absRoot,
 		entries: make(map[string]*entry),
+
+		creating: make(map[string]bool),
 		openLRU: list.New(),
 	}
 	if err := m.scan(); err != nil {
@@ -225,19 +227,6 @@ func (m *Manager) scan() error {
 		if err != nil {
 			m.cfg.Log.Error("collections: skipping unreadable collection", "dir", name, "error", err)
 			continue
-		}
-
-		// Stale-lock workaround: pkg/zenith's lock is only considered stale if
-		// its PID is dead. In a container the server restarts as PID 1 every
-		// time, so a lock left by a SIGKILLed previous instance would read "1",
-		// which looks alive forever. Removing it here is safe: this root is
-		// registered to this Manager alone (above) and nothing has been opened
-		// yet, so there is no other owner of the lock to race with.
-		lockPath := filepath.Join(dir, "index.db.lock")
-		if data, err := os.ReadFile(lockPath); err == nil {
-			if strings.TrimSpace(string(data)) == strconv.Itoa(os.Getpid()) {
-				_ = os.Remove(lockPath)
-			}
 		}
 
 		m.entries[name] = &entry{id: name, dir: dir, meta: meta}
@@ -322,7 +311,8 @@ func (m *Manager) acquire(id string) (*entry, error) {
 			return nil, ErrShuttingDown
 		}
 		if !e.deleted && e.db == nil {
-			if m.cfg.Shared && !e.reload() {
+			// Always: another process may have written since, shared or not.
+			if !e.reload() {
 				e.life.Unlock()
 				m.forget(e)
 				return nil, ErrNotFound
@@ -422,6 +412,32 @@ func (m *Manager) With(ctx context.Context, id string, fn func(db *zenith.DB) er
 	return fn(e.db)
 }
 
+// openIndex is replaced in tests.
+var openIndex = zenith.Open
+
+// awaitMeta gives another process that is creating the collection in dir time
+// to finish, so that it can be used as soon as Create says it exists.
+func (m *Manager) awaitMeta(dir string) {
+	if !m.cfg.Shared {
+		return
+	}
+	for deadline := time.Now().Add(min(m.cfg.LockWait, 5*time.Second)); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, err := readMeta(dir); err == nil {
+			return
+		}
+	}
+}
+
+// noMeta reports whether dir is a folder with no metadata file at all. One that
+// cannot be read is not replaced.
+func noMeta(dir string) bool {
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, metaFileName))
+	return os.IsNotExist(err)
+}
+
 // Create provisions a new collection and returns its info plus its
 // plaintext API key (shown only here and by RotateKey).
 func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
@@ -457,20 +473,69 @@ func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
 		m.mu.Unlock()
 		return Info{}, "", ErrExists
 	}
+	busy := m.creating[id]
+	m.creating[id] = true
 	m.mu.Unlock()
 
 	dir := filepath.Join(m.cfg.Root, id)
+	if busy {
+		m.awaitMeta(dir)
+		return Info{}, "", ErrExists
+	}
+	defer func() {
+		m.mu.Lock()
+		delete(m.creating, id)
+		m.mu.Unlock()
+	}()
+
+	// A folder that is there without metadata may be what a process killed
+	// while creating the collection left; holding the index lock tells.
+	adopting := false
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		if os.IsExist(err) {
+		if !os.IsExist(err) {
+			return Info{}, "", err
+		}
+		m.awaitMeta(dir)
+		if !noMeta(dir) {
 			return Info{}, "", ErrExists
 		}
-		return Info{}, "", err
+		adopting = true
+	}
+	// Never remove a folder this call did not make.
+	remove := func() {
+		if !adopting {
+			os.RemoveAll(dir)
+		}
 	}
 
 	plain, keyHash, err := newKey()
 	if err != nil {
-		os.RemoveAll(dir)
+		remove()
 		return Info{}, "", err
+	}
+
+	// The metadata is what other processes find a collection by, so it is
+	// written last: until then nobody else can be using the folder, and it is
+	// safe to remove.
+	db, err := openIndex(filepath.Join(dir, "index.db"), m.openOpts(id)...)
+	if err != nil {
+		if adopting {
+			return Info{}, "", ErrExists // locked or damaged: not ours to finish
+		}
+		if !errors.Is(err, zenith.ErrLocked) {
+			remove()
+		}
+		return Info{}, "", err
+	}
+	discard := func() {
+		_ = db.Close()
+		remove()
+	}
+	// Another process may have finished the collection before the lock was ours.
+	// An interrupted creation left no documents, so a folder with some is not one.
+	if !noMeta(dir) || (adopting && db.Count() > 0) {
+		_ = db.Close()
+		return Info{}, "", ErrExists
 	}
 
 	now := m.cfg.Now()
@@ -478,14 +543,12 @@ func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
 		Version: 1, ID: id, CreatedAt: now, Embedder: m.embName,
 		KeySHA256: keyHash, MaxDocs: maxDocs, MaxBodyBytes: maxBody,
 	}
-	if err := writeMeta(dir, meta); err != nil {
-		os.RemoveAll(dir)
-		return Info{}, "", err
+	if m.isClosed() {
+		discard()
+		return Info{}, "", ErrShuttingDown
 	}
-
-	db, err := zenith.Open(filepath.Join(dir, "index.db"), m.openOpts(id)...)
-	if err != nil {
-		os.RemoveAll(dir)
+	if err := writeMeta(dir, meta); err != nil {
+		discard()
 		return Info{}, "", err
 	}
 
@@ -493,8 +556,7 @@ func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
 	m.mu.Lock()
 	if m.closed { // CloseAll ran meanwhile and will not see this one
 		m.mu.Unlock()
-		_ = db.Close()
-		os.RemoveAll(dir)
+		_ = db.Close() // published, so it may be in use elsewhere: keep it
 		return Info{}, "", ErrShuttingDown
 	}
 	e.elem = m.openLRU.PushFront(e)
@@ -683,6 +745,7 @@ func (m *Manager) RotateKey(id string) (string, error) {
 
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
+	e.reload() // not to save an old document count over a newer one
 	if err := e.setMeta(func(m *Meta) { m.KeySHA256 = hash }); err != nil {
 		return "", err
 	}
@@ -745,7 +808,7 @@ func (m *Manager) Upsert(ctx context.Context, id string, docs map[string]string,
 		return UpsertResult{}, err
 	}
 
-	if err := e.setMeta(func(m *Meta) { m.Dirty = false }); err != nil {
+	if err := e.recount(); err != nil {
 		return UpsertResult{}, err
 	}
 
@@ -766,13 +829,17 @@ func (m *Manager) DeleteDoc(ctx context.Context, id, docID string) error {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 
-	if _, found, _ := e.db.Get(docID); !found {
-		return ErrDocNotFound
-	}
+	// A file is stored as passages only, so its id has no text of its own:
+	// whether anything was removed shows in the count.
+	_, found, _ := e.db.Get(docID)
+	before := e.db.Count()
 	if err := e.db.Delete(ctx, docID); err != nil {
 		return err
 	}
-	if err := e.setMeta(func(m *Meta) { m.DocCount-- }); err != nil {
+	if !found && e.db.Count() == before {
+		return ErrDocNotFound
+	}
+	if err := e.recount(); err != nil {
 		return err
 	}
 	metrics.CollectionDocuments.WithLabelValues(id).Set(float64(e.metaSnapshot().DocCount))

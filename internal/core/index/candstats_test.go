@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"os"
 	"testing"
 
@@ -32,7 +33,7 @@ func TestCandidateStats(t *testing.T) {
 			raw = append(raw, tk.Term)
 		}
 		e.mu.RLock()
-		kw := e.lexicalPass(plainTerms(raw), e.config.PhoneticWeight)
+		kw, _ := e.lexicalPass(context.Background(), plainTerms(raw), e.config.PhoneticWeight)
 		bm := e.bm25.Query(raw)
 		e.mu.RUnlock()
 		cand += len(kw)

@@ -44,6 +44,11 @@ type Config struct {
 	// is not this machine. Set it for a server with no key on a loopback
 	// address, which any site the user visits could otherwise reach.
 	LocalOnly bool
+	// NoWebPages is for a server with no key on any other address. It refuses
+	// a foreign Origin, and a Host that is a public-looking name, which is what
+	// DNS rebinding sends. Programs calling by IP address or by a one-word
+	// name, such as a compose service, are still answered.
+	NoWebPages bool
 	// CORSOrigins are the web origins (see ParseOrigin) whose pages may call
 	// this server. Ignored without a Key: a keyless server never answers a
 	// web page from elsewhere.
@@ -85,6 +90,7 @@ type namespace struct {
 
 // Server is an http.Handler factory plus the namespace table. Safe for concurrent use.
 type Server struct {
+	retired []*zenith.DB // dropped under mu, closed by unlockAndClose
 	cfg Config
 	ana *analysis.StandardAnalyzer
 	mu  sync.Mutex
@@ -130,15 +136,15 @@ func New(cfg Config) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.Register(mux)
-	if !s.cfg.LocalOnly {
+	if !s.cfg.LocalOnly && !s.cfg.NoWebPages {
 		if s.cfg.Key != "" && len(s.cfg.CORSOrigins) > 0 {
 			return cors(s.cfg.CORSOrigins, mux)
 		}
 		return mux
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !localRequest(r) {
-			http.Error(w, "refused: without --key this server answers only requests addressed to and coming from this machine", http.StatusForbidden)
+		if !localRequest(r, !s.cfg.LocalOnly) {
+			http.Error(w, "refused: without --key this server answers no web page from elsewhere and no request addressed to it by a name that is not local; set a key", http.StatusForbidden)
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -147,19 +153,29 @@ func (s *Server) Handler() http.Handler {
 
 // localRequest reports whether r is addressed to this machine by a loopback
 // name and, when a browser says where it comes from, comes from it too.
-func localRequest(r *http.Request) bool {
-	local := func(host string) bool {
+// network also lets it be addressed by an IP address or a private name, none of
+// which a public web site can point at this server.
+func localRequest(r *http.Request, network bool) bool {
+	name := func(host string) string {
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h
 		}
-		host = strings.ToLower(strings.Trim(host, "[]"))
+		return strings.ToLower(strings.Trim(host, "[]"))
+	}
+	local := func(host string) bool {
+		host = name(host)
 		if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 			return true
 		}
 		ip := net.ParseIP(host)
 		return ip != nil && ip.IsLoopback()
 	}
-	if !local(r.Host) {
+	private := func(host string) bool {
+		host = name(host)
+		return host != "" && (net.ParseIP(host) != nil || !strings.Contains(host, ".") ||
+			strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal"))
+	}
+	if !local(r.Host) && !(network && private(r.Host)) {
 		return false
 	}
 	origin := r.Header.Get("Origin")
@@ -237,7 +253,7 @@ func (s *Server) Run(ctx context.Context, interval time.Duration) {
 // Sweep closes namespaces idle for longer than TTL.
 func (s *Server) Sweep() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockAndClose()
 	cutoff := s.cfg.Now().Add(-s.cfg.TTL)
 	for name, n := range s.ns {
 		if n.used.Before(cutoff) {
@@ -249,9 +265,20 @@ func (s *Server) Sweep() {
 // Close drops every namespace.
 func (s *Server) Close() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockAndClose()
 	for name := range s.ns {
 		s.dropLocked(name, "shutdown")
+	}
+}
+
+// unlockAndClose releases mu and then closes what dropLocked removed: closing
+// waits for a namespace's searches, which must not stall the other namespaces.
+func (s *Server) unlockAndClose() {
+	old := s.retired
+	s.retired = nil
+	s.mu.Unlock()
+	for _, db := range old {
+		_ = db.Close()
 	}
 }
 
@@ -262,7 +289,7 @@ func (s *Server) dropLocked(name, reason string) {
 	}
 	delete(s.ns, name)
 	s.lru.Remove(n.elem)
-	_ = n.db.Close()
+	s.retired = append(s.retired, n.db)
 	metrics.NamespacesActive.Dec()
 	metrics.NamespaceEvictionsTotal.WithLabelValues(reason).Inc()
 }
@@ -400,7 +427,7 @@ func (s *Server) putDocs(w http.ResponseWriter, r *http.Request) {
 	n := &namespace{db: db, ndocs: len(docs), spans: spans, used: s.cfg.Now()}
 	n.elem = s.lru.PushFront(name)
 	s.ns[name] = n
-	s.mu.Unlock()
+	s.unlockAndClose()
 	metrics.NamespacesActive.Inc()
 
 	s.cfg.Log.Info("namespace indexed", "ns", name, "docs", len(docs), "ms", time.Since(start).Milliseconds())
@@ -635,6 +662,6 @@ func (s *Server) facetsNS(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteNS(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.dropLocked(r.PathValue("ns"), "deleted")
-	s.mu.Unlock()
+	s.unlockAndClose()
 	w.WriteHeader(http.StatusNoContent)
 }

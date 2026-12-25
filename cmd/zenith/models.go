@@ -16,6 +16,7 @@ import (
 
 	"github.com/shramanb113/ZENITH/internal/ai/assetfetch"
 	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
+	"github.com/shramanb113/ZENITH/internal/ai/modelspec"
 )
 
 // Stand-ins in tests: whether the default model is compiled in, and the
@@ -141,9 +142,8 @@ var modelsPullCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("download failed: %w", err)
 		}
-		// The registry does not pin checksums (it names upstream files that can be
-		// re-exported), so record what was actually fetched next to it: a later
-		// `sha256sum` or support request can tell exactly which bytes are in use.
+		// Record what was fetched, so a later `sha256sum` or support request can
+		// tell exactly which bytes are in use.
 		_ = os.WriteFile(filepath.Join(dir, "model.sha256"), []byte(sum+"  model.onnx\n"), 0o644)
 		fmt.Printf("  %s  %s (%s)\n", green("✓"), filepath.Join(dir, "model.onnx"), formatBytes(n))
 		fmt.Printf("  %s  sha256 %s\n", muted("·"), sum)
@@ -180,8 +180,12 @@ func fileExists(p string) bool {
 	return err == nil && !st.IsDir()
 }
 
+// checksumFor is replaced in tests.
+var checksumFor = modelspec.SHA256
+
 // downloadModel fetches url to dest atomically (temp file + rename), returning
-// the SHA-256 and size of what was written.
+// the SHA-256 and size of what was written. A registry file with other bytes
+// than its pinned hash never reaches dest.
 func downloadModel(url, dest string) (sum string, n int64, err error) {
 	client := &http.Client{Timeout: 30 * time.Minute}
 	resp, err := client.Get(url)
@@ -213,11 +217,16 @@ func downloadModel(url, dest string) (sum string, n int64, err error) {
 		os.Remove(tmp)
 		return "", 0, fmt.Errorf("empty response from %s", url)
 	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if want := checksumFor(url); want != "" && got != want {
+		os.Remove(tmp)
+		return "", 0, fmt.Errorf("checksum mismatch for %s: got %s, want %s", url, got, want)
+	}
 	if err := os.Rename(tmp, dest); err != nil {
 		os.Remove(tmp)
 		return "", 0, err
 	}
-	return hex.EncodeToString(h.Sum(nil)), n, nil
+	return got, n, nil
 }
 
 // pullDefaultModel installs the default model and the onnxruntime library

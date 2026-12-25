@@ -8,6 +8,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +17,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
+	"time"
 
 	"github.com/shramanb113/ZENITH/internal/ai/modelspec"
 )
@@ -39,6 +42,7 @@ type ortRelease struct {
 	archive  string // "zip" or "tgz"
 	libInZip string // path of the .dll/.so/.dylib inside the archive
 	outName  string // name to save to assets/
+	sha256   string // of the archive, as the release page publishes it
 }
 
 var ortReleases = map[string]ortRelease{
@@ -47,24 +51,28 @@ var ortReleases = map[string]ortRelease{
 		archive:  "zip",
 		libInZip: fmt.Sprintf("onnxruntime-win-x64-%s/lib/onnxruntime.dll", ORTVersion),
 		outName:  "onnxruntime.dll",
+		sha256:   "da753f762bf2400e7191ec594086b186a7051d5af8dc886f6e2020c2403df738",
 	},
 	"linux/amd64": {
 		url:      fmt.Sprintf("https://github.com/microsoft/onnxruntime/releases/download/v%s/onnxruntime-linux-x64-%s.tgz", ORTVersion, ORTVersion),
 		archive:  "tgz",
 		libInZip: fmt.Sprintf("onnxruntime-linux-x64-%s/lib/libonnxruntime.so.%s", ORTVersion, ORTVersion),
 		outName:  "libonnxruntime.so",
+		sha256:   "e0a8998e70416801f9a634a8ea1d369a255ff109741469f9d99cf369a46a1492",
 	},
 	"darwin/arm64": {
 		url:      fmt.Sprintf("https://github.com/microsoft/onnxruntime/releases/download/v%s/onnxruntime-osx-arm64-%s.tgz", ORTVersion, ORTVersion),
 		archive:  "tgz",
 		libInZip: fmt.Sprintf("onnxruntime-osx-arm64-%s/lib/libonnxruntime.%s.dylib", ORTVersion, ORTVersion),
 		outName:  "libonnxruntime.dylib",
+		sha256:   "65405dc8793c86cadb98b5e07f6d3bdde84f8300f1b030d4736b41c17610d6c1",
 	},
 	"darwin/amd64": {
 		url:      fmt.Sprintf("https://github.com/microsoft/onnxruntime/releases/download/v%s/onnxruntime-osx-x86_64-%s.tgz", ortVersionDarwinAmd64, ortVersionDarwinAmd64),
 		archive:  "tgz",
 		libInZip: fmt.Sprintf("onnxruntime-osx-x86_64-%s/lib/libonnxruntime.%s.dylib", ortVersionDarwinAmd64, ortVersionDarwinAmd64),
 		outName:  "libonnxruntime.dylib",
+		sha256:   "a8e43edcaa349cbfc51578a7fc61ea2b88793ccf077b4bc65aca58999d20cf0f",
 	},
 }
 
@@ -114,20 +122,31 @@ func Fetch(w io.Writer, spec modelspec.Spec, modelPath, libPath string) error {
 		}
 	}
 	fmt.Fprintf(w, "Downloading %s (~%d MB) from HuggingFace...\n", spec.ID, spec.SizeMB)
-	if err := downloadFile(spec.ModelURL, modelPath); err != nil {
-		return fmt.Errorf("model download failed: %w", err)
+	// A model with its own vocabulary or dense layer needs them beside it.
+	dir := filepath.Dir(modelPath)
+	files := []struct{ url, path string }{{spec.ModelURL, modelPath}}
+	if spec.VocabURL != "" {
+		files = append(files, struct{ url, path string }{spec.VocabURL, filepath.Join(dir, "vocab.txt")})
 	}
-	fmt.Fprintf(w, "  %s\n", modelPath)
+	if spec.DenseURL != "" {
+		files = append(files, struct{ url, path string }{spec.DenseURL, filepath.Join(dir, "dense.safetensors")})
+	}
+	for _, f := range files {
+		if err := downloadFile(f.url, f.path, checksumFor(f.url)); err != nil {
+			return fmt.Errorf("model download failed: %w", err)
+		}
+		fmt.Fprintf(w, "  %s\n", f.path)
+	}
 	fmt.Fprintf(w, "Downloading onnxruntime %s for %s...\n", VersionFor(platform), platform)
-	data, err := fetchBytes(rel.url)
-	if err != nil {
+	var data bytes.Buffer
+	if err := fetch(&data, rel.url, rel.sha256); err != nil {
 		return fmt.Errorf("onnxruntime download failed: %w", err)
 	}
 	extract := extractFromTGZ
 	if rel.archive == "zip" {
 		extract = extractFromZip
 	}
-	if err := extract(data, rel.libInZip, libPath+".part"); err != nil {
+	if err := extract(data.Bytes(), rel.libInZip, libPath+".part"); err != nil {
 		return fmt.Errorf("onnxruntime extract failed: %w", err)
 	}
 	if err := os.Rename(libPath+".part", libPath); err != nil {
@@ -137,29 +156,51 @@ func Fetch(w io.Writer, spec modelspec.Spec, modelPath, libPath string) error {
 	return nil
 }
 
-// downloadFile writes url to dest through a temporary file, so an interrupted
-// download never leaves a partial model where a loader would find it.
-func downloadFile(url, dest string) error {
-	data, err := fetchBytes(url)
+// checksumFor is replaced in tests.
+var checksumFor = modelspec.SHA256
+
+// downloadFile writes url to dest through a temporary file, so neither an
+// interrupted download nor one with the wrong contents reaches dest.
+func downloadFile(url, dest, sum string) error {
+	tmp := dest + ".part"
+	f, err := os.Create(tmp)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(dest+".part", data, 0o644); err != nil {
+	err = fetch(f, url, sum)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp)
 		return err
 	}
-	return os.Rename(dest+".part", dest)
+	return os.Rename(tmp, dest)
 }
 
-func fetchBytes(url string) ([]byte, error) {
-	resp, err := http.Get(url)
+var client = &http.Client{Timeout: 30 * time.Minute}
+
+// fetch copies url into w and fails unless the bytes have the SHA-256 sum.
+func fetch(w io.Writer, url, sum string) error {
+	if sum == "" {
+		return fmt.Errorf("no pinned checksum for %s", url)
+	}
+	resp, err := client.Get(url)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
+		return fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
 	}
-	return io.ReadAll(resp.Body)
+	h := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(w, h), resp.Body); err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
+		return fmt.Errorf("checksum mismatch for %s: got %s, want %s", url, got, sum)
+	}
+	return nil
 }
 
 func extractFromZip(data []byte, target, dest string) error {

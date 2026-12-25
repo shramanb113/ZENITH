@@ -1,7 +1,9 @@
 package zenith
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -15,47 +17,102 @@ var inProcReg sync.Map // map[string]struct{}
 type fileLock struct {
 	absPath  string
 	lockPath string
+	file     *os.File // holds the operating-system lock while open
 }
 
+// osLockMark ends the lock file of a holder that also holds an operating-system
+// lock on it. The kernel drops that lock when the process exits, so whoever can
+// take it knows the holder is gone without looking at PIDs.
+const osLockMark = "flock"
+
+var errLockHeld = errors.New("lock held")
+
 // acquireLock grabs both the in-process registry slot and a cross-process
-// lock file at absPath+".lock". Returns ErrLocked immediately if either is
+// lock on absPath+".lock". Returns ErrLocked immediately if either is
 // already held. On success the caller must call release() when done.
 //
-// Stale lock files (left by a crashed process) are detected by reading the
-// PID stored inside and checking whether that process is still alive.
+// The PID written into the file still serves older binaries, and filesystems
+// that cannot lock.
 func acquireLock(absPath string) (*fileLock, error) {
 	// In-process check first — fast path.
 	if _, loaded := inProcReg.LoadOrStore(absPath, struct{}{}); loaded {
 		return nil, ErrLocked
 	}
-
-	lockPath := absPath + ".lock"
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	l, err := lockFile(absPath)
 	if err != nil {
-		if !os.IsExist(err) {
-			inProcReg.Delete(absPath)
+		inProcReg.Delete(absPath)
+		return nil, err
+	}
+	return l, nil
+}
+
+func lockFile(absPath string) (*fileLock, error) {
+	lockPath := absPath + ".lock"
+	for range 5 { // a releasing holder can remove the file under our feet
+		created := true
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+		if os.IsExist(err) {
+			created = false
+			f, err = os.OpenFile(lockPath, os.O_RDWR, 0o600)
+			if os.IsNotExist(err) {
+				continue
+			}
+		}
+		if err != nil {
 			return nil, fmt.Errorf("zenith: lock file: %w", err)
 		}
-
-		// Lock file exists — check for stale lock (dead process).
-		if stale := isStale(lockPath); !stale {
-			inProcReg.Delete(absPath)
+		lockErr := tryLockFile(f)
+		if errors.Is(lockErr, errLockHeld) {
+			f.Close()
 			return nil, ErrLocked
 		}
-
-		// Stale lock — remove and retry once.
-		os.Remove(lockPath)
-		f, err = os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if !stillAt(f, lockPath) {
+			f.Close()
+			continue
+		}
+		data, err := io.ReadAll(f)
 		if err != nil {
-			inProcReg.Delete(absPath)
+			f.Close()
 			return nil, ErrLocked
 		}
+		if !abandoned(string(data), lockErr == nil, created) {
+			f.Close()
+			return nil, ErrLocked
+		}
+		token := lockToken(lockErr == nil)
+		if err := f.Truncate(0); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("zenith: lock file: %w", err)
+		}
+		if _, err := f.WriteAt([]byte(token), 0); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("zenith: lock file: %w", err)
+		}
+		return &fileLock{absPath: absPath, lockPath: lockPath, file: f}, nil
 	}
+	return nil, ErrLocked
+}
 
-	f.WriteString(lockToken())
-	f.Close()
+// stillAt reports whether f is still the file named path.
+func stillAt(f *os.File, path string) bool {
+	a, errA := f.Stat()
+	b, errB := os.Stat(path)
+	return errA == nil && errB == nil && os.SameFile(a, b)
+}
 
-	return &fileLock{absPath: absPath, lockPath: lockPath}, nil
+// abandoned reports whether an existing lock file may be taken over. locked
+// says that we hold the operating-system lock on it.
+func abandoned(content string, locked, created bool) bool {
+	fields := strings.Fields(content)
+	switch {
+	case len(fields) == 0:
+		// Without the OS lock, an empty file someone else made may be one a
+		// holder is about to write.
+		return locked || created
+	case locked && len(fields) == 3 && fields[2] == osLockMark:
+		return true
+	}
+	return isStale(fields)
 }
 
 // lockToken formats this process's lock-file contents: PID, plus a
@@ -63,9 +120,15 @@ func acquireLock(absPath string) (*fileLock, error) {
 // processStartToken). The token lets isStale tell a live process that
 // genuinely holds the lock apart from an unrelated process that merely
 // inherited the same, recycled PID after the original holder died.
-func lockToken() string {
+func lockToken(locked bool) string {
 	pid := os.Getpid()
-	if tok, ok := processStartToken(pid); ok {
+	tok, ok := processStartToken(pid)
+	switch {
+	case locked && ok:
+		return fmt.Sprintf("%d %s %s\n", pid, tok, osLockMark)
+	case locked:
+		return fmt.Sprintf("%d - %s\n", pid, osLockMark)
+	case ok:
 		return fmt.Sprintf("%d %s\n", pid, tok)
 	}
 	return fmt.Sprintf("%d\n", pid)
@@ -73,53 +136,33 @@ func lockToken() string {
 
 // release removes the lock file and frees the in-process registry slot.
 func (l *fileLock) release() {
-	os.Remove(l.lockPath)
+	removeLockFile(l.file, l.lockPath)
 	inProcReg.Delete(l.absPath)
 }
 
-// isStale reads the PID (and, if present, the process-start token) from the
-// lock file and returns true if the original holder is gone. A lock file
-// predates this token (or was written on a platform with no
-// processStartToken support) is just "<pid>\n" — that format, and a
-// still-alive PID whose current start token can't be read either, falls
-// back to plain PID-liveness, unchanged from before this disambiguator
-// existed.
+// isStale decides from the PID (and, if present, the process-start token) in a
+// lock file whether its holder is gone. It is the only test for files written
+// by older binaries, which hold no operating-system lock.
 //
-// When a stored token IS present and the PID is alive, the stored token is
-// compared against that PID's *current* start token: a mismatch means the
-// OS recycled the PID for an unrelated process after the true holder died,
-// so the lock is stale even though some process answers to that PID right
-// now. This closes the race where rapid process churn lets a dead holder's
-// PID be reused before the staleness check runs (see
-// TestCollections_SurvivesHardKill).
-//
-// Returns false (not stale) on any read error so we err on the side of
-// caution.
-func isStale(lockPath string) bool {
-	data, err := os.ReadFile(lockPath)
-	if err != nil {
-		return false
-	}
-	fields := strings.Fields(string(data))
-	if len(fields) == 0 {
-		return false
-	}
+// Our own PID is stale: this process holds no such lock (the in-process
+// registry says so), so an earlier life did, as PID 1 does after a container
+// restart. When a stored token is present and the PID is alive, a different
+// current token means the OS recycled the PID.
+func isStale(fields []string) bool {
 	pid, err := strconv.Atoi(fields[0])
 	if err != nil {
 		return false
 	}
-	if !processAlive(pid) {
+	if pid == os.Getpid() || !processAlive(pid) {
 		return true
 	}
-	if len(fields) < 2 {
-		// Legacy lock file, or no token was available when it was written.
+	if len(fields) < 2 || fields[1] == "-" {
 		return false
 	}
-	storedToken := fields[1]
 	currentToken, ok := processStartToken(pid)
 	if !ok {
 		// Can't read the current token to compare — don't guess stale.
 		return false
 	}
-	return currentToken != storedToken
+	return currentToken != fields[1]
 }

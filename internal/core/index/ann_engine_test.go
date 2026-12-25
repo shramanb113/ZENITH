@@ -102,9 +102,11 @@ func TestANN_MatchesExactSearchClosely(t *testing.T) {
 	if err := exact.AddBatch(ctx, docs); err != nil {
 		t.Fatal(err)
 	}
+	exact.WaitANN()
 	if err := fast.AddBatch(ctx, docs); err != nil {
 		t.Fatal(err)
 	}
+	fast.WaitANN()
 	if !fast.ANNActive() || exact.ANNActive() {
 		t.Fatalf("ANN active: fast=%v exact=%v", fast.ANNActive(), exact.ANNActive())
 	}
@@ -146,6 +148,7 @@ func TestANN_RespectsFilterDeleteAndReplace(t *testing.T) {
 	if err := e.AddBatch(ctx, docs); err != nil {
 		t.Fatal(err)
 	}
+	e.WaitANN()
 	if !e.ANNActive() {
 		t.Fatal("ANN should be active")
 	}
@@ -181,6 +184,7 @@ func TestANN_RespectsFilterDeleteAndReplace(t *testing.T) {
 	if err := e.Add(ctx, docs[20].ID, "zzzuniqueone zzzuniquetwo zzzuniquethree"); err != nil {
 		t.Fatal(err)
 	}
+	e.WaitANN()
 	rs, _ = e.Search(ctx, "zzzuniqueone zzzuniquetwo")
 	if len(rs) == 0 || rs[0].ID != docs[20].ID {
 		t.Fatalf("replaced doc not top hit: %+v", rs)
@@ -195,6 +199,7 @@ func TestANN_RebuiltAfterLoadAndBelowThresholdStaysExact(t *testing.T) {
 	if err := a.AddBatch(ctx, bagDocs(400, 3)); err != nil {
 		t.Fatal(err)
 	}
+	a.WaitANN()
 	if err := a.Save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -215,6 +220,7 @@ func TestANN_RebuiltAfterLoadAndBelowThresholdStaysExact(t *testing.T) {
 	if err := small.AddBatch(ctx, bagDocs(200, 4)); err != nil {
 		t.Fatal(err)
 	}
+	small.WaitANN()
 	if small.ANNActive() {
 		t.Fatal("corpus below threshold must stay on the exact path")
 	}

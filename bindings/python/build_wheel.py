@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -40,11 +41,18 @@ def main() -> None:
     out = Path(a.out)
     shutil.rmtree(out, ignore_errors=True)
     env = dict(os.environ, ZENITH_PLAT=a.plat)
+    # setuptools only packs a licence file that is inside the project folder.
+    licence = HERE / "LICENSE"
+    shutil.copy2(HERE.parent.parent / "LICENSE", licence)
     try:
         run(sys.executable, "-m", "build", "--wheel", "--outdir", out, cwd=HERE, env=env)
     finally:
         shutil.rmtree(dest_dir, ignore_errors=True)
+        licence.unlink()
     wheel = next(out.glob("*.whl"))
+    with zipfile.ZipFile(wheel) as z:
+        if not any(n.endswith(".dist-info/licenses/LICENSE") for n in z.namelist()):
+            sys.exit(f"{wheel.name} has no LICENSE")
     print("built", wheel.name)
 
     with tempfile.TemporaryDirectory() as td:

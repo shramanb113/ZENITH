@@ -3,7 +3,7 @@ const path = require('node:path');
 const os = require('node:os');
 const native = require('./native');
 const errors = require('./errors');
-const { InvalidArgumentError, ClosedError } = errors;
+const { InvalidArgumentError, ClosedError, CancelledError } = errors;
 
 const wellFormed = (s) => (typeof s.isWellFormed === 'function' ? s.isWellFormed() : !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(s));
 
@@ -66,6 +66,42 @@ function positiveInt(name, v) {
   return v;
 }
 
+/**
+ * Run a long native call with progress reports and an AbortSignal. run is given
+ * the job number to send with the call (undefined when neither is wanted).
+ */
+async function withJob({ onProgress, signal } = {}, run) {
+  if (onProgress !== undefined && typeof onProgress !== 'function') throw new InvalidArgumentError('onProgress must be a function');
+  if (signal !== undefined && typeof signal?.addEventListener !== 'function') throw new InvalidArgumentError('signal must be an AbortSignal');
+  if (!onProgress && !signal) return run(undefined);
+  if (signal?.aborted) throw new CancelledError('cancelled before it started');
+  const { job } = native.call('job_start', {});
+  const cancel = () => native.call('job_cancel', { job });
+  let seen = 0;
+  let failed;
+  const report = () => {
+    if (!onProgress || failed) return;
+    const { done, total, seq } = native.call('job_status', { job });
+    if (seq === seen) return;
+    seen = seq;
+    try { onProgress({ done, total }); } catch (e) { failed = { error: e }; cancel(); }
+  };
+  const timer = onProgress ? setInterval(report, 50) : undefined;
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    const result = await run(job);
+    report();
+    if (failed) throw failed.error;
+    return result;
+  } catch (e) {
+    throw failed ? failed.error : e;
+  } finally {
+    clearInterval(timer);
+    signal?.removeEventListener('abort', cancel);
+    native.call('job_end', { job });
+  }
+}
+
 const closer = new FinalizationRegistry((handle) => {
   try { native.call('close', { handle }); } catch (_) { /* finalizers must not throw */ }
 });
@@ -101,10 +137,10 @@ class Database {
   }
 
   /** addMany on another thread: a large batch takes seconds to embed, which would stall the event loop. */
-  async addManyAsync(docs) {
+  async addManyAsync(docs, options) {
     const batch = this._batch(docs);
     if (batch.length === 0) return 0;
-    return native.callAsync('add_many', { handle: this._handle(), docs: batch });
+    return withJob(options, (job) => native.callAsync('add_many', { handle: this._handle(), docs: batch, ...(job && { job }) }));
   }
 
   _batch(docs) {
@@ -118,7 +154,7 @@ class Database {
         if (unknown.length) throw new InvalidArgumentError(`document ${i}: unknown keys ${unknown.join(', ')}`);
         ({ id, text: body, attrs: a } = d);
       } else throw new InvalidArgumentError(`document ${i} must be [id, text], [id, text, attrs] or {id, text, attrs}`);
-      batch.push({ id: text('id', id), text: text('text', body), attrs: attrs(a) });
+      batch.push({ id: text(`document ${i}: id`, id), text: text(`document ${i} ('${id}'): text`, body), attrs: attrs(a) });
       i++;
     }
     return batch;
@@ -131,7 +167,10 @@ class Database {
   addFile(filePath, options) { return native.call('add_file', this._fileArgs(filePath, options)); }
 
   /** addFile on another thread. */
-  async addFileAsync(filePath, options) { return native.callAsync('add_file', this._fileArgs(filePath, options)); }
+  async addFileAsync(filePath, options) {
+    const args = this._fileArgs(filePath, options);
+    return withJob(options, (job) => native.callAsync('add_file', { ...args, ...(job && { job }) }));
+  }
 
   _fileArgs(filePath, { id, attrs: a } = {}) {
     const args = { handle: this._handle(), path: text('path', String(filePath)), attrs: attrs(a) };
@@ -238,11 +277,11 @@ function configure(o = {}) {
 
 const SNAKE = { minRelevance: 'min_relevance', maxPerSource: 'max_per_source', topK: 'top_k', contextBudget: 'context_budget', startLine: 'start_line', endLine: 'end_line', maxTokens: 'max_tokens' };
 
-async function collectionCall(method, o) {
+async function collectionCall(method, o, job) {
   const args = { ...config };
   for (const [k, v] of Object.entries(o)) args[SNAKE[k] || k] = v;
   text('collection', args.collection);
-  return native.callAsync(method, { options: args });
+  return native.callAsync(method, { options: args, ...(job && { job }) });
 }
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' &&
@@ -265,18 +304,18 @@ function flatten(md, prefix = '', out = {}, depth = 0) {
 }
 
 async function index(o) {
-  const a = options('index', o, ['collection', 'path', 'documents', 'metadata']);
+  const { onProgress, signal, ...a } = options('index', o, ['collection', 'path', 'documents', 'metadata', 'onProgress', 'signal']);
   if (a.metadata !== undefined) a.metadata = attrs(flatten(a.metadata)) || undefined;
   if (a.documents !== undefined) {
     a.documents = Array.from(a.documents, (d, i) => {
       const doc = options(`index documents[${i}]`, d, ['id', 'text', 'metadata']);
-      const out = { id: text('id', doc.id), text: text('text', doc.text) };
+      const out = { id: text(`documents[${i}].id`, doc.id), text: text(`documents[${i}] ('${doc.id}'): text`, doc.text) };
       const md = attrs(flatten(doc.metadata));
       if (md) out.metadata = md;
       return out;
     });
   }
-  return collectionCall('collection_index', a);
+  return withJob({ onProgress, signal }, (job) => collectionCall('collection_index', a, job));
 }
 
 async function search(o) {
@@ -329,3 +368,4 @@ module.exports.IncompatibleVersionError = errors.IncompatibleVersionError;
 module.exports.IndexFullError = errors.IndexFullError;
 module.exports.EmbeddingError = errors.EmbeddingError;
 module.exports.LibraryError = errors.LibraryError;
+module.exports.CancelledError = errors.CancelledError;

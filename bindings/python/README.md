@@ -9,6 +9,9 @@ built-in model there is no API key and your text stays on your machine.
 pip install zenith-search
 ```
 
+Python 3.9 or newer, on Windows x64, macOS (Apple silicon 11+, Intel 10.15+) or Linux x64 with glibc 2.35+
+(Ubuntu 22.04+). No compiler is needed. MIT licence.
+
 ```python
 import zenith
 
@@ -33,6 +36,13 @@ with zenith.open("notes.zdb") as db:
     ctx = db.retrieve("how do operators work?")   # numbered, cited, token-budgeted
     print(ctx["context"])
 ```
+
+## Progress and cancel
+
+`index`, `Database.add_many` and `Database.add_file` take `on_progress(done, total)` (passages
+embedded of the documents or the file at hand) and `cancel_event` (a `threading.Event`). Setting
+it raises `CancelledError`: a batch of documents is then not stored at all; files of a folder
+already finished stay.
 
 ## Your own embedding model
 

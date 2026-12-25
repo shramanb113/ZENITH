@@ -64,6 +64,18 @@ It returns `{ added, updated, unchanged, removed, failed }`.
 Run it again after changes: on a folder, new and changed files are indexed and deleted files are dropped. Hidden
 files and folders (so `.env` and `.git`), `node_modules`, `vendor`, `venv`, symbolic links and images are skipped.
 
+A long run can be followed and stopped. `onProgress` counts the passages embedded of the
+documents or the file at hand; aborting `signal` rejects with `CancelledError`. A batch of
+documents is then not stored at all; files of a folder already finished stay.
+
+```js
+const stop = new AbortController();
+await zenith.index({ collection: 'docs', path: './docs', signal: stop.signal,
+  onProgress: ({ done, total }) => console.log(`${done}/${total}`) });
+```
+
+`addManyAsync` and `addFileAsync` take the same two options.
+
 ## search
 
 ```ts

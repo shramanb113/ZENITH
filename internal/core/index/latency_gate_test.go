@@ -177,7 +177,8 @@ func TestLexicalLatencyGate(t *testing.T) {
 			raw = append(raw, tk.Term)
 		}
 		eng.mu.RLock()
-		cand += len(eng.lexicalPass(plainTerms(raw), eng.config.PhoneticWeight))
+		kw, _ := eng.lexicalPass(context.Background(), plainTerms(raw), eng.config.PhoneticWeight)
+		cand += len(kw)
 		eng.mu.RUnlock()
 	}
 	avgCand := float64(cand) / float64(len(qs))

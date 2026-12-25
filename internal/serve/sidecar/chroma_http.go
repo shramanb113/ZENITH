@@ -29,8 +29,8 @@ package sidecar
 //     second /add with the same id succeeds instead of erroring.
 //   - whereDocument (full-text filter on document content), $contains/
 //     $not_contains, and `ids` on query: refused.
-//   - $gt/$lt are implemented as inclusive (same as $gte/$lte) because
-//     zenith.Range has no exclusive-bound form.
+//   - a where clause with an empty $and/$or/$in/$nin, or an operand that is
+//     not a string, number or boolean, is refused.
 //   - embeddings are never returned by get/query (ZENITH's public API has
 //     no accessor for the stored vector, only for text and attrs); the
 //     field is always null, even if explicitly included.
@@ -246,6 +246,10 @@ func (s *Server) chromaAdd(w http.ResponseWriter, r *http.Request) {
 		writeChromaErr(w, http.StatusBadRequest, "ids is required and must be non-empty")
 		return
 	}
+	if len(req.IDs) > s.cfg.MaxBatch {
+		writeChromaErr(w, http.StatusBadRequest, fmt.Sprintf("at most %d records per request", s.cfg.MaxBatch))
+		return
+	}
 	if len(req.Documents) == 0 {
 		writeChromaErr(w, http.StatusBadRequest,
 			"this shim requires \"documents\" (ZENITH embeds text server-side and has no API to index a caller-supplied raw vector); "+
@@ -433,10 +437,15 @@ func (s *Server) chromaQuery(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(req.QueryTexts) > s.cfg.MaxQueries {
+		writeChromaErr(w, http.StatusBadRequest, fmt.Sprintf("at most %d queries per request", s.cfg.MaxQueries))
+		return
+	}
 	n := req.NResults
 	if n <= 0 {
 		n = 10
 	}
+	n = min(n, s.cfg.MaxLimit)
 	include := req.Include
 	if len(include) == 0 {
 		include = []string{"metadatas", "documents", "distances"}
@@ -603,13 +612,28 @@ func chromaIncludesOne(include []string, want string) bool {
 // and {"$and"|"$or": [...]} at any nesting level. See the file-level
 // comment for what's deliberately not translated.
 func chromaWhereToFilter(where map[string]any) (zenith.Filter, error) {
+	nodes := 0
+	return chromaWhere(where, 1, &nodes)
+}
+
+// A where document has the limits of ZENITH's own JSON filters.
+const (
+	chromaMaxDepth = 16
+	chromaMaxNodes = 512
+)
+
+func chromaWhere(where map[string]any, depth int, nodes *int) (zenith.Filter, error) {
+	*nodes += 1 + len(where)
+	if depth > chromaMaxDepth || *nodes > chromaMaxNodes {
+		return zenith.Filter{}, fmt.Errorf("chroma: where is too deep or too large (limits: depth %d, %d clauses)", chromaMaxDepth, chromaMaxNodes)
+	}
 	var clauses []zenith.Filter
 	for key, val := range where {
 		switch key {
 		case "$and", "$or":
 			subs, ok := val.([]any)
-			if !ok {
-				return zenith.Filter{}, fmt.Errorf("chroma: %q must be a list", key)
+			if !ok || len(subs) == 0 {
+				return zenith.Filter{}, fmt.Errorf("chroma: %q must be a non-empty list", key)
 			}
 			fs := make([]zenith.Filter, 0, len(subs))
 			for _, sub := range subs {
@@ -617,7 +641,7 @@ func chromaWhereToFilter(where map[string]any) (zenith.Filter, error) {
 				if !ok {
 					return zenith.Filter{}, fmt.Errorf("chroma: %q entries must be objects", key)
 				}
-				f, err := chromaWhereToFilter(sm)
+				f, err := chromaWhere(sm, depth+1, nodes)
 				if err != nil {
 					return zenith.Filter{}, err
 				}
@@ -636,6 +660,10 @@ func chromaWhereToFilter(where map[string]any) (zenith.Filter, error) {
 			clauses = append(clauses, f)
 		}
 	}
+	// zenith.And of nothing matches every document, which a delete must not.
+	if len(clauses) == 0 {
+		return zenith.Filter{}, fmt.Errorf("chroma: empty where clause")
+	}
 	if len(clauses) == 1 {
 		return clauses[0], nil
 	}
@@ -645,39 +673,53 @@ func chromaWhereToFilter(where map[string]any) (zenith.Filter, error) {
 func chromaFieldFilter(field string, val any) (zenith.Filter, error) {
 	m, ok := val.(map[string]any)
 	if !ok {
-		return zenith.Eq(field, val), nil
+		m = map[string]any{"$eq": val}
 	}
 	if len(m) != 1 {
 		return zenith.Filter{}, fmt.Errorf("chroma: operator object for %q must have exactly one operator", field)
 	}
 	for op, v := range m {
+		// A null or missing operand, as a client with an unset variable sends
+		// it, would turn $ne and $nin into "every document".
+		operands := []any{v}
+		if op == "$in" || op == "$nin" {
+			operands, _ = v.([]any)
+			if len(operands) == 0 {
+				return zenith.Filter{}, fmt.Errorf("chroma: %s value for %q must be a non-empty list", op, field)
+			}
+		}
+		for _, o := range operands {
+			switch o.(type) {
+			case string, float64, bool:
+			default:
+				return zenith.Filter{}, fmt.Errorf("chroma: %s value for %q must be a string, number or boolean", op, field)
+			}
+		}
 		switch op {
 		case "$eq":
 			return zenith.Eq(field, v), nil
 		case "$ne":
 			return zenith.Not(zenith.Eq(field, v)), nil
 		case "$in":
-			arr, ok := v.([]any)
-			if !ok {
-				return zenith.Filter{}, fmt.Errorf("chroma: $in value for %q must be a list", field)
-			}
-			return zenith.In(field, arr...), nil
+			return zenith.In(field, operands...), nil
 		case "$nin":
-			arr, ok := v.([]any)
-			if !ok {
-				return zenith.Filter{}, fmt.Errorf("chroma: $nin value for %q must be a list", field)
-			}
-			return zenith.Not(zenith.In(field, arr...)), nil
+			return zenith.Not(zenith.In(field, operands...)), nil
 		case "$gt", "$gte":
 			f, ok := chromaNum(v)
 			if !ok {
 				return zenith.Filter{}, fmt.Errorf("chroma: %s value for %q must be numeric", op, field)
+			}
+			if op == "$gt" {
+				f = math.Nextafter(f, math.Inf(1))
 			}
 			return zenith.Range(field, f, math.Inf(1)), nil
 		case "$lt", "$lte":
 			f, ok := chromaNum(v)
 			if !ok {
 				return zenith.Filter{}, fmt.Errorf("chroma: %s value for %q must be numeric", op, field)
+			}
+			if op == "$lt" {
+				f = math.Nextafter(f, math.Inf(-1))
 			}
 			return zenith.Range(field, math.Inf(-1), f), nil
 		default:

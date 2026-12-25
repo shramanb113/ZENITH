@@ -158,7 +158,11 @@ func decodeJournalV2(rest []byte, whole []byte) (text string, vector []float32, 
 func (e *Engine) GetAttrs(originalID string) Attrs {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return copyAttrs(e.attrs[internalDocID(originalID)])
+	id := internalDocID(originalID)
+	if !e.isDoc(id, originalID) {
+		return nil
+	}
+	return copyAttrs(e.attrs[id])
 }
 
 // internalDocID is the engine's internal identifier for a caller-supplied ID.

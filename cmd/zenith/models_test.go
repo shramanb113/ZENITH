@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
@@ -72,5 +73,23 @@ func TestPullVisualFiles_PropagatesDownloadError(t *testing.T) {
 	}
 	if err := pullVisualFiles(spec, t.TempDir()); err == nil {
 		t.Fatal("expected an error when a file 404s, got nil")
+	}
+}
+
+func TestDownloadModelRefusesWrongChecksum(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("tampered")) }))
+	defer srv.Close()
+	was := checksumFor
+	t.Cleanup(func() { checksumFor = was })
+	checksumFor = func(string) string { return strings.Repeat("0", 64) }
+
+	dest := filepath.Join(t.TempDir(), "model.onnx")
+	if _, _, err := downloadModel(srv.URL, dest); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+		t.Fatalf("err = %v, want a checksum mismatch", err)
+	}
+	for _, p := range []string{dest, dest + ".part"} {
+		if fileExists(p) {
+			t.Fatalf("%s was left behind", p)
+		}
 	}
 }

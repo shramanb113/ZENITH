@@ -214,3 +214,42 @@ test('writes off the event loop', async () => {
   assert.ok(db.get('d399'));
   db.close();
 });
+
+const manyDocs = (n) => Array.from({ length: n }, (_, i) => [`d${i}`, `note number ${i} about indexing`]);
+
+test('addManyAsync reports progress and can be aborted', async () => {
+  const db = open();
+  const seen = [];
+  assert.equal(await db.addManyAsync(manyDocs(300), { onProgress: (p) => seen.push(p) }), 300);
+  assert.deepEqual(seen.at(-1), { done: 300, total: 300 });
+
+  const early = new AbortController();
+  early.abort();
+  await assert.rejects(db.addManyAsync([['x', 'y']], { signal: early.signal }), zenith.CancelledError);
+
+  const late = new AbortController();
+  const empty = open();
+  const pending = empty.addManyAsync(manyDocs(5000), { signal: late.signal });
+  late.abort();
+  await assert.rejects(pending, zenith.CancelledError);
+  assert.equal(empty.size, 0);
+
+  await assert.rejects(db.addManyAsync(manyDocs(300), { onProgress: () => { throw new Error('stop here'); } }), /stop here/);
+  assert.throws(() => db.addMany([['a', 'b'], ['blank', ' ']]), /document 1 \('blank'\): text/);
+  db.close();
+  empty.close();
+});
+
+test('index takes onProgress and signal', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zenith-job-'));
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'alpha beta gamma');
+  zenith.configure({ dir: path.join(dir, '.collections'), embedder: 'keyword' });
+  const seen = [];
+  const r = await zenith.index({ collection: 'jobs', path: dir, onProgress: (p) => seen.push(p) });
+  assert.equal(r.added, 1);
+  assert.equal(seen.at(-1).done, seen.at(-1).total);
+  const stop = new AbortController();
+  stop.abort();
+  await assert.rejects(zenith.index({ collection: 'jobs', path: dir, signal: stop.signal }), zenith.CancelledError);
+  await zenith.close();
+});

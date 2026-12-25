@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"regexp"
 	"strconv"
@@ -56,6 +57,10 @@ func ImportJournal(ctx context.Context, dir string, dst Target) (Result, error) 
 		id, chunkAttrs := storableID(string(key))
 		if isDelete {
 			if err := dst.Delete(ctx, id); err != nil {
+				if zenith.IsInvalidInput(err) {
+					skip(&res, id, err)
+					return nil
+				}
 				return fmt.Errorf("delete %q: %w", id, err)
 			}
 			res.Deleted++
@@ -77,8 +82,10 @@ func ImportJournal(ctx context.Context, dir string, dst Target) (Result, error) 
 			}
 		}
 		if err := dst.AddWithAttrs(ctx, id, text, merged); err != nil {
-			if errors.Is(err, zenith.ErrEmptyDocument) {
-				res.Skipped++
+			// Refused for what it is: it would be refused again on every start.
+			// The retired journal still holds it.
+			if zenith.IsInvalidInput(err) {
+				skip(&res, id, err)
 				return nil
 			}
 			return fmt.Errorf("import %q: %w", id, err)
@@ -111,6 +118,14 @@ func ImportJournal(ctx context.Context, dir string, dst Target) (Result, error) 
 	}
 	res.Retired = retired
 	return res, nil
+}
+
+func skip(res *Result, id string, err error) {
+	res.Skipped++
+	if len(id) > 120 {
+		id = id[:120] + "..."
+	}
+	slog.Warn("legacyimport: skipped an entry the library refuses", "id", id, "error", err)
 }
 
 var (

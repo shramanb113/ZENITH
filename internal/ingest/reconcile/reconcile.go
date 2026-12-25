@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/core/chunkid"
+	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 )
 
 // Store is the part of an index a sweep needs.
@@ -61,7 +62,9 @@ func missingSource(id string) string {
 	return id
 }
 
-// Sweep removes every document under root whose source file no longer exists.
+// Sweep removes every document under root whose source file no longer exists,
+// or is one that indexing root now leaves out (hidden, a dependency folder, or
+// named by a .gitignore; see crawler.Ignorer).
 // exists reports whether a path is present on disk. Documents outside root
 // (including ids that are not paths) are never touched, and neither is
 // anything when the root is empty or the filesystem root, since either would
@@ -76,22 +79,32 @@ func Sweep(ctx context.Context, st Store, root string, exists func(string) bool)
 		return res, fmt.Errorf("reconcile: refusing to sweep %q", root)
 	}
 	// "/docs" must not claim "/docs2/x": only paths below root+separator.
-	// Ids use the path separator the OS gave them, so match both spellings.
-	prefix := root + string(filepath.Separator)
-	candidates := st.IDs(prefix)
-	if alt := filepath.ToSlash(prefix); alt != prefix {
-		candidates = append(candidates, st.IDs(alt)...)
-	}
-
-	seen := map[string]bool{}
-	ids := candidates[:0:0]
-	for _, id := range candidates {
-		if !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
+	ids := under(st, root)
+	ignore := crawler.NewIgnorer(root)
+	// A store that knows what was asked to be indexed keeps what a folder below
+	// root holds: leaving it out of this walk says nothing about it.
+	below := strings.TrimSuffix(filepath.ToSlash(root), "/") + "/"
+	rooted, _ := st.(interface{ IndexedRoot(id string) string })
+	var check []string
+	kept := 0
+	for _, id := range ids {
+		if rooted != nil && hasPathPrefix(rooted.IndexedRoot(id), below) {
+			if _, found := SourceOf(id, exists); found {
+				kept++
+				continue
+			}
 		}
+		check = append(check, id)
 	}
-	return removeVanished(ctx, st, ids, exists)
+	res, err := removeVanished(ctx, st, check, func(p string) bool {
+		native := filepath.FromSlash(p)
+		if hasPathPrefix(p, below) { // spell the root as the ignore rules have it
+			native = filepath.Join(root, native[len(below):])
+		}
+		return exists(p) && !ignore.Excludes(native)
+	})
+	res.Checked += kept
+	return res, err
 }
 
 // removeVanished checks the source file of every id and removes, as one batch,

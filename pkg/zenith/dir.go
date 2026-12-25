@@ -16,6 +16,7 @@ import (
 
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/files"
+	"github.com/shramanb113/ZENITH/internal/ingest/reconcile"
 )
 
 // DirReport says what AddDir did, counting files.
@@ -23,15 +24,39 @@ type DirReport struct {
 	Added, Updated, Unchanged, Removed int
 	// Failed holds the files that could not be indexed, as "path: reason".
 	Failed []string
+	// Skipped holds what was left out, as "path: reason". A hidden, dependency
+	// or ignored folder is listed once, not file by file.
+	Skipped []string
 }
 
 // dirStamp is the passage attribute AddDir recognises its own files by.
 const dirStamp = "_filehash"
 
+// rootStamp is the passage attribute naming the folder or file that was asked
+// to be indexed. A later run on a folder above it keeps what it holds, even
+// where that run leaves the files out.
+const rootStamp = "_root"
+
+// FileRoot records the folder that was asked to be indexed when the file was
+// added; see IndexedRoot.
+func FileRoot(root string) FileOption { return func(o *fileOptions) { o.root = root } }
+
+// IndexedRoot returns the folder or file recorded with FileRoot or AddDir for
+// the passage id, or "".
+func (db *DB) IndexedRoot(id string) string {
+	a, err := db.GetAttrs(id)
+	if err != nil {
+		return ""
+	}
+	root, _ := a[rootStamp].(string)
+	return root
+}
+
 // AddDir adds every text file and PDF under dir with AddFile, each under its
 // absolute path. Running it again adds what is new, replaces what changed and
-// removes what was deleted. Hidden files and folders, dependency folders,
-// symbolic links and images are skipped.
+// removes what was deleted. Hidden files and folders, dependency and build
+// folders, what a .gitignore under dir excludes, symbolic links, images and
+// files without text are skipped and listed in the report.
 //
 // FileAttrs applies to every file, FileMaxNew to the whole folder; FileID and
 // FileSource are refused. A file that fails is listed in the report and does
@@ -51,6 +76,8 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 	if err != nil {
 		return rep, fmt.Errorf("zenith: %w", err)
 	}
+	// Ids are paths: one folder spelled two ways must not be two sets of ids.
+	root = crawler.TrueCase(root)
 	if info, err := os.Stat(root); err != nil {
 		return rep, fmt.Errorf("zenith: %w", err)
 	} else if !info.IsDir() {
@@ -69,6 +96,7 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 	// file under root, and the stamp of those AddDir added.
 	under := strings.TrimSuffix(root, string(filepath.Separator)) + string(filepath.Separator)
 	stored, stamps := map[string]int{}, map[string]string{}
+	roots := map[string]string{}
 	for _, id := range db.IDs(under) {
 		a, err := db.GetAttrs(id)
 		if err != nil {
@@ -81,10 +109,13 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 		stored[source]++
 		if s, ok := a[dirStamp].(string); ok {
 			stamps[source] = s
+			roots[source], _ = a[rootStamp].(string)
 		}
 	}
 
 	seen := map[string]bool{}
+	ignore := crawler.NewIgnorer(root)
+	skip := func(path, why string) { rep.Skipped = append(rep.Skipped, path+": "+why) }
 	var unread []string // what could not be looked at is not deleted
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
 		if err := ctx.Err(); err != nil {
@@ -95,15 +126,26 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 			unread = append(unread, path)
 			return nil
 		}
-		skipped := path != root && crawler.Skipped(d.Name(), d.IsDir())
-		if d.IsDir() {
-			if skipped {
+		if path != root && ignore.Skip(path, d.IsDir()) {
+			skip(path, "hidden, ignored or a dependency or build folder")
+			if d.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
 		}
+		if d.IsDir() {
+			return nil
+		}
 		ext := strings.ToLower(filepath.Ext(path))
-		if skipped || !d.Type().IsRegular() || !files.Supports(ext) || files.IsImageExt(ext) {
+		switch {
+		case !d.Type().IsRegular():
+			skip(path, "not a regular file")
+			return nil
+		case files.IsImageExt(ext):
+			skip(path, "image")
+			return nil
+		case !files.Supports(ext):
+			skip(path, "unsupported file type")
 			return nil
 		}
 		seen[path] = true
@@ -118,7 +160,7 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 			return nil
 		}
 		add := append(slices.Clone(opts), func(f *fileOptions) {
-			f.stamp, f.maxNew = stamp, nil
+			f.stamp, f.root, f.maxNew = stamp, root, nil
 			if left >= 0 {
 				f.maxNew = &left
 			}
@@ -127,6 +169,8 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 		switch {
 		case errors.Is(err, ErrIndexFull), errors.Is(err, ErrClosed), errors.Is(err, ErrReadOnly):
 			return err
+		case err != nil && ctx.Err() != nil: // cancelled, not a bad file
+			return ctx.Err()
 		case errors.Is(err, crawler.ErrNotIndexable): // holds no text
 			// AddFile has removed the old version of a text file that is now
 			// empty. A PDF or page that yielded nothing may just not have been
@@ -134,9 +178,14 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 			if known && ext != ".pdf" && ext != ".html" && ext != ".htm" {
 				rep.Removed++
 			}
+			skip(path, "no text found (an empty file, or a scanned PDF)")
 			return nil
 		case err != nil:
 			rep.Failed = append(rep.Failed, path+": "+err.Error())
+			return nil
+		}
+		if n == 0 {
+			skip(path, "no text found (an empty file, or a scanned PDF)")
 			return nil
 		}
 		if left >= 0 {
@@ -160,11 +209,28 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 		}) {
 			continue
 		}
+		// A folder below this one, indexed on purpose, keeps its files.
+		if r := roots[source]; strings.HasPrefix(r, under) {
+			if _, err := os.Stat(source); err == nil {
+				continue
+			}
+		}
 		if _, err := db.RemoveFile(ctx, source); err != nil {
 			return rep, err
 		}
 		rep.Removed++
 	}
+	// Where names ignore case, earlier releases could index one file under two
+	// spellings of its path.
+	copies, err := reconcile.Respelled(ctx, db, root, func(id string) (map[string]any, string) {
+		a, _ := db.GetAttrs(id)
+		text, _, _ := db.Get(id)
+		return a, text
+	}, false)
+	if err != nil {
+		return rep, err
+	}
+	rep.Removed += len(copies.GoneSources)
 	return rep, nil
 }
 
