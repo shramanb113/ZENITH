@@ -49,7 +49,7 @@ await close();
 Point it at a folder instead with `index({ collection: 'project', path: './services' })`. Text, Markdown, code,
 HTML and PDF are read; you get back the file and lines of each passage.
 
-Python is the same in snake_case (`zenith.index`, `zenith.search`). It is not on PyPI yet: build it from this repo.
+Python is the same in snake_case (`zenith.index`, `zenith.search`). Install it with `pip install zenith-search`.
 
 ## Give your coding agent search
 
