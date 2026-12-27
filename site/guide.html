@@ -43,7 +43,7 @@
 <section id="choose"><h2><b>00</b>Which way in</h2>
 <div class="tbl"><table><tr><th>You are building</th><th>Use</th><th>Section</th></tr>
 <tr><td>A Node or TypeScript app</td><td><code>zenith-search</code></td><td><a href="#first">02</a></td></tr>
-<tr><td>A Python app</td><td><code>zenith</code>, built from the repo</td><td><a href="#first">02</a></td></tr>
+<tr><td>A Python app</td><td><code>zenith-search</code></td><td><a href="#first">02</a></td></tr>
 <tr><td>Search for a coding agent</td><td><code>@zenith-search/mcp</code></td><td><a href="#mcp">09</a></td></tr>
 <tr><td>An agent with a framework</td><td>The adapter for it</td><td><a href="#vercel">10</a>, <a href="#langchain">11</a></td></tr>
 <tr><td>An app that already uses Chroma</td><td><code>zenith serve --http</code></td><td><a href="#http">12</a></td></tr>
@@ -52,7 +52,8 @@
 <section id="install"><h2><b>01</b>Install</h2>
 <div class="code"><div class="bar"><span>Node 18 or newer</span><button class="copy">copy</button></div><pre>npm install zenith-search</pre></div>
 <p>The native library comes with it for Linux x64 (glibc 2.35 or newer), Windows x64, and macOS on Apple silicon or Intel.</p>
-<div class="note"><b>Python is not on PyPI yet.</b> Build the wheel from a clone: see the <a href="https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md#install">SDK guide</a>.</div></section>
+<div class="code"><div class="bar"><span>Python</span><button class="copy">copy</button></div><pre>pip install zenith-search</pre></div>
+<p>The import name is <code>zenith</code>. To build from source, see the <a href="https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md#install">SDK guide</a>.</p></section>
 
 <section id="first"><h2><b>02</b>First search</h2>
 <p><code>index</code> puts files or text into a named collection. <code>search</code> returns the passages that answer a question.</p>
