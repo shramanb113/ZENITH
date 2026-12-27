@@ -1,0 +1,60 @@
+name: pypi
+
+# Uploads the wheels the bindings workflow built and tested for a release tag.
+# Run by hand. PyPI trusts this workflow (a "trusted publisher"), so there is
+# no token. Files already on PyPI are skipped, so a partial upload can be
+# finished by running it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, e.g. v0.3.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/zenith-search/
+    permissions:
+      actions: read # to download another run's artifacts
+      id-token: write # trusted publishing
+    steps:
+      - name: Find the bindings run for the tag
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          case "$TAG" in v*) ;; *) echo "not a release tag: $TAG"; exit 1 ;; esac
+          id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow bindings.yml --branch "$TAG" \
+            --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$id" ]; then echo "no successful bindings run for $TAG"; exit 1; fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+          pattern: libzenith-*
+          path: artifacts
+
+      - name: Collect the wheels
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir dist
+          find artifacts -name "zenith_search-${TAG#v}-*.whl" -exec cp {} dist/ \;
+          ls -l dist
+          count=$(find dist -name '*.whl' | wc -l)
+          if [ "$count" -ne 4 ]; then echo "expected 4 wheels, found $count"; exit 1; fi
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
