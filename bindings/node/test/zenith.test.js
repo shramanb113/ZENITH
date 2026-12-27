@@ -204,13 +204,18 @@ test('search can sort by an attribute', () => {
   db.close();
 });
 
+// Waiting for a timer to fire during the write is a race that a fast machine
+// loses. Another thread's result can only arrive on a later turn of the event
+// loop, so the write stays pending through any number of microtasks, however
+// quick it is. A write made on this thread settles within a few of them.
 test('writes off the event loop', async () => {
   const db = require('..').open(':memory:', { bm25Only: true });
-  let ticks = 0;
-  const timer = setInterval(() => ticks++, 1);
-  assert.strictEqual(await db.addManyAsync(Array.from({ length: 400 }, (_, i) => [`d${i}`, `document number ${i} about kubernetes`])), 400);
-  clearInterval(timer);
-  assert.ok(ticks > 0, 'the event loop did not run');
+  let settled = false;
+  const pending = db.addManyAsync(Array.from({ length: 400 }, (_, i) => [`d${i}`, `document number ${i} about kubernetes`]))
+    .finally(() => { settled = true; });
+  for (let i = 0; i < 100; i++) await null;
+  assert.equal(settled, false, 'addManyAsync wrote on the event loop thread');
+  assert.strictEqual(await pending, 400);
   assert.ok(db.get('d399'));
   db.close();
 });
