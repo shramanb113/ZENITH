@@ -53,7 +53,9 @@ npm publish ./bindings/ai-sdk --access public
 npm publish ./bindings/mastra --access public
 ```
 
-5. Publish to PyPI (it asks for the token):
+5. Publish to PyPI: run the **pypi** workflow on GitHub with the release tag. PyPI needs a trusted publisher for it
+   (owner `shramanb113`, repository `ZENITH`, workflow `pypi.yml`, environment `pypi`). Or upload by hand, which
+   asks for a token:
 
 ```powershell
 py -m pip install twine
