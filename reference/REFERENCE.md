@@ -1014,7 +1014,7 @@ Several agents may run at once on the same `--collections-dir`: each lets a coll
 TypeScript and Python have their own guide, with `index`, `search`, `read` and `remove`: [SDK.md](SDK.md).
 
 ```python
-import zenith            # built from bindings/python; not on PyPI yet (Node: npm install zenith-search)
+import zenith            # pip install zenith-search (Node: npm install zenith-search)
 with zenith.open("notes.zdb") as db:
     db.add("a", "Kubernetes operators guide", lang="en")
     print(db.retrieve("how do operators work?")["context"])

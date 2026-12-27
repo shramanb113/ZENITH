@@ -26,8 +26,18 @@ npm install zenith-search
 The native library for your machine comes with it: Linux x64 (glibc 2.35 or newer), Windows x64, or macOS on
 Apple silicon or Intel.
 
-**Python** is **not on PyPI yet**. Build the package from a clone of the repository, as below. You need Go and a
-C compiler (on Windows, MinGW-w64 from MSYS2). The same steps build the Node package from your own changes.
+**Python:** install from PyPI, then `import zenith`.
+
+```bash
+pip install zenith-search
+```
+
+The wheels cover the same machines as the npm package.
+
+### Build from source
+
+To build the Python or Node package from your own changes, work from a clone of the repository. You need Go and a
+C compiler (on Windows, MinGW-w64 from MSYS2).
 
 ```powershell
 go run scripts/download_assets.go
