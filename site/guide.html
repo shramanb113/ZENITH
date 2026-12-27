@@ -37,7 +37,7 @@
 </nav></details>
 
 <article>
-<div class="intro"><p class="kicker">Operator's manual · Release 0.2</p><h1>The ZENITH manual</h1>
+<div class="intro"><p class="kicker">Operator's manual · Release 0.3</p><h1>The ZENITH manual</h1>
 <p>From an empty folder to an agent that cites its sources. Sections stand alone, so jump to the one you need.</p></div>
 
 <section id="choose"><h2><b>00</b>Which way in</h2>
@@ -172,6 +172,7 @@ zenith search --embedder api --embed-model text-embedding-3-small "query"</pre><
 zenith-mcp install --allow-dir .</pre></div>
 <p>Restart the agent and ask: <i>"Use the zenith tools to index this folder, then find where request authentication happens. Cite the file and lines."</i></p>
 <p><code>--client</code> picks one agent. <code>--allow-dir</code> is the only folder the agent may index. Add <code>--embedder ollama</code> to use Ollama.</p>
+<p>The server is on the <a href="https://registry.modelcontextprotocol.io/v0/servers?search=io.github.shramanb113/zenith">MCP registry</a> as <code>io.github.shramanb113/zenith</code>. Without Node, download <code>zenith-mcp</code> from the <a href="https://github.com/shramanb113/ZENITH/releases">releases page</a>.</p>
 <p>Tools: <code>retrieve</code>, <code>read_document</code>, <code>search_collection</code>, <code>index_folder</code>, <code>upsert_document</code>, <code>get_document</code>, <code>delete_document</code>, <code>list_collections</code>.</p>
 <div class="note warn">The <code>zenith-mcp</code> package on npm <b>without</b> the scope is somebody else's program.</div></section>
 
@@ -312,7 +313,8 @@ fmt.Println(db.Count(), <span class="s">"documents:"</span>, db.IDs(<span class=
 zenith index ~/Documents
 zenith search "quarterly invoice"
 zenith status                     <span class="c"># indexed, stale, disk use</span>
-zenith watch run ~/Documents      <span class="c"># keep it up to date</span></pre></div>
+zenith watch run ~/Documents      <span class="c"># keep it up to date</span>
+zenith recover                    <span class="c"># rebuild a damaged index from its log</span></pre></div>
 <div class="note">On macOS the binaries are not signed. After unpacking, run <code>xattr -d com.apple.quarantine zenith</code> once.</div></section>
 
 <section id="trouble"><h2><b>15</b>Troubleshooting</h2>
@@ -322,6 +324,7 @@ zenith watch run ~/Documents      <span class="c"># keep it up to date</span></p
 <tr><td><code>EmbedderMismatchError</code></td><td>Built with another model: use it, or index a new collection</td></tr>
 <tr><td><code>EmbeddingError</code></td><td>Is Ollama running and the model pulled? For an API, check key, model and address</td></tr>
 <tr><td><code>InvalidArgumentError</code></td><td>A misspelled option or bad filter. Nothing is silently ignored</td></tr>
+<tr><td>The index is damaged</td><td>Restore a backup. Without one, <code>zenith recover</code> keeps what the write-ahead log holds; anything only in the damaged files is lost</td></tr>
 <tr><td>Search matches words only</td><td>Run <code>zenith doctor</code>: the model may be missing</td></tr></table></div></section>
 
 <section id="limits"><h2><b>16</b>Know the limits</h2>
