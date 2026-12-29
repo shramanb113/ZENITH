@@ -6,6 +6,8 @@
 // name a tool-calling model you have in Ollama:
 //
 //   ZENITH_CHAT_MODEL=llama3.2 node agent.mjs ../sample-docs "can I get my money back?"
+import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
 import { index, search, read, close } from 'zenith-search';
 
 const [folder, question] = process.argv.slice(2);
@@ -15,16 +17,23 @@ if (!folder || !question) {
 }
 const model = process.env.ZENITH_CHAT_MODEL;
 const ollama = process.env.OLLAMA_URL ?? 'http://localhost:11434';
-const collection = 'agent-example';
+// One collection per folder, so an answer never comes from a folder you asked about earlier.
+const collection = `agent-${createHash('sha256').update(resolve(folder)).digest('hex').slice(0, 12)}`;
 const notFound = 'I could not find that in these files.';
 // The passages behind the answer, numbered across every search so [1] always means one place.
 const cited = [];
 
+// A PDF passage has a page, a text passage has lines.
+function place(s) {
+  if (s.page != null) return `${s.file} (page ${s.page})`;
+  return s.startLine != null ? `${s.file}:${s.startLine}-${s.endLine}` : s.file;
+}
+
 async function searchFiles(query) {
   const { sources } = await search({ collection, query, topK: 5 });
   return sources.map((s) => {
-    cited.push(`[${cited.length + 1}] ${s.file}:${s.startLine}-${s.endLine}`);
-    return `[${cited.length}] ${s.file}:${s.startLine}-${s.endLine} (relevance ${s.relevance.toFixed(2)})\n${s.text}`;
+    cited.push(`[${cited.length + 1}] ${place(s)}`);
+    return `[${cited.length}] ${place(s)} (relevance ${s.relevance.toFixed(2)})\n${s.text}`;
   }).join('\n\n') || 'No passage is relevant.';
 }
 
@@ -37,7 +46,7 @@ const tool = (name, description, properties) => ({
   function: { name, description, parameters: { type: 'object', properties, required: Object.keys(properties) } },
 });
 const tools = [
-  tool('search_files', 'Search the folder. Returns numbered passages with file and lines.', { query: { type: 'string' } }),
+  tool('search_files', 'Search the folder. Returns numbered passages with their file and lines or page.', { query: { type: 'string' } }),
   tool('read_more', 'Read lines of a file a search returned.', { file: { type: 'string' }, startLine: { type: 'integer' }, endLine: { type: 'integer' } }),
 ];
 
