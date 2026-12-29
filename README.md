@@ -2,8 +2,8 @@
 
 # ZENITH
 
-**Search for AI agents that runs inside your app.**
-One install, no server, no API key. It returns cited passages and says when it does not know.
+**Give your AI agent search over your files, with the file and line for every answer.**
+It runs inside your app or coding agent: one install, no server, no API key.
 
 [![CI](https://github.com/shramanb113/ZENITH/actions/workflows/ci.yml/badge.svg)](https://github.com/shramanb113/ZENITH/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/zenith-search)](https://www.npmjs.com/package/zenith-search)
@@ -11,21 +11,43 @@ One install, no server, no API key. It returns cited passages and says when it d
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Zenith MCP on mcprush](https://mcprush.com/badge/shramanb113-zenith-mcp/score.svg)](https://mcprush.com/to/shramanb113-zenith-mcp?ref=badge)
 
-[Quick start](#quick-start) · [Agents](#use-it-with-your-agent-framework) · [Examples](#examples) · [How it works](#how-it-works) · [Docs](#documentation)
+[What it is for](#what-it-is-for) · [Demo](#try-the-demo) · [Quick start](#quick-start) · [Agents](#use-it-with-your-agent-framework) · [Compare](reference/COMPARISON.md) · [Feedback](#feedback)
 
 </div>
 
 ---
 
-## Why ZENITH
+## What it is for
 
-| | |
-|---|---|
-| **Nothing to run** | A library in your process and a file on your disk. No database server, no container. |
-| **Finds what you meant** | Keyword, typo, sound-alike and meaning search on every query, blended. |
-| **Cites its sources** | Numbered passages with the file and the lines, trimmed to your token budget. |
-| **Knows when it does not know** | Every passage has a `relevance` from 0 to 1. |
-| **Private by default** | With the built-in model your text never leaves your machine. |
+| You want | Use | Start with |
+|---|---|---|
+| **Your coding agent to find things** in your repo and its documents (Claude Code, Cursor, Codex) | the MCP server | `npm install -g @zenith-search/mcp` |
+| **A support or docs bot** that answers from your documents and says "not found" | the library and `relevance` | `pip install zenith-search` |
+| **Search inside your own app** with no search server to run | Node, Python or Go library | `npm install zenith-search` |
+
+Why it is different: it is a library and a file, not a service. Every query is matched by keyword, typo,
+sound-alike and meaning, and each passage carries a `relevance` from 0 to 1. With the built-in model your text stays
+on your machine. [How it compares](reference/COMPARISON.md), including where another tool is the better choice.
+
+## Try the demo
+
+A folder of three documents, and an agent that cites the line it used:
+
+```bash
+git clone https://github.com/shramanb113/ZENITH && cd ZENITH/examples/agent
+npm install zenith-search
+node agent.mjs ../sample-docs "can I get my money back?"
+```
+
+```
+[1] .../sample-docs/refunds.md:1-3 (relevance 0.96)
+# Refunds
+
+Refunds are accepted within 30 days of delivery. The money goes back to the card that paid, within five business days.
+```
+
+Ask it how to make pizza dough and it answers `I could not find that in these files.` To have a local model write the
+answer, see [the agent example](examples/agent).
 
 ## Quick start
 
@@ -48,7 +70,11 @@ await close();
 ```
 
 Point it at a folder instead with `index({ collection: 'project', path: './services' })`. Text, Markdown, code,
-HTML and PDF are read; you get back the file and lines of each passage.
+HTML and PDF are read; you get back the file and lines of each passage. Documents you pass to `index` carry
+`metadata`; documents you `add` to an opened file carry `attrs`.
+
+npm may warn that `koffi` has an install script not yet allowed. ZENITH ran without approving it in our clean-folder
+test on Windows with a prebuilt `koffi`.
 
 Python is the same in snake_case (`zenith.index`, `zenith.search`). Install it with `pip install zenith-search`.
 
@@ -59,7 +85,9 @@ npm install -g @zenith-search/mcp
 zenith-mcp install --allow-dir .     # inside the project to search
 ```
 
-This registers ZENITH with Claude Code, Cursor and Codex (`--client` picks one). Restart the agent and ask:
+This registers ZENITH with Claude Code, Cursor and Codex (`--client` picks one). It writes `.mcp.json` and
+`.cursor/mcp.json` in the project and your Codex config, and adds a short "when to search" note to `CLAUDE.md`,
+`AGENTS.md` and Codex's `AGENTS.md`. Restart the agent and ask:
 
 > Use the zenith tools to index this folder, then find where request authentication happens. Cite the file and lines.
 
@@ -142,6 +170,9 @@ point your assistant at that file. It says which package to use and how to get g
 
 | Example | Shows |
 |---|---|
+| [Agent over a folder](examples/agent) | an agent loop with search and read tools, citations, "not found" |
+| [Support documents, Python](examples/python/support_docs.py) | answer or say "not in the documents" |
+| [Search in a Go program](examples/go/main.go) | typos, filters, passages for a prompt |
 | [Quick start](examples/javascript/1-quickstart.mjs) | index documents, ask a question |
 | [A folder](examples/javascript/2-folder.mjs) | cite file and lines, read around a hit |
 | [Filters](examples/javascript/3-filters.mjs) | equals, any of, ranges, none of, removing |
@@ -150,7 +181,22 @@ point your assistant at that file. It says which package to use and how to get g
 
 ## How it works
 
-![How ZENITH works: files become passages in a local index; a question is matched by keywords and by meaning, then blended into numbered passages with relevance](assets/how-it-works.svg)
+```mermaid
+flowchart LR
+    A["Coding agent<br>(MCP)"] --> E
+    B["Your app<br>(Node, Python, Go)"] --> E
+    C["HTTP clients<br>(Chroma, gRPC)"] --> E
+    subgraph E["ZENITH, on your machine"]
+        P["Cut files into passages<br>with line numbers"] --> I[("Index file<br>+ write-ahead log")]
+        Q["Question"] --> K["Keyword, typo,<br>sound-alike"]
+        Q --> M["Meaning<br>(built-in model, Ollama or your API)"]
+        I --> K
+        I --> M
+        K --> F["Blend and score relevance"]
+        M --> F
+    end
+    F --> R["Cited passages,<br>or nothing"]
+```
 
 - **Typos.** `kubernetse clustr` finds the page about Kubernetes clusters.
 - **Sounds-alike names.** `Smyth invoice` finds the note about Smith.
@@ -240,6 +286,13 @@ With an API model, **your document and query text is sent to the provider**. Cha
 | [design/](design/) | Why it is built this way, on-disk format, measurements |
 | [GLOSSARY.md](GLOSSARY.md) | What "relevance", "chunk" and "in sync" mean here |
 | [CHANGELOG.md](CHANGELOG.md) · [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md) | Releases, reporting, contributing |
+
+## Feedback
+
+Tried it? [Tell us what broke or was confusing](https://tally.so/r/8NGGj5), five questions, no account needed. You can also
+[ask in Discussions](https://github.com/shramanb113/ZENITH/discussions) or
+[report a bug](https://github.com/shramanb113/ZENITH/issues/new/choose). ZENITH sends no telemetry, so this is the
+only way we find out.
 
 ## License
 

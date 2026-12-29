@@ -1337,6 +1337,10 @@ func (e *Engine) queryEmbeddingForExplain(ctx context.Context, query string) ([]
 	}
 	queryVec, err := embedding.EmbedQuery(ctx, e.embedder, query)
 	if err != nil {
+		// No model at all is a mode the caller was told about when it opened.
+		if errors.Is(err, embedding.ErrEmbeddingUnavailable) {
+			return nil, nil
+		}
 		slog.Warn("explain: semantic signal unavailable — embedder failed", "error", err)
 		if embedding.IsRemote(e.embedder) {
 			return nil, err

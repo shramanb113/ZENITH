@@ -1,7 +1,7 @@
 {
   "name": "zenith-search",
   "version": "0.3.0",
-  "description": "Embedded hybrid search for Node: keyword, typo-tolerant, phonetic and semantic, with prompt-ready retrieval.",
+  "description": "Local search for AI agents with file and line citations. No server, no API key.",
   "main": "index.js",
   "types": "index.d.ts",
   "license": "MIT",
