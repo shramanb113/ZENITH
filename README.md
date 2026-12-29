@@ -9,6 +9,7 @@ One install, no server, no API key. It returns cited passages and says when it d
 [![npm](https://img.shields.io/npm/v/zenith-search)](https://www.npmjs.com/package/zenith-search)
 [![Release](https://img.shields.io/github/v/release/shramanb113/ZENITH)](https://github.com/shramanb113/ZENITH/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Zenith MCP on mcprush](https://mcprush.com/badge/shramanb113-zenith-mcp/score.svg)](https://mcprush.com/to/shramanb113-zenith-mcp?ref=badge)
 
 [Quick start](#quick-start) · [Agents](#use-it-with-your-agent-framework) · [Examples](#examples) · [How it works](#how-it-works) · [Docs](#documentation)
 
@@ -65,6 +66,8 @@ This registers ZENITH with Claude Code, Cursor and Codex (`--client` picks one).
 Tools: `retrieve`, `read_document`, `search_collection`, `index_folder` (only with `--allow-dir`), `upsert_document`,
 `get_document`, `delete_document`, `list_collections`. More in [AGENTS.md](AGENTS.md). The `zenith-mcp` package on
 npm **without** the scope is somebody else's program.
+
+[![Zenith MCP server](https://mcprush.com/badge/shramanb113-zenith-mcp/card.svg)](https://mcprush.com/to/shramanb113-zenith-mcp?ref=badge)
 
 ## Use it with your agent framework
 
