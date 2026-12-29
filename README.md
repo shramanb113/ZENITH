@@ -198,8 +198,6 @@ flowchart LR
     F --> R["Cited passages,<br>or nothing"]
 ```
 
-![How ZENITH works: files become passages in a local index; a question is matched by keywords and by meaning, then blended into numbered passages with relevance](assets/how-it-works.svg)
-
 - **Typos.** `kubernetse clustr` finds the page about Kubernetes clusters.
 - **Sounds-alike names.** `Smyth invoice` finds the note about Smith.
 - **Meaning.** `how do I look after my vehicle` finds a note about engine oil that never says "vehicle".
