@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "zenith-search"
 version = "0.3.0"
-description = "Embedded hybrid search: keyword, typo-tolerant, phonetic and semantic, with prompt-ready retrieval."
+description = "Local search for AI agents with file and line citations. No server, no API key."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"

@@ -2,6 +2,12 @@
 
 Every release is also on the [releases page](https://github.com/shramanb113/ZENITH/releases), with downloads.
 
+## Unreleased
+
+- Fix: a keyword-only index no longer logs "semantic signal unavailable" on every search; it says so once, at open.
+- Docs: what ZENITH is for, a comparison with other tools (`reference/COMPARISON.md`), an agent example and
+  Python and Go examples.
+
 ## 0.3.0
 
 - New: `@zenith-search/ai-sdk` and `@zenith-search/mastra`, search tools for Vercel AI SDK and Mastra agents.

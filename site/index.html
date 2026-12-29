@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ZENITH: search for AI agents that runs inside your app</title>
-<meta name="description" content="Keyword, typo, sound-alike and meaning search in a library. No server, no API key. Returns cited passages.">
+<title>ZENITH: local search for AI agents, with file and line citations</title>
+<meta name="description" content="Give your AI agent search over your files. Every answer points to a file and line. No server, no API key.">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Serif:wght@400;600&family=Archivo+Black&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -19,8 +19,8 @@
 <div class="wrap hero">
   <div>
     <p class="kicker">Operator's manual · Release 0.3</p>
-    <h1>Search that lives <span>in your app.</span></h1>
-    <p>One install. No server, no API key. It hands your agent cited passages, and returns nothing when the answer is not there.</p>
+    <h1>Your agent, searching <span>your files.</span></h1>
+    <p>Every answer points to a file and line. One install, no server, no API key, and it says so when the answer is not there.</p>
     <div class="cta"><a class="btn hot" href="guide.html">Read the manual</a><a class="btn" href="guide.html#agents">Plug in an agent</a></div>
     <div class="install"><span>npm install zenith-search</span><button class="copy" data-copy="npm install zenith-search">copy</button></div>
     <p class="fine" style="margin-top:14px"><b>New in 0.3:</b> search tools for Vercel AI SDK and Mastra, the MCP server on the MCP registry, and <code>zenith recover</code> for a damaged index. <a href="https://github.com/shramanb113/ZENITH/releases/tag/v0.3.0">Release notes</a></p>
@@ -44,6 +44,15 @@
 <div class="ticker" aria-hidden="true"><div>
   <span>★ keyword</span><span>★ typo tolerant</span><span>★ sound-alike</span><span>★ meaning</span><span>★ cited lines</span><span>★ runs offline</span><span>★ Node · Python · Go</span><span>★ MCP</span><span>★ MIT</span><span>★ keyword</span><span>★ typo tolerant</span><span>★ sound-alike</span><span>★ meaning</span><span>★ cited lines</span><span>★ runs offline</span><span>★ Node · Python · Go</span><span>★ MCP</span><span>★ MIT</span>
 </div></div>
+
+<section class="band alt"><div class="wrap">
+  <div class="title"><div><p class="kicker">Start here</p><h2>What it is for</h2></div><p><a href="https://github.com/shramanb113/ZENITH/blob/main/reference/COMPARISON.md">How it compares with other tools</a></p></div>
+  <div class="cards">
+    <div class="card"><h3>Coding agents</h3><p>Claude Code, Cursor and Codex find code and documents, with file and line.</p><p><code>npm install -g @zenith-search/mcp</code></p></div>
+    <div class="card"><h3>Docs and support bots</h3><p>Answer from your documents, or say “not found”.</p><p><code>pip install zenith-search</code></p></div>
+    <div class="card"><h3>Search in your app</h3><p>Node, Python or Go. No search server to run.</p><p><code>npm install zenith-search</code></p></div>
+  </div>
+</div></section>
 
 <section class="band"><div class="wrap">
   <div class="title"><div><p class="kicker">Section 1.0</p><h2>Four jobs, one call</h2></div><p>Every query runs all the ways of matching and blends them. You do not choose.</p></div>
@@ -124,7 +133,7 @@ zenith-mcp install --allow-dir .
 
 <footer><div class="wrap cols">
   <ul><li><b>Manual</b></li><li><a href="guide.html#install">Install</a></li><li><a href="guide.html#first">First search</a></li><li><a href="guide.html#models">Ollama and API keys</a></li></ul>
-  <ul><li><b>Project</b></li><li><a href="https://github.com/shramanb113/ZENITH">Source</a></li><li><a href="https://github.com/shramanb113/ZENITH/releases">Releases</a></li><li><a href="https://github.com/shramanb113/ZENITH/blob/main/SECURITY.md">Security</a></li></ul>
+  <ul><li><b>Project</b></li><li><a href="https://github.com/shramanb113/ZENITH">Source</a></li><li><a href="https://github.com/shramanb113/ZENITH/releases">Releases</a></li><li><a href="https://tally.so/r/8NGGj5">Feedback</a></li><li><a href="https://github.com/shramanb113/ZENITH/blob/main/SECURITY.md">Security</a></li></ul>
   <ul><li><b>Licence</b></li><li>MIT</li></ul>
 </div><div class="big" aria-hidden="true">ZENITH</div></footer>
 <script src="app.js"></script>

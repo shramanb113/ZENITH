@@ -14,6 +14,7 @@ node 1-quickstart.mjs
 | [5-http-server.mjs](5-http-server.mjs) | a search endpoint in plain Node | |
 | [6-vercel-ai-sdk.mjs](6-vercel-ai-sdk.mjs) | an agent with the Vercel AI SDK | `@zenith-search/ai-sdk ai @ai-sdk/openai`, an API key |
 | [7-mastra.mjs](7-mastra.mjs) | a Mastra agent | `@zenith-search/mastra @mastra/core zod`, an API key |
+| [An agent over a folder](../agent) | search and read tools, citations | a chat model in Ollama, optional |
 | [LangChain and LangGraph](../../bindings/langchain/examples/agent.mjs) | retriever and agent tool | `@zenith-search/langchain`, see the file |
 
 The `@zenith-search/*` adapters are on npm: `npm install` the ones an example names, together with `zenith-search`.
