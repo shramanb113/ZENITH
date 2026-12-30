@@ -91,3 +91,10 @@ func TestFilterFromJSON_RejectsMalformedAndOversizedInput(t *testing.T) {
 		}
 	}
 }
+
+func TestFilterFromJSON_RejectsUnknownKey(t *testing.T) {
+	_, err := zenith.FilterFromJSON([]byte(`{"op":"range","field":"price","lte":100}`))
+	if err == nil || !strings.Contains(err.Error(), `unknown key "lte"`) {
+		t.Fatalf("err = %v, want one naming the unknown key", err)
+	}
+}

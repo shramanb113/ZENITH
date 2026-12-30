@@ -88,3 +88,15 @@ func TestPutDocsRefusesReservedAttr(t *testing.T) {
 		t.Fatalf("status %d, body %v", resp.StatusCode, body)
 	}
 }
+
+func TestSearchRejectsAnUnknownFilterKey(t *testing.T) {
+	_, ts, _, _ := newTest(t, nil)
+	put(t, ts, "k", "some text here")
+	resp, out := do(t, ts, "POST", "/v1/ns/k/search", map[string]any{
+		"queries": []map[string]string{{"id": "q", "text": "text"}},
+		"filter":  map[string]any{"op": "range", "field": "price", "lte": 100},
+	}, nil)
+	if resp.StatusCode != 400 || !strings.Contains(fmt.Sprint(out), `unknown key "lte"`) {
+		t.Fatalf("status %d, body %v", resp.StatusCode, out)
+	}
+}

@@ -258,3 +258,14 @@ test('index takes onProgress and signal', async () => {
   await assert.rejects(zenith.index({ collection: 'jobs', path: dir, signal: stop.signal }), zenith.CancelledError);
   await zenith.close();
 });
+
+test('a filter key the operator does not read is refused', () => {
+  const db = open();
+  db.add('cheap', 'kubernetes guide', { price: 50 });
+  db.add('dear', 'kubernetes guide', { price: 500 });
+  assert.throws(() => db.search('kubernetes', { filter: { op: 'range', field: 'price', lte: 100 } }),
+    (e) => e instanceof zenith.InvalidArgumentError && /unknown key "lte"/.test(e.message));
+  assert.throws(() => db.retrieve('kubernetes', { filter: { op: 'range', field: 'price', lte: 100 } }),
+    /unknown key "lte"/);
+  db.close();
+});

@@ -158,6 +158,14 @@ func specFromProto(n *zenithproto.FilterNode, depth int, nodes *int) (*index.Fil
 			}
 			vals = append(vals, index.SpecValue{AttrValue: av})
 		}
+		// A field the operator does not read is refused, not dropped: a RANGE
+		// with its bound in values would otherwise match every number.
+		if op := c.GetOp(); op != zenithproto.FilterCondition_RANGE && (c.Min != nil || c.Max != nil) {
+			return nil, fmt.Errorf("filter %s on %q does not take min or max", op, c.GetField())
+		}
+		if op := c.GetOp(); len(vals) > 0 && (op == zenithproto.FilterCondition_RANGE || op == zenithproto.FilterCondition_EXISTS) {
+			return nil, fmt.Errorf("filter %s on %q does not take values", op, c.GetField())
+		}
 		s := &index.FilterSpec{Field: c.GetField()}
 		switch c.GetOp() {
 		case zenithproto.FilterCondition_EQ:

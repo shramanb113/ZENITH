@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -91,11 +92,85 @@ const (
 // ErrInvalidFilter is returned for a malformed filter expression.
 var ErrInvalidFilter = errors.New("index: invalid filter")
 
-// ParseFilterSpec decodes and validates a JSON filter expression.
+// specKeys lists, for each operator, the keys it reads besides "op".
+var specKeys = map[string][]string{
+	"eq":       {"field", "value"},
+	"in":       {"field", "values"},
+	"range":    {"field", "min", "max"},
+	"prefix":   {"field", "value"},
+	"contains": {"field", "value"},
+	"exists":   {"field"},
+	"none":     {},
+	"and":      {"args"},
+	"or":       {"args"},
+	"not":      {"args"},
+}
+
+// checkKeys refuses a key the node's operator does not read: ignoring it would
+// widen the filter ({"op":"range","lte":100} would match every number). Keys are
+// compared exactly, though encoding/json would also match another case. An
+// unknown op, and anything past the limits, is left to Validate.
+func checkKeys(data []byte, depth int, nodes *int) error {
+	*nodes++
+	if depth > MaxFilterDepth || *nodes > MaxFilterNodes {
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidFilter, err)
+	}
+	rawOp, ok := obj["op"]
+	if !ok {
+		for k := range obj {
+			if strings.EqualFold(k, "op") {
+				return fmt.Errorf("%w: unknown key %q, write \"op\"", ErrInvalidFilter, k)
+			}
+		}
+		return nil
+	}
+	var op string
+	if err := json.Unmarshal(rawOp, &op); err != nil {
+		return nil
+	}
+	allowed, known := specKeys[op]
+	if !known {
+		return nil
+	}
+	var unknown []string
+	for k := range obj {
+		if k != "op" && !slices.Contains(allowed, k) {
+			unknown = append(unknown, k)
+		}
+	}
+	if len(unknown) > 0 {
+		slices.Sort(unknown)
+		return fmt.Errorf("%w: unknown key %q in %q, which takes %s", ErrInvalidFilter,
+			unknown[0], op, strings.Join(append([]string{"op"}, allowed...), ", "))
+	}
+	if raw, ok := obj["args"]; ok {
+		var args []json.RawMessage
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidFilter, err)
+		}
+		for _, a := range args {
+			if err := checkKeys(a, depth+1, nodes); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ParseFilterSpec decodes and validates a JSON filter expression. A key the
+// operator does not read is an error.
 func ParseFilterSpec(data []byte) (*FilterSpec, error) {
 	var s FilterSpec
 	if err := json.Unmarshal(data, &s); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidFilter, err)
+	}
+	nodes := 0
+	if err := checkKeys(data, 0, &nodes); err != nil {
+		return nil, err
 	}
 	if err := s.Validate(); err != nil {
 		return nil, err

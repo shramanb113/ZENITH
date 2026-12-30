@@ -96,7 +96,8 @@ func (f Filter) indexFilter() *index.Filter {
 //	   {"op":"range","field":"year","min":2020}]}
 //
 // Operators: eq, in, range, exists, and, or, not — the same meaning as the
-// functions of the same names. Malformed or oversized input is rejected.
+// functions of the same names. Malformed or oversized input is rejected, as is a
+// key the operator does not read.
 func FilterFromJSON(data []byte) (Filter, error) {
 	spec, err := index.ParseFilterSpec(data)
 	if err != nil {

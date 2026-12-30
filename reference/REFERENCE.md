@@ -765,6 +765,7 @@ slices is rejected (nested arrays aren't supported).
    Operators: `eq` (equals), `in` (equals any of `values`), `range` (numeric, `min`/`max`
    either optional), `prefix` (string starts with), `contains` (string contains substring),
    `exists` (field present), `and`/`or`/`not` (nest other conditions).
+   A key the operator does not read (say `lte` in place of `max`) is an error, not ignored.
    A document missing the field never matches a condition on it (`not` is the one operator
    that matches documents *without* the field). Against an array-valued attribute, every
    operator above matches if *any* element matches. Expressions are capped at depth 16 / 512
