@@ -17,9 +17,9 @@ It runs inside your app or coding agent: one install, no server, no API key.
 
 ---
 
-https://github.com/user-attachments/assets/1be6e642-8808-4d96-b760-7113afc98e21
+https://github.com/user-attachments/assets/5a48ee23-573d-47ab-8241-335c8b9b2589
 
-<sub>The files searched in the video are a demo project written for it. The results shown are real output from ZENITH 0.3.0.</sub>
+<sub>The papers and project searched in the video are demo data written for it. The search results shown are real output from ZENITH 0.3.0.</sub>
 
 ## What it is for
 
