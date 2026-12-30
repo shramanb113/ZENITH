@@ -1,6 +1,6 @@
 <div align="center">
 
-# ZENITH
+<h1><img src="assets/banner.png" alt="ZENITH" width="100%"></h1>
 
 **Give your AI agent search over your files, with the file and line for every answer.**
 It runs inside your app or coding agent: one install, no server, no API key.
