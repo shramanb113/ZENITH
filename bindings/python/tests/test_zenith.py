@@ -25,6 +25,16 @@ class RoundTrip(unittest.TestCase):
             hits = db.search("kubernetes", filter={"op": "eq", "field": "lang", "value": "fr"})
             self.assertEqual([h["id"] for h in hits], ["fr"])
 
+    def test_filter_key_the_operator_does_not_read_is_refused(self):
+        with zenith.open(bm25_only=True) as db:
+            db.add("cheap", "kubernetes guide", price=50)
+            db.add("dear", "kubernetes guide", price=500)
+            bad = {"op": "range", "field": "price", "lte": 100}
+            with self.assertRaisesRegex(zenith.InvalidArgumentError, 'unknown key "lte"'):
+                db.search("kubernetes", filter=bad)
+            with self.assertRaisesRegex(zenith.InvalidArgumentError, 'unknown key "lte"'):
+                db.retrieve("kubernetes", filter=bad)
+
     def test_retrieve_returns_cited_context(self):
         with zenith.open(bm25_only=True) as db:
             db.add("go", "Go channels let goroutines communicate safely")

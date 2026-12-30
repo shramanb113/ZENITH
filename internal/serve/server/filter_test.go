@@ -202,3 +202,27 @@ func TestGRPC_RejectsBadFiltersAndAttrs(t *testing.T) {
 		}
 	}
 }
+
+// A field the operator does not read must not be dropped silently: a RANGE
+// with its bound in values would otherwise match every number.
+func TestGRPC_RejectsFieldsTheOperatorDoesNotRead(t *testing.T) {
+	s := newSrv(t)
+	seed(t, s)
+	with := func(n *zenithproto.FilterNode, min, max *float64) *zenithproto.FilterNode {
+		c := n.GetCondition()
+		c.Min, c.Max = min, max
+		return n
+	}
+	hundred := 100.0
+	for name, f := range map[string]*zenithproto.FilterNode{
+		"values on range":  cond("year", zenithproto.FilterCondition_RANGE, num(100)),
+		"values on exists": cond("year", zenithproto.FilterCondition_EXISTS, num(1)),
+		"max on eq":        with(cond("year", zenithproto.FilterCondition_EQ, num(1)), nil, &hundred),
+		"min on in":        with(cond("year", zenithproto.FilterCondition_IN, num(1)), &hundred, nil),
+	} {
+		_, err := s.Search(context.Background(), &zenithproto.SearchRequest{Query: "kubernetes", Filter: f})
+		if status.Code(err) != codes.InvalidArgument {
+			t.Errorf("%s: code %v (err=%v), want InvalidArgument", name, status.Code(err), err)
+		}
+	}
+}

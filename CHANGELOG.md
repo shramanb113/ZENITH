@@ -4,6 +4,9 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 
 ## Unreleased
 
+- Fix: a filter with a key its operator does not read is now an error on every surface. It used to be
+  ignored, so `{"op":"range","field":"price","lte":100}` returned every item (the bounds are `min` and `max`).
+  A filter that carried extra keys and worked before is now refused.
 - Fix: a keyword-only index no longer logs "semantic signal unavailable" on every search; it says so once, at open.
 - Docs: what ZENITH is for, a comparison with other tools (`reference/COMPARISON.md`), an agent example and
   Python and Go examples.
