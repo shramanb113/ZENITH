@@ -146,7 +146,10 @@ With --facets and no query, it counts over every document in the index.`,
 
 		dbOpts := []zenith.Option{zenith.WithReadOnly()}
 		if searchFlags.rerank {
-			dbOpts = append(dbOpts, zenith.WithReranker(true), zenith.WithRerankerModel(searchFlags.rerankModel), zenith.WithModelsDir(modelsDir()))
+			dbOpts = append(dbOpts, zenith.WithReranker(true), zenith.WithModelsDir(modelsDir()))
+			if searchFlags.rerankModel != "" {
+				dbOpts = append(dbOpts, zenith.WithRerankerModel(searchFlags.rerankModel))
+			}
 		}
 		db, alog, teardown, err := buildDB(dbOpts...)
 		if err != nil {
