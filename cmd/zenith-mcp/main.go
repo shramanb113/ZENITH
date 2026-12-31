@@ -55,7 +55,7 @@ import (
 const serverName = "zenith-mcp"
 
 // serverVersion is set by release builds with -ldflags "-X main.serverVersion=<v>".
-var serverVersion = "0.3.1"
+var serverVersion = "0.3.2"
 
 func versionLine() string { return serverName + " " + serverVersion }
 

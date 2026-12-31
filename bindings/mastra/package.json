@@ -1,6 +1,6 @@
 {
   "name": "@zenith-search/mastra",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Mastra search tool for ZENITH: embedded hybrid search, no server.",
   "type": "module",
   "main": "index.js",
