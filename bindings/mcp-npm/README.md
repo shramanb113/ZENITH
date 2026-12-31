@@ -33,6 +33,24 @@ Install the package globally: `install` writes the program's location into those
 | `search_collection` | Ranked search |
 | `upsert_document`, `get_document`, `delete_document`, `list_collections` | Store and manage notes of its own |
 
+`index_folder` answers as soon as the files can be searched. The sentence vectors that sharpen
+`retrieve` are added in the background, and writes to that collection wait until they are done.
+
+## Faster indexing on a graphics card
+
+Measured on one laptop (RTX 3050): indexing 902 files took 212 s on the card against 316 s on the CPU.
+
+On Windows (x64) with a graphics card, indexing with the built-in model can
+run on the card. Run this once; it downloads about 280 MB, checks each file
+against a fixed checksum and puts them in `~/.zenith/gpu`:
+
+```sh
+npx zenith-mcp gpu-setup
+```
+
+Searches stay on the CPU. Delete the folder, or set `ZENITH_GPU_DIR=off`, to
+turn it off.
+
 ## Your text and your model
 
 By default a small model built into the program reads your text, and nothing leaves your machine.

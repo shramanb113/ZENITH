@@ -215,6 +215,12 @@ The key is not written to any config file: set `ZENITH_EMBED_API_KEY` in the env
 from. For another Ollama model or address, add `--embed-model` and `--embed-url` to the server's `args` in your
 agent's config.
 
+## Indexing speed
+
+Folders are indexed several files at once, and texts from different files are sent together, so many small
+files do not mean many small requests. When a provider answers 429 (too many requests), every request waits for
+the time it asks, up to a minute.
+
 ## Switching models
 
 An index remembers the model that built it, and refuses to open with another: vectors from two models cannot

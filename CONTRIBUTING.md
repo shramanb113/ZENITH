@@ -77,6 +77,7 @@ Read `CLAUDE.md` (architecture in one page) and `design/DECISIONS.md` (why). Bri
 | `internal/core/ann` | HNSW vector index |
 | `internal/core/analysis`, `internal/core/ranking` | tokenising, fuzzy/phonetic, BM25, RRF |
 | `internal/ai/localembedder`, `internal/ai/modelspec` | in-process ONNX embedder and the model registry |
+| `internal/ai/embedding`, `internal/ai/gpu` | Ollama and API embedders, request sharing; the graphics card download |
 | `cmd/zenith`, `cmd/server` | CLI and gRPC server |
 | `design/FORMAT.md` | the on-disk format and compatibility policy |
 

@@ -614,3 +614,19 @@ the product went from 0.94-1.00 to 0.06-0.38, with one still at 0.79 ("how does 
 cluster"); fourteen answerable ones stayed at 0.91 or higher. The relevance gate's scores did not change. The
 name was in 84% of passages there, ordinary subject words ("index", "search") in up to 64%. A name in fewer
 than 70% of passages is still counted.
+
+## Retrieve ranks each file once (2026-12-31)
+
+Retrieve on the restic code set, test split (193 queries), built-in model, 2000 tokens.
+Chosen on the dev split, then checked once on test.
+
+| | before | file ranked once | change (95% interval) |
+|---|---|---|---|
+| nDCG@10 | 0.2076 | 0.2417 | +0.034 [+0.014, +0.055] |
+| recall@10 | 0.3083 | 0.4006 | +0.092 [+0.054, +0.134] |
+| hit@10 | 0.4456 | 0.5544 | +0.109 [+0.062, +0.161] |
+| p50 time per query (dev split, quiet laptop) | 619 ms | 207 ms | |
+| tokens returned | 984 | 1516 | |
+
+It applies when one passage per source is wanted (the default). Search is unchanged.
+One code corpus: it has not been measured on prose.

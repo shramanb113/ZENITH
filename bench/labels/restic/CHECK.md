@@ -1,6 +1,6 @@
 # Hand-check of 50 sampled restic labels
 
-Task 12 of `design/AGENT_RETRIEVAL_PHASE2.md`. The seeded sample is in
+Task 12 of the Phase 2 plan. The seeded sample is in
 `D:/gotmp/corpus/restic/code/check.csv` (kept local, with the issue text).
 
 **Who checked:** a model (Claude), not the maintainer. For each issue it read

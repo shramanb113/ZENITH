@@ -2,6 +2,24 @@
 
 Every release is also on the [releases page](https://github.com/shramanb113/ZENITH/releases), with downloads.
 
+## 0.3.2
+
+- Faster: folders are indexed several files at once with Ollama or your own API key, and texts from
+  different files share requests. A rate limit (429) now pauses every request, not only the one that hit it.
+- New (Windows x64): indexing with the built-in model can run on a graphics card. `zenith gpu setup`,
+  `npx zenith-mcp gpu-setup`, `setupGpu()` (Node) or `zenith.setup_gpu()` (Python) downloads about 280 MB once.
+  Searches stay on the CPU. `ZENITH_GPU_DIR=off` turns it off.
+- Faster (MCP): `index_folder` answers as soon as the files can be searched; sentence vectors follow in the
+  background. In Go: `zenith.ContextWithoutSentenceVectors`.
+- Better: `Retrieve` with one passage per source (the default) ranks each file once, so a long file no
+  longer pushes other files out. On our code test set it found more of the right files
+  ([measurements](design/EVAL.md)). It also returns more sources, so more text, within the same budget.
+  `Search` is unchanged. Set `MaxPerSource` above 1, or negative, for the old candidate selection.
+- Fix: on a newly built index, relevance scores could differ from one run to the next.
+- Fix: a graphics card library that will not load now falls back to the CPU instead of failing.
+- New (Python): `zenith.langchain.ZenithRetriever`, a LangChain retriever that returns passages with their file,
+  line or page. Install it with `pip install "zenith-search[langchain]"`. Thanks to @Phoenix0531-sudo.
+
 ## 0.3.1
 
 - New: Word (`.docx`) files are read when indexing files and folders.

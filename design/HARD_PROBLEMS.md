@@ -65,3 +65,11 @@ documents are explained, with a test that the output is bit-identical to the ful
   written without the engine lock.
 - A fault-injecting filesystem that rebuilds the disk as it would be after a power cut at any write, including
   torn pages, and a test that sweeps every cut point. It finds what killing the process cannot.
+
+## A check for one change found an older bug (2026-12-31)
+
+Two-pass indexing was meant to give the same Retrieve results as one pass. On 902 files it differed on 16 of 16 queries, on 160 files on none, and the two full indexes agreed again once reopened from disk. The cause was older than the change: relevance is calibrated on a sample of 3,000 passages taken from a list in map order on a fresh index, so two processes could score the same index differently. Sorting before sampling fixes it. Small-corpus tests never sample, so they could not see it.
+
+## A newer binding in someone else's program broke the GPU path (2026-12-31)
+
+The DirectML build of ONNX Runtime stops at API 23. A program whose module graph picks a newer onnxruntime_go asks for API 25, and loading the model failed outright instead of using the CPU. The load is now retried with the bundled runtime. It showed up only because the benchmark module resolves a newer version than the library pins.

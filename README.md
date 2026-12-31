@@ -233,6 +233,21 @@ On macOS the downloaded binaries are not signed, so a browser download is blocke
 
 The index follows your files. Delete one and `zenith index` (or `zenith prune`) drops its documents; `zenith prune --dry-run` shows what would go first. Only files that are certainly gone are dropped, and `zenith search` hides their results meanwhile. Run the dry run first on Linux and macOS: files on a drive or share that is not mounted look deleted there. `zenith watch run ~/Documents` keeps it up to date as you work (`zenith watch add` and `zenith watch start` for a saved list), and `zenith search` in another terminal can read it meanwhile.
 
+## Faster indexing on a graphics card
+
+Measured on one laptop (RTX 3050): indexing 902 files took 212 s on the card against 316 s on the CPU.
+
+On Windows (x64) with a graphics card, indexing with the built-in model can
+run on the card. Run this once; it downloads about 280 MB, checks each file
+against a fixed checksum and puts them in `~/.zenith/gpu`:
+
+```sh
+zenith gpu setup
+```
+
+Searches stay on the CPU. Delete the folder, or set `ZENITH_GPU_DIR=off`, to
+turn it off.
+
 ## From Go
 
 `go get github.com/shramanb113/ZENITH/pkg/zenith` (0.2.1 or later). For search by meaning, pass your API key (`zenith.WithAPIEmbedder`) or Ollama (`zenith.WithOllama`): no C compiler, no download. The offline alternative is the smaller built-in model: build with CGO and run `zenith-assets` (above) once on each machine your program runs on. With neither, search is keyword-only and says so.
@@ -251,7 +266,7 @@ for _, r := range results {
 }
 ```
 
-`db.Retrieve` is the one to use when the text is going into an LLM prompt. It returns numbered passages with citations, trimmed to a token budget, with near-duplicates removed and passages far less relevant than the best one left out. A non-empty result does not mean the answer is in it ([measured](design/EVAL.md#questions-the-corpus-cannot-answer-merged-branch-ollama)). It takes one passage per document unless you raise `MaxPerSource` (negative: no limit). With an embedding model, each passage also gets a vector per group of sentences when it is added, so `Retrieve` can find a fact in one sentence of a long passage; `WithoutSentenceVectors()` turns that off for smaller, faster-to-build indexes. Documents added by an earlier release need re-indexing to get them; `zenith index` does it. A `Retrieve` call takes hundreds of milliseconds to seconds, much more than a search.
+`db.Retrieve` is the one to use when the text is going into an LLM prompt. It returns numbered passages with citations, trimmed to a token budget, with near-duplicates removed and passages far less relevant than the best one left out. A non-empty result does not mean the answer is in it ([measured](design/EVAL.md#questions-the-corpus-cannot-answer-merged-branch-ollama)). It takes one passage per document unless you raise `MaxPerSource` (negative: no limit); with one, each file is ranked once, so a long file does not crowd out the others. With an embedding model, each passage also gets a vector per group of sentences when it is added, so `Retrieve` can find a fact in one sentence of a long passage; `WithoutSentenceVectors()` turns that off for smaller, faster-to-build indexes. Documents added by an earlier release need re-indexing to get them; `zenith index` does it. A `Retrieve` call takes hundreds of milliseconds to seconds, much more than a search.
 
 ## Your own embedding model
 

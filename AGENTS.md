@@ -6,7 +6,7 @@ Guidance for AI coding agents (Codex, Cursor, Claude Code and others). It covers
 
 Run `zenith-mcp install` once. It registers an MCP server named `zenith` with Claude Code, Cursor and Codex. Then:
 
-- Index a folder of code or documents: `index_folder` (collection, path). Offered only when the server was installed with `--allow-dir`.
+- Index a folder of code or documents: `index_folder` (collection, path). Offered only when the server was installed with `--allow-dir`. It answers once the files are searchable; writes to that collection wait until the background pass ends. On Windows with a graphics card, `zenith-mcp gpu-setup` makes indexing faster.
 - Read more around a cited passage: `read_document` (collection, id, start_line, end_line).
 - Store a fact or note: `upsert_document` (collection, id, text, optional attrs). The collection is created on first use.
 - Remove one that is wrong or out of date: `delete_document` (collection, id).
