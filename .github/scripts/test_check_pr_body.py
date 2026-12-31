@@ -50,6 +50,21 @@ class CheckPRBody(unittest.TestCase):
     def test_bare_na_fails(self):
         self.assertEqual(len(problems(body(a="- [ ] A test n/a"), TEMPLATE)), 1)
 
+    def test_subheading_is_not_an_answer(self):
+        self.assertEqual(len(problems(body(how="### Commands"), TEMPLATE)), 1)
+
+    def test_text_under_a_subheading_counts(self):
+        self.assertEqual(problems(body(how="### Commands\n\ngo test ./... passed."), TEMPLATE), [])
+
+    def test_checklist_inside_a_code_block_is_an_example(self):
+        self.assertEqual(problems(body(what="```md\n- [ ] A test\n```"), TEMPLATE), [])
+
+    def test_commands_in_a_code_block_are_an_answer(self):
+        self.assertEqual(problems(body(how="```sh\n# run\ngo test ./...\n```"), TEMPLATE), [])
+
+    def test_reason_placeholder_is_not_a_reason(self):
+        self.assertEqual(len(problems(body(a="- [ ] A test n/a: <reason>"), TEMPLATE)), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

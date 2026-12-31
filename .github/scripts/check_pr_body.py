@@ -10,23 +10,34 @@ ITEM = re.compile(r"^\s*[-*] \[([ xX])\]\s*(.*)$")
 
 
 def _lines(text):
-    return re.sub(r"<!--.*?-->", "", text.replace("\r\n", "\n"), flags=re.S).split("\n")
+    """(line, inside a code block) pairs, comments and code fences left out."""
+    fence = None
+    for line in re.sub(r"<!--.*?-->", "", text.replace("\r\n", "\n"), flags=re.S).split("\n"):
+        mark = re.match(r"\s*(```|~~~)", line)
+        if mark and fence in (None, mark.group(1)):
+            fence = None if fence else mark.group(1)
+        else:
+            yield line, fence is not None
+
+
+def _ticks(lines):
+    return [m.groups() for m in (ITEM.match(line) for line, code in lines if not code) if m]
 
 
 def _sections(lines):
     """Heading -> the written lines under it, checklist lines left out."""
     out, current = {}, None
-    for line in lines:
-        if line.startswith("## "):
+    for line, code in lines:
+        if not code and line.startswith("## "):
             current = line[3:].strip().lower()
             out[current] = []
-        elif current is not None and line.strip() and not ITEM.match(line):
+        elif current is not None and line.strip() and (code or not (line.startswith("#") or ITEM.match(line))):
             out[current].append(line)
     return out
 
 
 def problems(body, template):
-    body_lines, template_lines = _lines(body), _lines(template)
+    body_lines, template_lines = list(_lines(body)), list(_lines(template))
     written = _sections(body_lines)
     found = []
     for heading in _sections(template_lines):
@@ -34,13 +45,13 @@ def problems(body, template):
             found.append(f'the "## {heading}" heading is missing')
         elif not written[heading]:
             found.append(f'nothing is written under "## {heading}"')
-    ticks = [m.groups() for m in map(ITEM.match, body_lines) if m]
-    for match in filter(None, map(ITEM.match, template_lines)):
-        item = match.group(2).strip()
+    ticks = _ticks(body_lines)
+    for _, item in _ticks(template_lines):
+        item = item.strip()
         mine = next(((mark, text) for mark, text in ticks if text.startswith(item)), None)
         if mine is None:
             found.append(f'the checklist line "{item}" is missing')
-        elif mine[0] == " " and not re.search(r"\bn/a\b\W*\w", mine[1][len(item):], re.I):
+        elif mine[0] == " " and not re.search(r"\bn/a\b(?!\W*<reason>)\W*\w", mine[1][len(item):], re.I):
             found.append(f'tick "{item}", or end the line with "n/a: <reason>"')
     return found
 

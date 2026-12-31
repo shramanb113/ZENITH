@@ -1,7 +1,9 @@
 name: PR template
 
+# pull_request_target takes this file from the base branch, so a pull request cannot change its own
+# check. Safe here: the token is read-only and no code from the pull request is checked out or run.
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, edited, reopened, synchronize, ready_for_review]
 
 permissions:
