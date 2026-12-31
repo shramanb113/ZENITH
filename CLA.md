@@ -58,4 +58,4 @@ Apart from the statements in section 6, you provide your Contributions "as is", 
 
 ## 9. General
 
-This agreement is the whole agreement between you and the Maintainer about your Contributions. If a part of it cannot be enforced, the rest stays in force, and that part applies as far as the law allows. A failure to enforce a right does not give it up. This agreement is governed by the law of the country where the Maintainer lives, or where the Maintainer is registered if it is a company, at the time a dispute starts.
+This agreement is the whole agreement between you and the Maintainer about your Contributions. If a part of it cannot be enforced, the rest stays in force, and that part applies as far as the law allows. A failure to enforce a right does not give it up. This agreement is governed by the law of India.
