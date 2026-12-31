@@ -133,6 +133,12 @@ With --facets and no query, it counts over every document in the index.`,
 		if searchFlags.showAll && cmd.Flags().Changed("min-relevance") {
 			return errors.New("give --all or --min-relevance, not both")
 		}
+		if searchFlags.json && len(facetFields) > 0 {
+			return errors.New("--json cannot be combined with --facets")
+		}
+		if searchFlags.json && searchFlags.explain {
+			return errors.New("--json cannot be combined with --explain")
+		}
 
 		if err := requireIndex(); err != nil {
 			return err
@@ -207,7 +213,10 @@ With --facets and no query, it counts over every document in the index.`,
 				Total:   total,
 			}
 			for _, r := range page {
-				text, _, _ := db.Get(r.ID)
+				text, _, err := db.Get(r.ID)
+				if err != nil {
+					return fmt.Errorf("read %s: %w", r.ID, err)
+				}
 				out.Results = append(out.Results, searchJSONResult{
 					ID:        r.ID,
 					Relevance: r.Relevance,
@@ -215,6 +224,7 @@ With --facets and no query, it counts over every document in the index.`,
 				})
 			}
 			enc := json.NewEncoder(os.Stdout)
+			enc.SetEscapeHTML(false)
 			enc.SetIndent("", "  ")
 			return enc.Encode(out)
 		}
@@ -413,5 +423,5 @@ func init() {
 	searchCmd.Flags().StringSliceVar(&searchFlags.facets, "facets", nil,
 		"Count attribute values over all matches, e.g. --facets lang,tags (with no query: over every document)")
 	searchCmd.Flags().IntVar(&searchFlags.facetTopK, "facet-top", 10, "With --facets: values shown per field (0 = all)")
-	searchCmd.Flags().BoolVar(&searchFlags.json, "json", false, "Print results as a single JSON object (results with id, relevance, text, and total count)")
+	searchCmd.Flags().BoolVar(&searchFlags.json, "json", false, "Print results as a single JSON object (results with id, relevance, text, and total count; incompatible with --facets and --explain)")
 }
