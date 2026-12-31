@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -36,6 +37,18 @@ var searchFlags struct {
 
 	minRelevance float64 // hide results less relevant than this
 	showAll      bool    // show every candidate, however weak
+	json         bool    // print machine-readable JSON output
+}
+
+type searchJSONResult struct {
+	ID        string  `json:"id"`
+	Relevance float64 `json:"relevance"`
+	Text      string  `json:"text"`
+}
+
+type searchJSONOutput struct {
+	Results []searchJSONResult `json:"results"`
+	Total   int                `json:"total"`
 }
 
 // indexExists reports whether anything was ever written at path: the index, or
@@ -148,7 +161,9 @@ With --facets and no query, it counts over every document in the index.`,
 			return nil
 		}
 
-		printHeader("search", fmt.Sprintf("%q", query))
+		if !searchFlags.json {
+			printHeader("search", fmt.Sprintf("%q", query))
+		}
 
 		ctx := context.Background()
 		start := time.Now()
@@ -179,13 +194,30 @@ With --facets and no query, it counts over every document in the index.`,
 		results, hidden := dropGone(results, want, goneResult(db))
 		alog.Log("SEARCH", fmt.Sprintf("%q → %d results", query, len(results)))
 		elapsed := time.Since(start)
-		if hidden > 0 {
+		if hidden > 0 && !searchFlags.json {
 			fmt.Printf("  %s  %d result%s hidden (of those checked): file not found. If the files are really gone, 'zenith prune' removes them\n\n",
 				yellow("!"), hidden, plural(int64(hidden)))
 		}
 
 		total := len(results)
 		page := pageOf(results, searchFlags.offset, searchFlags.maxResults)
+		if searchFlags.json {
+			out := searchJSONOutput{
+				Results: make([]searchJSONResult, 0, len(page)),
+				Total:   total,
+			}
+			for _, r := range page {
+				text, _, _ := db.Get(r.ID)
+				out.Results = append(out.Results, searchJSONResult{
+					ID:        r.ID,
+					Relevance: r.Relevance,
+					Text:      text,
+				})
+			}
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(out)
+		}
 		if len(page) == 0 {
 			if total == 0 && hidden == 0 && !searchFlags.showAll && searchFlags.minRelevance > 0 {
 				fmt.Println(dim("  nothing relevant found"))
@@ -381,4 +413,5 @@ func init() {
 	searchCmd.Flags().StringSliceVar(&searchFlags.facets, "facets", nil,
 		"Count attribute values over all matches, e.g. --facets lang,tags (with no query: over every document)")
 	searchCmd.Flags().IntVar(&searchFlags.facetTopK, "facet-top", 10, "With --facets: values shown per field (0 = all)")
+	searchCmd.Flags().BoolVar(&searchFlags.json, "json", false, "Print results as a single JSON object (results with id, relevance, text, and total count)")
 }

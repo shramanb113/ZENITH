@@ -132,6 +132,9 @@ zenith search "kubernetes memory debugging"
 # More results
 zenith search -n 20 "kubernetes memory debugging"
 
+# Machine-readable JSON output (results with id, relevance, text, and total count)
+zenith search --json "kubernetes memory debugging"
+
 # Watch a directory and auto-index changes in real time
 zenith watch add ~/Documents
 zenith watch install      # register OS boot auto-start
