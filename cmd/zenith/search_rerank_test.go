@@ -1,14 +1,13 @@
 package main
 
 import (
-	"errors"
+	"strings"
 	"testing"
-
-	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
 // --rerank alone means the default reranker. No model is installed in the
-// test's home, so opening still fails, but not on the unset --rerank-model.
+// test's home, so opening must fail by naming that model, or CGo in a build
+// without it.
 func TestSearch_RerankWithoutModelUsesDefault(t *testing.T) {
 	withTestCLIFlags(t)
 	docs := t.TempDir()
@@ -20,7 +19,11 @@ func TestSearch_RerankWithoutModelUsesDefault(t *testing.T) {
 	searchFlags.rerank, searchFlags.rerankModel = true, ""
 
 	err := searchCmd.RunE(searchCmd, []string{"zebra"})
-	if errors.Is(err, zenith.ErrInvalidOption) {
+	if err == nil {
+		t.Fatal("search --rerank succeeded with no reranker installed")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, `"ms-marco-MiniLM-L-6-v2" is not installed`) && !strings.Contains(msg, "CGo required") {
 		t.Fatalf("search --rerank: %v", err)
 	}
 }
