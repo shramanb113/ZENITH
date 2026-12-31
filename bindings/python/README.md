@@ -25,6 +25,18 @@ zenith.close()
 
 The [full guide](https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md) covers filters, reading more of a result, removing and errors.
 
+## LangChain retriever
+
+Install `pip install 'zenith-search[langchain]'` and index your files in the `docs` collection.
+Each returned `Document` contains the passage in `page_content` and the available `file`, `start_line` and `end_line` in `metadata`.
+
+```python
+from zenith.langchain import ZenithRetriever
+
+retriever = ZenithRetriever(collection="docs")
+documents = retriever.invoke("how do refunds work?")
+```
+
 ## One index file, managed by you
 
 ```python
