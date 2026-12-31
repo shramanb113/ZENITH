@@ -60,7 +60,8 @@ a change to the public API or the on-disk format, open an issue or a
 [discussion](https://github.com/shramanb113/ZENITH/discussions) first.
 
 To send a change: fork, make a branch from `main`, and open a pull request against `main`. Keep it to
-one thing. ZENITH is released under the [MIT license](LICENSE). Before your first pull request is merged,
+one thing. Fill in the pull request template: CI fails the request until both sections are written and
+every checklist line is ticked or ends with `n/a: <reason>`. ZENITH is released under the [MIT license](LICENSE). Before your first pull request is merged,
 a bot asks you to sign the [Contributor License Agreement](CLA.md) with one click: you keep your copyright,
 and you let the maintainer use and relicense your work.
 There is one maintainer; expect a first answer within a week.

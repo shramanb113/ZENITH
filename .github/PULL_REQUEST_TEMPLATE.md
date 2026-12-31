@@ -6,6 +6,9 @@
 
 <!-- Commands you ran and what they showed. -->
 
+<!-- CI checks this form: fill both sections and keep every line below. Tick each line,
+     or end it with "n/a: <reason>" if it does not apply to your change. -->
+
 - [ ] A test that fails without this change (or say why there is none)
 - [ ] `gofmt` and `go vet ./...` are clean
 - [ ] Tests pass with `CGO_ENABLED=0`, and with `CGO_ENABLED=1` if you have a C compiler
