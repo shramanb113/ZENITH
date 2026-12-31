@@ -160,6 +160,13 @@ func extractHTML(path string) (string, error) {
 func extractDocx(path string) (string, error) {
 	r, err := zip.OpenReader(path)
 	if err != nil {
+		// A file that cannot be opened (missing, locked, no permission) is
+		// a read failure, not empty content: callers drop indexed passages
+		// on ErrNotIndexable, and a transient read error must not do that.
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			return "", fmt.Errorf("extractor: read %s: %w", path, err)
+		}
 		return "", fmt.Errorf("%w: not a readable .docx file: %v", ErrNotIndexable, err)
 	}
 	defer r.Close()
@@ -179,12 +186,20 @@ func extractDocx(path string) (string, error) {
 	}
 	rc, err := doc.Open()
 	if err != nil {
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			return "", fmt.Errorf("extractor: read %s: %w", path, err)
+		}
 		return "", fmt.Errorf("%w: cannot read word/document.xml: %v", ErrNotIndexable, err)
 	}
 	defer rc.Close()
 	// The header size above can lie; cap the actual read too.
 	data, err := io.ReadAll(io.LimitReader(rc, maxPlainBytes+1))
 	if err != nil {
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			return "", fmt.Errorf("extractor: read %s: %w", path, err)
+		}
 		return "", fmt.Errorf("%w: cannot read word/document.xml: %v", ErrNotIndexable, err)
 	}
 	if len(data) > maxPlainBytes {
@@ -203,18 +218,23 @@ func extractDocx(path string) (string, error) {
 
 // docxParagraphs streams word/document.xml and returns its paragraphs, one
 // per line. Only w:t runs carry visible text; w:tab and w:br/w:cr inside a
-// paragraph become a tab and a line break. Field codes (w:instrText) and
-// deleted text (w:delText) are not w:t, so they are left out.
+// paragraph become a tab and a line break, and w:noBreakHyphen becomes "-".
+// Field codes (w:instrText) and deleted text (w:delText) are not w:t, so
+// they are left out. A text box nests its own w:p inside the host paragraph,
+// so open paragraphs form a stack and each is emitted when it closes.
+// mc:Fallback repeats the text box content Word already gave under
+// mc:Choice, and w:moveFrom repeats text that w:moveTo carries, so both
+// subtrees are skipped rather than indexed twice.
 func docxParagraphs(data []byte) (string, error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	var lines []string
-	var para strings.Builder
-	inPara, inText := false, false
-	flush := func() {
-		if line := strings.TrimSpace(para.String()); line != "" {
-			lines = append(lines, line)
+	var open []*strings.Builder
+	inText := false
+	current := func() *strings.Builder {
+		if n := len(open); n > 0 {
+			return open[n-1]
 		}
-		para.Reset()
+		return nil
 	}
 	for {
 		tok, err := dec.Token()
@@ -226,21 +246,31 @@ func docxParagraphs(data []byte) (string, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			if isFallbackElement(t.Name) || (isWordElement(t.Name) && t.Name.Local == "moveFrom") {
+				if err := dec.Skip(); err != nil {
+					return "", err
+				}
+				continue
+			}
 			if !isWordElement(t.Name) {
 				continue
 			}
 			switch t.Name.Local {
 			case "p":
-				inPara = true
+				open = append(open, &strings.Builder{})
 			case "t":
-				inText = inPara
+				inText = len(open) > 0
 			case "tab":
-				if inPara {
-					para.WriteByte('\t')
+				if b := current(); b != nil {
+					b.WriteByte('\t')
 				}
 			case "br", "cr":
-				if inPara {
-					para.WriteByte('\n')
+				if b := current(); b != nil {
+					b.WriteByte('\n')
+				}
+			case "noBreakHyphen":
+				if b := current(); b != nil {
+					b.WriteByte('-')
 				}
 			}
 		case xml.EndElement:
@@ -249,24 +279,39 @@ func docxParagraphs(data []byte) (string, error) {
 			}
 			switch t.Name.Local {
 			case "p":
-				flush()
-				inPara, inText = false, false
+				if b := current(); b != nil {
+					open = open[:len(open)-1]
+					if line := strings.TrimSpace(b.String()); line != "" {
+						lines = append(lines, line)
+					}
+				}
+				inText = false
 			case "t":
 				inText = false
 			}
 		case xml.CharData:
 			if inText {
-				para.Write(t)
+				if b := current(); b != nil {
+					b.Write(t)
+				}
 			}
 		}
 	}
-	flush()
 	return strings.Join(lines, "\n"), nil
 }
 
 // isWordElement reports whether name is in the WordprocessingML namespace
-// (or carries no namespace, as some generators emit).
+// (or carries no namespace, as some generators emit). Both the Transitional
+// namespace and the Strict Open XML one count.
 func isWordElement(name xml.Name) bool {
 	return name.Space == "" ||
-		strings.HasSuffix(name.Space, "wordprocessingml/2006/main")
+		strings.HasSuffix(name.Space, "wordprocessingml/2006/main") ||
+		name.Space == "http://purl.oclc.org/ooxml/wordprocessingml/main"
+}
+
+// isFallbackElement reports whether name is mc:Fallback, the duplicate
+// rendering of an mc:AlternateContent block.
+func isFallbackElement(name xml.Name) bool {
+	return name.Local == "Fallback" &&
+		(name.Space == "" || strings.Contains(name.Space, "markup-compatibility"))
 }

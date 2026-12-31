@@ -291,3 +291,88 @@ func TestExtractText_DocxOversizedIsSkipped(t *testing.T) {
 		t.Errorf("oversized .docx: err = %v, want ErrNotIndexable", err)
 	}
 }
+
+// Cases from files Microsoft Word itself writes: text boxes, tracked moves,
+// Strict Open XML, and non-breaking hyphens.
+func TestExtractText_DocxWordCases(t *testing.T) {
+	const w = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
+	const mc = `xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"`
+	box := `<w:r><mc:AlternateContent><mc:Choice><w:drawing><w:txbxContent>` +
+		`<w:p><w:r><w:t>box text</w:t></w:r></w:p>` +
+		`</w:txbxContent></w:drawing></mc:Choice>` +
+		`<mc:Fallback><w:pict><v:textbox><w:txbxContent>` +
+		`<w:p><w:r><w:t>box text</w:t></w:r></w:p>` +
+		`</w:txbxContent></v:textbox></w:pict></mc:Fallback></mc:AlternateContent></w:r>`
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			// The text box's own </w:p> must not end the host paragraph:
+			// text after the box stays, the box keeps its own line.
+			name: "text box keeps host paragraph text",
+			body: `<w:document ` + w + ` ` + mc + `><w:body><w:p>` +
+				`<w:r><w:t xml:space="preserve">before </w:t></w:r>` + box +
+				`<w:r><w:t>after</w:t></w:r>` +
+				`</w:p></w:body></w:document>`,
+			want: "box text\nbefore after",
+		},
+		{
+			// Word repeats the box under mc:Fallback; index it once.
+			name: "text box fallback not indexed twice",
+			body: `<w:document ` + w + ` ` + mc + `><w:body><w:p>` + box +
+				`</w:p></w:body></w:document>`,
+			want: "box text",
+		},
+		{
+			// A tracked move carries the text in both w:moveFrom and
+			// w:moveTo; index it once.
+			name: "tracked move not indexed twice",
+			body: `<w:document ` + w + `><w:body><w:p>` +
+				`<w:moveFrom><w:r><w:t>moved words</w:t></w:r></w:moveFrom>` +
+				`<w:moveTo><w:r><w:t>moved words</w:t></w:r></w:moveTo>` +
+				`</w:p></w:body></w:document>`,
+			want: "moved words",
+		},
+		{
+			name: "strict open xml namespace",
+			body: `<w:document xmlns:w="http://purl.oclc.org/ooxml/wordprocessingml/main"><w:body>` +
+				`<w:p><w:r><w:t>strict text</w:t></w:r></w:p>` +
+				`</w:body></w:document>`,
+			want: "strict text",
+		},
+		{
+			name: "no-break hyphen",
+			body: `<w:document ` + w + `><w:body><w:p><w:r><w:t>e</w:t><w:noBreakHyphen/><w:t>mail</w:t></w:r></w:p></w:body></w:document>`,
+			want: "e-mail",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := writeDocx(t, "case.docx", c.body)
+			got, err := ExtractText(f)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != c.want {
+				t.Errorf("ExtractText(.docx) = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// A .docx that cannot be opened is a read failure, not empty content:
+// ErrNotIndexable would make callers drop already-indexed passages.
+func TestExtractText_DocxMissingFileIsReadError(t *testing.T) {
+	_, err := ExtractText(filepath.Join(t.TempDir(), "gone.docx"))
+	if err == nil {
+		t.Fatal("missing .docx: no error")
+	}
+	if errors.Is(err, ErrNotIndexable) {
+		t.Errorf("missing .docx: err = %v, must not be ErrNotIndexable", err)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing .docx: err = %v, want it to wrap os.ErrNotExist", err)
+	}
+}
