@@ -15,17 +15,18 @@ class ZenithRetriever(BaseRetriever):
     def _get_relevant_documents(
         self, query: str, *, run_manager: CallbackManagerForRetrieverRun
     ) -> list[Document]:
+        citation_keys = ("id", "file", "start_line", "end_line", "page", "relevance")
         evidence = zenith.search(collection=self.collection, query=query)
         return [
             Document(
                 page_content=source["text"],
                 metadata={
-                    **(source.get("metadata") or {}),
                     **{
-                        key: source[key]
-                        for key in ("id", "file", "start_line", "end_line", "page", "relevance")
-                        if source.get(key) is not None
+                        key: value
+                        for key, value in (source.get("metadata") or {}).items()
+                        if key not in citation_keys
                     },
+                    **{key: source[key] for key in citation_keys if source.get(key) is not None},
                 },
             )
             for source in evidence["sources"]

@@ -31,7 +31,7 @@ class LangChainRetriever(unittest.TestCase):
         search.return_value = {"sources": [{
             "text": "Refunds take five days.", "id": "policy.pdf#p4#c1", "file": "policy.pdf",
             "page": 4, "start_line": None, "end_line": None, "relevance": 0.9,
-            "metadata": {"title": "Refund policy", "page": 1},
+            "metadata": {"title": "Refund policy", "page": 1, "start_line": 12, "end_line": 18},
         }]}
         document, = ZenithRetriever(collection="docs").invoke("refunds")
         self.assertEqual(document.metadata, {
