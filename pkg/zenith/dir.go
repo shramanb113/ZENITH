@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/files"
@@ -113,16 +114,51 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 		}
 	}
 
+	// A model that gathers the passages of several files into one request or
+	// GPU batch gets several files at once; otherwise they go one by one.
+	workers := 1
+	if db.remote || db.workers > 0 {
+		workers = db.IndexWorkers()
+	}
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex // rep's counts and lists, and fatal
+		fatal error      // the first error that stops the whole folder
+		slots = make(chan struct{}, workers)
+		// Parsing a PDF holds much memory, so only a few are read at once.
+		heavy   = make(chan struct{}, min(workers, heavyFiles))
+		limited = left >= 0 // left itself is read and written under db.mu
+	)
+	actx, stop := context.WithCancel(ctx)
+	defer stop()
+	if fn, ok := ctx.Value(progressKey{}).(func(done, total int)); ok && workers > 1 {
+		var one sync.Mutex
+		actx = ContextWithProgress(actx, func(done, total int) {
+			one.Lock()
+			defer one.Unlock()
+			fn(done, total)
+		})
+	}
+	stopped := func() error { mu.Lock(); defer mu.Unlock(); return fatal }
 	seen := map[string]bool{}
 	ignore := crawler.NewIgnorer(root)
-	skip := func(path, why string) { rep.Skipped = append(rep.Skipped, path+": "+why) }
+	skip := func(path, why string) {
+		mu.Lock()
+		defer mu.Unlock()
+		rep.Skipped = append(rep.Skipped, path+": "+why)
+	}
+	fail := func(path string, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		rep.Failed = append(rep.Failed, path+": "+err.Error())
+	}
 	var unread []string // what could not be looked at is not deleted
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if werr != nil {
-			rep.Failed = append(rep.Failed, path+": "+werr.Error())
+			fail(path, werr)
 			unread = append(unread, path)
 			return nil
 		}
@@ -151,53 +187,76 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 		seen[path] = true
 		stamp, err := stampOf(path, attrs)
 		if err != nil {
-			rep.Failed = append(rep.Failed, path+": "+err.Error())
+			fail(path, err)
 			return nil
 		}
 		known := stored[path] > 0
-		if known && stamps[path] == stamp {
+		if known && stamps[path] == stamp && (sentencesDeferred(ctx) || !db.LacksSentenceVectors(path)) {
 			rep.Unchanged++
 			return nil
 		}
+		prev := stored[path]
 		add := append(slices.Clone(opts), func(f *fileOptions) {
 			f.stamp, f.root, f.maxNew = stamp, root, nil
-			if left >= 0 {
+			if limited {
 				f.maxNew = &left
+				f.onStore = func(n int) { left = max(left-max(n-prev, 0), 0) }
 			}
 		})
-		n, err := db.AddFile(ctx, path, add...)
-		switch {
-		case errors.Is(err, ErrIndexFull), errors.Is(err, ErrClosed), errors.Is(err, ErrReadOnly):
+		slots <- struct{}{}
+		if err := stopped(); err != nil {
+			<-slots
 			return err
-		case err != nil && ctx.Err() != nil: // cancelled, not a bad file
-			return ctx.Err()
-		case errors.Is(err, crawler.ErrNotIndexable): // holds no text
-			// AddFile has removed the old version of a text file that is now
-			// empty. A PDF or page that yielded nothing may just not have been
-			// read, so its old version stays.
-			if known && ext != ".pdf" && ext != ".html" && ext != ".htm" {
-				rep.Removed++
+		}
+		if ext == ".pdf" {
+			heavy <- struct{}{}
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			if ext == ".pdf" {
+				defer func() { <-heavy }()
 			}
-			skip(path, "no text found (an empty file, or a scanned PDF)")
-			return nil
-		case err != nil:
-			rep.Failed = append(rep.Failed, path+": "+err.Error())
-			return nil
-		}
-		if n == 0 {
-			skip(path, "no text found (an empty file, or a scanned PDF)")
-			return nil
-		}
-		if left >= 0 {
-			left = max(left-max(n-stored[path], 0), 0)
-		}
-		if known {
-			rep.Updated++
-		} else {
-			rep.Added++
-		}
+			n, err := db.AddFile(actx, path, add...)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case errors.Is(err, ErrIndexFull), errors.Is(err, ErrClosed), errors.Is(err, ErrReadOnly):
+				if fatal == nil {
+					fatal = err
+					stop()
+				}
+			case err != nil && actx.Err() != nil: // cancelled, not a bad file
+			case errors.Is(err, crawler.ErrNotIndexable): // holds no text
+				// AddFile has removed the old version of a text file that is now
+				// empty. A PDF or page that yielded nothing may just not have been
+				// read, so its old version stays.
+				if known && ext != ".pdf" && ext != ".html" && ext != ".htm" {
+					rep.Removed++
+				}
+				rep.Skipped = append(rep.Skipped, path+": no text found (an empty file, or a scanned PDF)")
+			case err != nil:
+				rep.Failed = append(rep.Failed, path+": "+err.Error())
+			case n == 0:
+				rep.Skipped = append(rep.Skipped, path+": no text found (an empty file, or a scanned PDF)")
+			case known:
+				rep.Updated++
+			default:
+				rep.Added++
+			}
+		}()
 		return nil
 	})
+	wg.Wait()
+	slices.Sort(rep.Skipped)
+	slices.Sort(rep.Failed)
+	if fatal != nil {
+		return rep, fatal
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		return rep, err
 	}
@@ -233,6 +292,9 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 	rep.Removed += len(copies.GoneSources)
 	return rep, nil
 }
+
+// heavyFiles is the most PDFs AddDir reads at once.
+const heavyFiles = 4
 
 // stampOf identifies a file's content together with the attributes it is added with.
 func stampOf(path string, attrs []byte) (string, error) {

@@ -287,6 +287,8 @@ func TestRemotePrefixes(t *testing.T) {
 		{model: "intfloat/multilingual-e5-large", wantQ: "query: ", wantD: "passage: "},
 		{model: "mxbai-embed-large", wantQ: "Represent this sentence for searching relevant passages: "},
 		{model: "text-embedding-3-small"},
+		{model: "qwen3-embedding:0.6b", wantQ: "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"},
+		{model: "Qwen/Qwen3-Embedding-8B", wantQ: "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"},
 		{model: "nomic-embed-text", query: str(""), doc: str("")},
 		{model: "other", query: str("Q "), doc: str("D "), wantQ: "Q ", wantD: "D "},
 	}
@@ -353,5 +355,37 @@ func TestRemoteConfigErrors(t *testing.T) {
 		} else if strings.Contains(err.Error(), testKey) {
 			t.Errorf("leaks key: %v", err)
 		}
+	}
+}
+
+func TestRemoteRateLimitPausesOtherRequests(t *testing.T) {
+	f := &fakeProvider{fail: func(n int, w http.ResponseWriter) bool {
+		if n != 1 {
+			return false
+		}
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+		return true
+	}}
+	r := newAPI(t, RemoteConfig{URL: f.start(t), Model: "m"})
+	var other []time.Duration // waits of a request made during the pause
+	sentBeforeWait := -1
+	nested := false
+	r.sleep = func(ctx context.Context, d time.Duration) error {
+		if nested {
+			sentBeforeWait = len(f.requests())
+			other = append(other, d)
+			return nil
+		}
+		nested = true
+		defer func() { nested = false }()
+		_, err := r.EmbedQuery(ctx, "other")
+		return err
+	}
+	if _, err := r.Embed(context.Background(), "x"); err != nil {
+		t.Fatal(err)
+	}
+	if len(other) != 1 || other[0] < 25*time.Second || other[0] > 30*time.Second || sentBeforeWait != 1 {
+		t.Errorf("waits = %v after %d requests, want one of about 30s before sending", other, sentBeforeWait)
 	}
 }

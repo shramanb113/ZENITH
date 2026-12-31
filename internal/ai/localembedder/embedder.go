@@ -47,7 +47,8 @@ type Embedder struct {
 	window int // tokens read per text, [CLS] and [SEP] included
 	tok    *tokenizer
 	model  *onnxModel
-	dense  *denseLayer // optional trained projection applied after pooling (see spec.DenseURL)
+	gpu    *textBatcher // nil unless GPU indexing is on
+	dense  *denseLayer  // optional trained projection applied after pooling (see spec.DenseURL)
 }
 
 // New loads the bundled ONNX model and returns a ready Embedder.
@@ -109,6 +110,16 @@ func newEmbedder(spec Spec, model, vocab, dense []byte) (*Embedder, error) {
 		return nil, fmt.Errorf("localembedder: extract ort lib: %w", err)
 	}
 
+	gpu := gpuDir(spec)
+	if gpu != "" {
+		// The GPU runtime is older than some Go bindings can load: a program
+		// that asks for a newer one keeps the bundled runtime and the CPU.
+		if err := initORT(filepath.Join(gpu, "onnxruntime.dll")); err != nil {
+			fmt.Fprintf(os.Stderr, "zenith: GPU off, using the CPU: %v\n", err)
+			gpu = ""
+		}
+	}
+
 	m, err := newOnnxModel(model, libPath, !spec.NoTokenTypeIDs, spec.HiddenOutput)
 	if err != nil {
 		return nil, fmt.Errorf("localembedder: ort session: %w", err)
@@ -124,6 +135,11 @@ func newEmbedder(spec Spec, model, vocab, dense []byte) (*Embedder, error) {
 			return nil, fmt.Errorf("localembedder: dense projection shape [%d,%d] does not match model dims (hidden %d, output %d)", d.out, d.in, e.hiddenDims(), spec.Dims)
 		}
 		e.dense = d
+	}
+	if gpu != "" {
+		if err := e.attachGPU(gpu); err != nil {
+			fmt.Fprintf(os.Stderr, "zenith: GPU off, using the CPU: %v\n", err)
+		}
 	}
 	return e, nil
 }
@@ -224,6 +240,13 @@ func (e *Embedder) EmbedBatch(ctx context.Context, texts []string) ([][]float32,
 	if len(texts) == 0 {
 		return nil, nil
 	}
+	if e.gpu != nil {
+		prefixed := make([]string, len(texts))
+		for i, t := range texts {
+			prefixed[i] = e.spec.DocPrefix + t
+		}
+		return e.gpu.embed(ctx, prefixed)
+	}
 	session, err := e.model.batchSession()
 	if err != nil {
 		return nil, err
@@ -271,6 +294,15 @@ func (e *Embedder) EmbedBatch(ctx context.Context, texts []string) ([][]float32,
 
 // Dimensions returns the model's output size.
 func (e *Embedder) Dimensions() int { return e.spec.Dims }
+
+// FileWorkers is how many files to embed at once: many when a GPU gathers
+// their passages into batches, otherwise no preference.
+func (e *Embedder) FileWorkers() int {
+	if e.gpu != nil {
+		return 128
+	}
+	return 0
+}
 
 // Name identifies the embedding model for index-file compatibility checks
 // (see internal/ai/embedding.Named).

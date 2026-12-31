@@ -109,7 +109,7 @@ func handleIndexFolder(mgr *collections.Manager, allowed []string) toolHandler {
 		if cerr != nil && !errors.Is(cerr, collections.ErrExists) {
 			return describeErr(cerr), true
 		}
-		rep, err := mgr.AddDir(ctx, req.Collection, dir)
+		rep, err := mgr.AddDirSearchableFirst(ctx, req.Collection, dir)
 		if err != nil {
 			if cerr == nil {
 				dropIfEmpty(mgr, req.Collection)
@@ -118,6 +118,9 @@ func handleIndexFolder(mgr *collections.Manager, allowed []string) toolHandler {
 		}
 		said := fmt.Sprintf("indexed %s into %q: %d added, %d updated, %d unchanged, %d removed",
 			dir, req.Collection, rep.Added, rep.Updated, rep.Unchanged, rep.Removed)
+		if rep.Added+rep.Updated > 0 {
+			said += "\nsearchable now; sentence vectors are still being added in the background, which sharpens retrieve"
+		}
 		if n := len(rep.Failed); n > 0 {
 			said += fmt.Sprintf("\n%d file(s) failed:\n%s", n, strings.Join(rep.Failed[:min(n, 10)], "\n"))
 		}

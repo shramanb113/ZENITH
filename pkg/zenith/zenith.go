@@ -46,16 +46,16 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/shramanb113/ZENITH/internal/ai/embedding"
+	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
+	"github.com/shramanb113/ZENITH/internal/ai/modelspec"
+	"github.com/shramanb113/ZENITH/internal/ai/reranker"
 	"github.com/shramanb113/ZENITH/internal/core/analysis"
 	"github.com/shramanb113/ZENITH/internal/core/chunkid"
 	"github.com/shramanb113/ZENITH/internal/core/config"
-	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/index"
-	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
-	"github.com/shramanb113/ZENITH/internal/ai/modelspec"
 	"github.com/shramanb113/ZENITH/internal/core/ranking"
 	"github.com/shramanb113/ZENITH/internal/core/relevance"
-	"github.com/shramanb113/ZENITH/internal/ai/reranker"
 	"github.com/shramanb113/ZENITH/internal/store/storage/wal"
 )
 
@@ -83,6 +83,7 @@ type DB struct {
 	engine   *index.Engine
 	semantic bool // a working embedding model is active (see Semantic)
 	remote   bool // that model is reached over HTTP: its failures are errors
+	workers  int  // files the model wants added at once; 0 for no preference
 	// ahead: queries are embedded before mu is taken, because the model may be
 	// slow (a remote one, or the caller's own).
 	ahead bool
@@ -96,8 +97,8 @@ type DB struct {
 	// window is the same, kept also when documents are stored whole; nil when
 	// what the model reads is unknown.
 	window embedding.TokenCounter
-	parts   partStats
-	owned   ownedIndex
+	parts  partStats
+	owned  ownedIndex
 
 	// embedding is held for reading while texts are embedded outside mu, and
 	// for writing by Close, which takes the model away.
@@ -119,12 +120,12 @@ type DB struct {
 	noise      relevance.Noise
 	corpus     relevance.Noise
 	corpusDocs int
-	reranker *reranker.Reranker // nil unless WithReranker(true)
-	path     string             // absolute path; empty for :memory:
-	lock     *fileLock          // nil for :memory:
-	opts     *options
-	docWAL   *wal.WAL      // nil for :memory:
-	ckptStop chan struct{} // closed to stop background checkpoint goroutine; nil if not running
+	reranker   *reranker.Reranker // nil unless WithReranker(true)
+	path       string             // absolute path; empty for :memory:
+	lock       *fileLock          // nil for :memory:
+	opts       *options
+	docWAL     *wal.WAL      // nil for :memory:
+	ckptStop   chan struct{} // closed to stop background checkpoint goroutine; nil if not running
 
 	// Checkpointing (checkpoint.go).
 	walPath     string
@@ -186,10 +187,16 @@ func Open(path string, opt ...Option) (*DB, error) {
 
 	cfg := config.DefaultConfig()
 	cfg.FuzzyMaxDist = o.fuzzyDistance
-	// A remote model is not sent the vocabulary word by word: that is a
-	// request (and a bill) per batch of words, for neural expansion only.
+	// The vocabulary is never sent through the model word by word. It cost most
+	// of the model calls of a first index (and, for a remote model, a bill) for
+	// a neural expansion that needs the query word itself to have a vector, so
+	// it could only fire once every document holding that word had gone.
+	cfg.WordVectors = false
 	remote := embedding.IsRemote(emb)
-	cfg.WordVectors = !o.noWordVectors && !remote
+	workers := 0
+	if w, ok := emb.(interface{ FileWorkers() int }); ok {
+		workers = w.FileWorkers()
+	}
 	if o.queryCacheSize >= 0 {
 		cfg.QueryCacheSize = o.queryCacheSize
 	}
@@ -220,6 +227,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 		opts:     o,
 		semantic: semantic,
 		remote:   remote,
+		workers:  workers,
 		ahead:    remote || o.embedder != nil,
 		strict:   remote || (o.requireSemantic && o.embedder != nil),
 		calib:    make(chan struct{}, 1),
@@ -1445,4 +1453,17 @@ func sharedEmbedderCount() int {
 	sharedEmbedders.Lock()
 	defer sharedEmbedders.Unlock()
 	return len(sharedEmbedders.m)
+}
+
+// IndexWorkers is how many files to add at once for the best indexing speed:
+// many for a model reached over the network, whose requests are shared between
+// the files being added, few for the built-in one.
+func (db *DB) IndexWorkers() int {
+	if db.workers > 0 {
+		return db.workers
+	}
+	if db.remote {
+		return 128
+	}
+	return 4
 }

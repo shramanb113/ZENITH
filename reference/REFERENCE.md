@@ -146,6 +146,18 @@ zenith serve
 
 No `zenith setup` required. That command existed in v1 to install the Python embedding packages. It is now a no-op — everything ships in the binary.
 
+### Indexing speed
+
+With Ollama or an API key, folders are indexed several files at once and texts from different files share requests; a rate limit pauses all of them for as long as the provider asks.
+
+On Windows (x64) with a graphics card, the built-in model can index on the card:
+
+```bash
+zenith gpu setup     # downloads about 280 MB once, into ~/.zenith/gpu, checked against fixed checksums
+```
+
+Searches stay on the CPU. Delete that folder, or set `ZENITH_GPU_DIR=off`, to turn it off. If the card cannot be used, ZENITH says so and indexes on the CPU. On one laptop (RTX 3050), 902 files took 212 s on the card and 316 s on the CPU.
+
 ### Upgrading an existing index (on-disk format change)
 
 The index is now a small manifest (`zenith.db`) plus memory-mapped, immutable segment files next to it (`zenith.db.seg-000001`, …): opening is fast regardless of size, most of the index lives in the OS page cache rather than the Go heap, and saving writes only what changed. See [design/FORMAT.md](../design/FORMAT.md) for the layout and the compatibility policy.
@@ -281,7 +293,9 @@ Passages carry these attributes: `source`; `_start`, `_end`, `_line`, `_line_end
 
 `DB.StaleLayout` also counts documents that should have them and have none (added by an earlier release, with `WithoutSentenceVectors()`, or while the model was failing), `DB.LacksSentenceVectors(id)` answers it for one document or file, and `zenith index` indexes such files again even when they are unchanged. Neither reports anything when the database is opened with `WithoutSentenceVectors()`.
 
-With the default `MaxPerSource`, a collection that holds one document returns at most one passage. If the answer may be spread over one large file, raise `MaxPerSource` or set it negative. It acts on the `Candidates` hits, so raising it does not bring in other documents.
+With the default `MaxPerSource`, each file or document is ranked once, so a long one does not use up the `Candidates` places ([measured](../design/EVAL.md)), and a collection that holds one document returns at most one passage. If the answer may be spread over one large file, raise `MaxPerSource` or set it negative: the candidates are then the best passages, whichever files they come from.
+
+**Searchable sooner.** Sentence-group vectors take much of the indexing time. Under `zenith.ContextWithoutSentenceVectors(ctx)` the add calls leave them out; running `AddDir` again without it adds them to the files that lack them. The MCP server's `index_folder` does both for you.
 
 **Downgrading.** An earlier release ignores the group vectors, and its compaction drops them. After a crash, open the index once with the new release and close it before going back to an earlier one; otherwise the attributes of unflushed documents are lost.
 

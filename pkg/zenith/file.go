@@ -19,13 +19,14 @@ import (
 type FileOption func(*fileOptions)
 
 type fileOptions struct {
-	id     string
-	source string
-	attrs  Attrs
-	warn   func(error)
-	maxNew *int
-	stamp  string // set by AddDir
-	root   string // see FileRoot
+	id      string
+	source  string
+	attrs   Attrs
+	warn    func(error)
+	maxNew  *int
+	onStore func(passages int) // told what a limited add is about to take
+	stamp   string             // set by AddDir
+	root    string             // see FileRoot
 	// replaceDoc also drops a document stored under the file's id itself.
 	replaceDoc bool
 	progress   func(done, total int)
@@ -192,6 +193,9 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 		}
 		if grow > *o.maxNew {
 			return nil, ErrIndexFull
+		}
+		if o.onStore != nil {
+			o.onStore(len(batch)) // under db.mu, where the limit was just checked
 		}
 		return stale, nil
 	}})

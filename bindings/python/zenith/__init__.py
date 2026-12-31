@@ -41,7 +41,7 @@ ABI_VERSION = _native.ABI_VERSION
 
 __all__ = [
     "configure", "index", "search", "read", "remove", "close",
-    "open", "Database", "library_info", "ABI_VERSION", "__version__",
+    "open", "Database", "library_info", "setup_gpu", "ABI_VERSION", "__version__",
     "ZenithError", "InvalidArgumentError", "NotFoundError", "ClosedError", "LockedError",
     "SemanticUnavailableError", "EmbedderMismatchError", "IncompatibleVersionError",
     "IndexFullError", "EmbeddingError", "LibraryError", "CancelledError", "ForkError",
@@ -383,6 +383,14 @@ def configure(dir: Any = None, embedder: Optional[str] = None,  # noqa: A002
         config["api_embedder"] = dict(api_embedder)
     _config.clear()
     _config.update(config)
+
+
+def setup_gpu() -> Dict[str, str]:
+    """Download what GPU indexing needs (Windows x64, about 280 MB, once) and
+    return ``{"dir": ..., "adapter": ...}``. Models opened afterwards index on
+    the graphics card; delete the folder, or set ``ZENITH_GPU_DIR=off``, to go
+    back to the CPU."""
+    return _native.call("gpu_setup")
 
 
 def _collection(method: str, collection: str, job: Optional[dict] = None, **args: Any) -> Any:

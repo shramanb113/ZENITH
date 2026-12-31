@@ -355,10 +355,18 @@ async function close() {
   return native.callAsync('collection_close', {});
 }
 
+/**
+ * Downloads what GPU indexing needs (Windows x64, about 280 MB, once). Models
+ * opened afterwards index on the graphics card.
+ */
+async function setupGpu() {
+  return native.callAsync('gpu_setup', {});
+}
+
 // Written one by one: `import { NotFoundError } from "zenith-search"` only finds
 // names that Node can read without running this file.
 module.exports = {
-  configure, index, search, read, remove, close, open, Database,
+  configure, index, search, read, remove, close, open, Database, setupGpu,
 };
 module.exports.libraryInfo = native.libraryInfo;
 module.exports.ABI_VERSION = native.ABI_VERSION;

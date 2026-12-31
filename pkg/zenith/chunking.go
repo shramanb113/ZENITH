@@ -249,7 +249,7 @@ func (db *DB) prepare(ctx context.Context, docs []index.BatchDoc, embeds map[str
 			n++
 		}
 	}
-	if db.wantsGroups() {
+	if db.wantsGroups() && !sentencesDeferred(ctx) {
 		var puts []*index.BatchDoc
 		for _, w := range writes {
 			for j := range w.puts {

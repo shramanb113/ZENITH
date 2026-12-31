@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
@@ -258,6 +259,8 @@ func probeMap(vecs [][]float32) map[string][]float32 {
 func (db *DB) measureCorpusNoise(ctx context.Context) (relevance.Noise, error) {
 	ids := db.engine.IDsWithPrefix("")
 	if len(ids) > maxCorpusSample {
+		// A fresh index lists them in no fixed order; the sample must not follow it.
+		slices.Sort(ids)
 		step := float64(len(ids)) / maxCorpusSample
 		sample := make([]string, 0, maxCorpusSample)
 		for i := 0; i < maxCorpusSample; i++ {

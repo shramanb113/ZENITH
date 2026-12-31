@@ -289,6 +289,10 @@ zenith.remove(collection="engineering", path="./services/billing")
 | `'ollama'` | `nomic-embed-text` on your Ollama | `ollama pull nomic-embed-text`, Ollama running on localhost |
 | `'keyword'` | No model: word matching only | Nothing |
 
+**A graphics card (Windows x64).** Run `await setupGpu()` (TypeScript) or `zenith.setup_gpu()` (Python) once:
+it downloads about 280 MB, and indexing with the built-in model then runs on the card. Searches stay on the CPU.
+`ZENITH_GPU_DIR=off` turns it off.
+
 A collection remembers its model. Use the same setting every time, or index into a new collection name. Call
 `configure` before the other functions; `dir` is where collections are stored (default `~/.zenith/sdk`).
 

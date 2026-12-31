@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/shramanb113/ZENITH/internal/ai/gpu"
 )
 
 // Call is the single entry point behind the C ABI. method names the
@@ -51,6 +53,9 @@ func Call(method, argsJSON string) (reply string) {
 	}
 
 	switch method {
+	case "gpu_setup":
+		r, err := gpu.Setup(ctx, nil)
+		return reply2(r, err)
 	case "version":
 		return reply2(map[string]any{"abi": ABIVersion, "version": Version}, nil)
 	case "open":

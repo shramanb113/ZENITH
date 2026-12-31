@@ -102,6 +102,7 @@ zenith.close()</pre></div>
   metadata: { service: <span class="s">'authentication'</span> },
 });</pre></div>
 <p>Run it again after changes: new and changed files are indexed, deleted files are dropped, and unchanged ones are skipped. Hidden files (so <code>.env</code> and <code>.git</code>), <code>node_modules</code>, <code>vendor</code>, symbolic links and images are skipped. Text, code, Markdown, HTML and PDF are read.</p>
+<p><b>Faster on a graphics card</b> (Windows x64, built-in model): run <code>await setupGpu()</code> once (about 280 MB). Searches stay on the CPU.</p>
 <h3>Read more, or remove</h3>
 <div class="code"><div class="bar"><span>TypeScript</span><button class="copy">copy</button></div>
 <pre><span class="k">const</span> hit = evidence.sources[0];

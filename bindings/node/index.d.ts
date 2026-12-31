@@ -117,6 +117,9 @@ export function search(request: SearchRequest): Promise<Evidence>;
 export function read(request: { collection: string; file?: string; id?: string; startLine?: number; endLine?: number; page?: number; maxTokens?: number }): Promise<{ text: string; startLine: number; endLine: number; page: number; truncated: boolean }>;
 export function remove(request: { collection: string; path?: string; file?: string; id?: string }): Promise<boolean>;
 export function close(): Promise<boolean>;
+
+/** Downloads what GPU indexing needs (Windows x64, about 280 MB, once). */
+export function setupGpu(): Promise<{ dir: string; adapter: string }>;
 export function libraryInfo(): { abi: number; version: string };
 export const ABI_VERSION: number;
 

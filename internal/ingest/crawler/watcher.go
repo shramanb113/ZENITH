@@ -19,6 +19,10 @@ import (
 
 const indexWorkers = 4 // concurrent workers for IndexDir
 
+// heavyExt are the formats read by parsing or OCR, which hold much memory and
+// CPU each: no more than indexWorkers of them run at once.
+var heavyExt = map[string]bool{".pdf": true, ".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".bmp": true, ".tif": true, ".tiff": true, ".webp": true}
+
 // Indexer is the interface the Watcher calls when a file needs to be indexed
 // or removed. index.Engine satisfies this interface.
 type Indexer interface {
@@ -82,6 +86,8 @@ type Watcher struct {
 	failedRemote  map[string]struct{}          // see retry.go
 	retryMin      time.Duration
 	retryMax      time.Duration
+	workers       int           // files in flight in IndexDir
+	heavy         chan struct{} // slots for heavyExt files
 }
 
 // NewWatcher creates a Watcher backed by indexer.
@@ -109,6 +115,8 @@ func NewWatcher(indexer Indexer, logger ...*activitylog.Logger) (*Watcher, error
 		failedRemote: make(map[string]struct{}),
 		retryMin:     defaultRetryMin,
 		retryMax:     defaultRetryMax,
+		workers:      indexWorkers,
+		heavy:        make(chan struct{}, indexWorkers),
 	}, nil
 }
 
@@ -158,7 +166,7 @@ func (w *Watcher) indexDir(ctx context.Context, dir string, remember bool) error
 		return nil
 	}
 
-	workers := min(indexWorkers, len(files))
+	workers := min(w.workers, len(files))
 	jobs := make(chan string, len(files))
 	for _, f := range files {
 		jobs <- f
@@ -181,7 +189,7 @@ func (w *Watcher) indexDir(ctx context.Context, dir string, remember bool) error
 					results <- result{w.indexWalked(ctx, path)}
 					continue
 				}
-				_, err := w.indexFile(ctx, path)
+				_, err := w.indexHeld(ctx, path)
 				results <- result{err}
 			}
 		}()
@@ -199,6 +207,27 @@ func (w *Watcher) indexDir(ctx context.Context, dir string, remember bool) error
 		}
 	}
 	return nil
+}
+
+// SetWorkers sets how many files IndexDir has in flight. Raise it for a model
+// reached over the network, which answers many files' texts in one request.
+func (w *Watcher) SetWorkers(n int) {
+	if n > 0 {
+		w.workers = n
+	}
+}
+
+// indexHeld is indexFile, holding one of the heavy slots for a heavy format.
+func (w *Watcher) indexHeld(ctx context.Context, path string) (bool, error) {
+	if heavyExt[strings.ToLower(filepath.Ext(path))] {
+		select {
+		case w.heavy <- struct{}{}:
+			defer func() { <-w.heavy }()
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	return w.indexFile(ctx, path)
 }
 
 // Watch starts watching dir (and all subdirectories discovered during the

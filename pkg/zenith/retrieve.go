@@ -209,6 +209,11 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	if so.err != nil {
 		return PromptContext{}, so.err
 	}
+	// With one passage per source wanted, a file or document is ranked once,
+	// so a long one does not use up the candidates (measured: design/EVAL.md).
+	if ro.MaxPerSource == 1 {
+		so.byDocument, so.groupFiles = true, true
+	}
 
 	ctx, err = db.remoteVectors(ctx, query, true)
 	if err != nil {

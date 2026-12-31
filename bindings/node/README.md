@@ -235,6 +235,21 @@ and the key.
 
 A request the provider refuses (a wrong key, say) throws `EmbeddingError`. It is not replaced by another model.
 
+## Faster indexing on a graphics card
+
+Measured on one laptop (RTX 3050): indexing 902 files took 212 s on the card against 316 s on the CPU.
+
+On Windows (x64) with a graphics card, indexing with the built-in model can
+run on the card. Run this once; it downloads about 280 MB, checks each file
+against a fixed checksum and puts them in `~/.zenith/gpu`:
+
+```js
+await require('zenith-search').setupGpu();
+```
+
+Searches stay on the CPU. Delete the folder, or set `ZENITH_GPU_DIR=off`, to
+turn it off.
+
 ## Errors
 
 A misspelled option, a missing collection or a bad filter throws; nothing is silently ignored.

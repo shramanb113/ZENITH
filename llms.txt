@@ -6,6 +6,7 @@
 - Install: `zenith-mcp install` registers ZENITH with Claude Code, Cursor and Codex in one step.
 - Tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve`, `read_document`, `get_document`, `list_collections`, and `index_folder` when installed with `--allow-dir <folder>`.
 - Prefer `retrieve` when you need text to answer from; cite its [n] numbers.
+- Faster indexing on a graphics card (Windows x64): `zenith-mcp gpu-setup` once.
 
 ## Use it from code
 - Go: `go get github.com/shramanb113/ZENITH/pkg/zenith`, (0.2.1 or later). For search by meaning pass an API key (`zenith.WithAPIEmbedder`) or Ollama (`zenith.WithOllama`); the offline alternative, the built-in model, needs a C compiler and, once per machine, `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest`. With neither, search is keyword-only

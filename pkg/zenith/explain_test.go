@@ -163,6 +163,25 @@ func TestExplainSemanticIsRawCosine(t *testing.T) {
 	}
 }
 
+// Indexing must not send the vocabulary through the model word by word: it was
+// most of the model calls of a first index, for a fallback that can only fire
+// for a word whose documents have all gone.
+func TestDefaultIndexingEmbedsOnlyDocuments(t *testing.T) {
+	emb := &axisEmbedder{}
+	db, err := zenith.Open(":memory:", zenith.WithEmbedder(emb), zenith.WithoutSentenceVectors(), zenith.WithCacheSize(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	docs := map[string]string{"0": "flood river bank today", "1": "quiet street with many trees"}
+	if err := db.AddBatch(context.Background(), docs); err != nil {
+		t.Fatal(err)
+	}
+	if got := emb.calls.Load(); got != int64(len(docs)) {
+		t.Fatalf("embedded %d texts, want %d (documents only)", got, len(docs))
+	}
+}
+
 func TestWithoutWordVectorsEmbedsOnlyDocuments(t *testing.T) {
 	emb := &axisEmbedder{}
 	db, err := zenith.Open(":memory:", zenith.WithEmbedder(emb), zenith.WithoutWordVectors(), zenith.WithCacheSize(0))
