@@ -1,0 +1,28 @@
+name: PR template
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  description:
+    name: Description follows the template
+    if: github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      # The base branch's checker and template, so a pull request cannot loosen its own check.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - name: Check the description
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if [ -f .github/scripts/check_pr_body.py ]; then
+            python3 .github/scripts/check_pr_body.py .github/PULL_REQUEST_TEMPLATE.md
+          else
+            echo "The base branch has no checker yet."
+          fi
