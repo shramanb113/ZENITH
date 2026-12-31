@@ -56,23 +56,16 @@ class ZenithRetriever extends BaseRetriever {
   }
 
   async _getRelevantDocuments(query) {
-    let found;
-    try {
-      found = await zenith.search({
-        collection: this.collection,
-        query,
-        topK: this.k,
-        filters: this.filters,
-        minRelevance: this.minRelevance,
-        maxPerSource: this.maxPerSource,
-        // Room for k whole chunks, so that k and not the budget decides.
-        contextBudget: this.contextBudget ?? Math.max(2000, this.k * 500),
-      });
-    } catch (e) {
-      // Nothing has been indexed yet.
-      if (e instanceof zenith.NotFoundError) return [];
-      throw e;
-    }
+    const found = await zenith.search({
+      collection: this.collection,
+      query,
+      topK: this.k,
+      filters: this.filters,
+      minRelevance: this.minRelevance,
+      maxPerSource: this.maxPerSource,
+      // Room for k whole chunks, so that k and not the budget decides.
+      contextBudget: this.contextBudget ?? Math.max(2000, this.k * 500),
+    });
     return found.sources.map((s) => {
       if (typeof s.text !== 'string') throw new Error('@zenith-search/langchain needs zenith-search 0.2.1 or newer');
       const metadata = { ...s.metadata, id: s.id, relevance: s.relevance };
