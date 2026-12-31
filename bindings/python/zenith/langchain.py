@@ -24,7 +24,7 @@ class ZenithRetriever(BaseRetriever):
                     **{
                         key: value
                         for key, value in (source.get("metadata") or {}).items()
-                        if key not in citation_keys
+                        if source.get("page") is None or key not in ("start_line", "end_line")
                     },
                     **{key: source[key] for key in citation_keys if source.get(key) is not None},
                 },

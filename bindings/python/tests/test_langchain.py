@@ -53,6 +53,17 @@ class LangChainRetriever(unittest.TestCase):
             "id": "billing-faq", "source": "Support handbook", "section": "Billing", "relevance": 0.8,
         })
 
+    @patch("zenith.search")
+    def test_indexed_document_keeps_its_own_file_and_page(self, search):
+        from zenith.langchain import ZenithRetriever
+
+        search.return_value = {"sources": [{
+            "id": "a", "text": "Contact billing.", "file": None, "page": None,
+            "metadata": {"file": "handbook.txt", "page": 3},
+        }]}
+        document, = ZenithRetriever(collection="docs").invoke("billing")
+        self.assertEqual(document.metadata, {"id": "a", "file": "handbook.txt", "page": 3})
+
     @patch("zenith.search", return_value={"sources": []})
     def test_no_matching_sources(self, search):
         from zenith.langchain import ZenithRetriever
