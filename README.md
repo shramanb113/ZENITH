@@ -74,7 +74,7 @@ await close();
 ```
 
 Point it at a folder instead with `index({ collection: 'project', path: './services' })`. Text, Markdown, code,
-HTML and PDF are read; you get back the file and lines of each passage. Documents you pass to `index` carry
+HTML, Word (.docx) and PDF are read; you get back the file and lines of each passage. Documents you pass to `index` carry
 `metadata`; documents you `add` to an opened file carry `attrs`.
 
 npm may warn that `koffi` has an install script not yet allowed. ZENITH ran without approving it in our clean-folder
@@ -276,7 +276,7 @@ With an API model, **your document and query text is sent to the provider**. Cha
 - **Words that are everywhere.** In an index of 50 passages or more, a word found in most of them, such as your product's name, is left out when judging `relevance`. In a smaller index it can still make `relevance` high for something your documents never mention.
 - **Paraphrases with no shared words.** The bundled `gte-small` finds "how do I stop two copies of the same data from disagreeing" but struggles with "how do I find out how much free space I have" (a slide about `df`): on 10 such questions per document it shows the right page for 9 of 10 in the book and 5 of 10 in the Linux deck. The larger `gte-base` (`zenith models pull gte-base`, then `zenith.open(path, model="gte-base")`) lifts the deck to 7 of 10 and the first-result rate from 78% to 85%, but rejects more unanswerable questions wrongly on the book (80% against 93%) and is about three times slower to index. `bge-base-en-v1.5` and `e5-base-v2` were measured too and did not beat it.
 - **Languages.** The bundled model is English, and `relevance` is not to be trusted for other languages: an unrelated file can score 0.7 or more. Multilingual models are available (`zenith models list`) but less tested. Thai and other scripts that need a dictionary to split words are not handled.
-- **Plain text, Markdown, code, HTML, PDF and images** (OCR) are supported. Empty, binary and very large files are skipped with a reason rather than indexed.
+- **Plain text, Markdown, code, HTML, Word (.docx), PDF and images** (OCR) are supported. Empty, binary and very large files are skipped with a reason rather than indexed.
 - **Hosted version.** Not built.
 
 ## Documentation
