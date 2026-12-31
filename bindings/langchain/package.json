@@ -1,6 +1,6 @@
 {
   "name": "@zenith-search/langchain",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "LangChain.js retriever and tool for ZENITH: embedded hybrid search, no server.",
   "main": "index.js",
   "types": "index.d.ts",

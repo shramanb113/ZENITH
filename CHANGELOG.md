@@ -2,8 +2,12 @@
 
 Every release is also on the [releases page](https://github.com/shramanb113/ZENITH/releases), with downloads.
 
-## Unreleased
+## 0.3.1
 
+- New: Word (`.docx`) files are read when indexing files and folders.
+- New: `zenith search --json` prints the results as JSON.
+- Fix: `zenith search --rerank` uses the default reranker model.
+- Examples: four runnable Python scripts in `examples/python`.
 - Fix: a filter with a key its operator does not read is now an error on every surface. It used to be
   ignored, so `{"op":"range","field":"price","lte":100}` returned every item (the bounds are `min` and `max`).
   A filter that carried extra keys and worked before is now refused.
