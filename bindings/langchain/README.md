@@ -42,6 +42,8 @@ await close();
 - **Results**: `Document`s with your metadata plus `id` and `relevance` (0-1). Nested
   metadata is stored under dotted names (`loc.lines.from`), and what cannot be filtered
   on (dates, lists of objects) as JSON text.
+- A search of a collection that nothing has been added to throws `NotFoundError` from
+  `zenith-search`, so a misspelt collection name does not look like "no answer".
 - A passage is at most about 150 words: for a longer chunk, the stretch that best
   matches the query.
 - ZENITH embeds the text itself, so this is a retriever, not a `VectorStore`: it takes no

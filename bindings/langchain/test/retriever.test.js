@@ -21,7 +21,8 @@ after(async () => {
 
 test('splitter output goes in and comes back as documents', async () => {
   const retriever = new ZenithRetriever({ collection: 'docs' });
-  assert.deepStrictEqual(await retriever.invoke('refunds'), []);
+  // Nothing added yet is an error, as in zenith-search and the Python retriever.
+  await assert.rejects(retriever.invoke('refunds'), zenith.NotFoundError);
 
   const splitter = new RecursiveCharacterTextSplitter({ chunkSize: 60, chunkOverlap: 0 });
   const chunks = await splitter.splitDocuments([new Document({
