@@ -1,6 +1,6 @@
 {
   "name": "zenith-search",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Local search for AI agents with file and line citations. No server, no API key.",
   "main": "index.js",
   "types": "index.d.ts",
