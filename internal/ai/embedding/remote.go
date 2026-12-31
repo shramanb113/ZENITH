@@ -128,6 +128,10 @@ type Remote struct {
 	sleep     func(context.Context, time.Duration) error
 }
 
+// Format prints the client by its name under every verb. Printing the fields
+// would read the queue and the pause while requests change them.
+func (r *Remote) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "Remote("+r.name+")") }
+
 // NewOllama returns a model served by Ollama's /api/embed.
 func NewOllama(cfg RemoteConfig) (*Remote, error) {
 	if cfg.URL == "" {
