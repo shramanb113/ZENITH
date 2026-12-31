@@ -1,6 +1,8 @@
 package crawler
 
 import (
+	"archive/zip"
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 func TestSupportedExt(t *testing.T) {
 	supported := []string{
 		".txt", ".md", ".go", ".py", ".html", ".htm", ".json", ".yaml", ".log",
+		".docx",
 		".pdf",
 		".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".tif",
 	}
@@ -21,7 +24,7 @@ func TestSupportedExt(t *testing.T) {
 			t.Errorf("SupportedExt(%q) = false, want true", ext)
 		}
 	}
-	unsupported := []string{".exe", ".zip", ".mp4", ".docx"}
+	unsupported := []string{".exe", ".zip", ".mp4"}
 	for _, ext := range unsupported {
 		if SupportedExt(ext) {
 			t.Errorf("SupportedExt(%q) = true, want false", ext)
@@ -209,5 +212,82 @@ func TestExtractText_GoIsRawSource(t *testing.T) {
 	got, err := ExtractText(path)
 	if err != nil || got != src {
 		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+// ─── Word (.docx) extraction ─────────────────────────────────────────────────
+
+// writeDocx builds a minimal .docx in a temp file: a zip holding the given
+// word/document.xml body. An empty body omits the entry entirely.
+func writeDocx(t *testing.T, name, documentXML string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	if documentXML != "" {
+		w, err := zw.Create("word/document.xml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(documentXML)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestExtractText_Docx(t *testing.T) {
+	body := `<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +
+		`<w:p><w:r><w:t>Quarterly</w:t></w:r><w:r><w:t xml:space="preserve"> report</w:t></w:r></w:p>` +
+		`<w:p><w:r><w:t>Revenue grew</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>zorblax</w:t></w:r></w:p>` +
+		`<w:p><w:r><w:instrText> PAGE </w:instrText></w:r></w:p>` +
+		`</w:body></w:document>`
+	f := writeDocx(t, "report.docx", body)
+
+	got, err := ExtractText(f)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := "Quarterly report\nRevenue grew\tzorblax"
+	if got != want {
+		t.Errorf("ExtractText(.docx) = %q, want %q", got, want)
+	}
+}
+
+// A broken .docx is skipped with a reason, like an empty or binary file:
+// not a zip at all, a zip without word/document.xml, and malformed XML.
+func TestExtractText_DocxBrokenIsSkippedWithReason(t *testing.T) {
+	cases := map[string]string{
+		"notzip.docx": writeTempFile(t, "notzip.docx", "this is not a zip"),
+		"nodoc.docx":  writeDocx(t, "nodoc.docx", ""),
+		"badxml.docx": writeDocx(t, "badxml.docx", "<w:document><w:p>"),
+		"empty.docx":  writeDocx(t, "empty.docx", `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p/></w:body></w:document>`),
+	}
+	for name, path := range cases {
+		_, err := ExtractText(path)
+		if !errors.Is(err, ErrNotIndexable) {
+			t.Errorf("%s: err = %v, want ErrNotIndexable", name, err)
+		}
+	}
+}
+
+// How much is unzipped is capped: a small .docx whose document.xml expands
+// past the plain-text limit is skipped instead of swelling the index.
+func TestExtractText_DocxOversizedIsSkipped(t *testing.T) {
+	huge := `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>` +
+		strings.Repeat("word ", (maxPlainBytes/5)+1) +
+		`</w:t></w:r></w:p></w:body></w:document>`
+	f := writeDocx(t, "huge.docx", huge)
+
+	_, err := ExtractText(f)
+	if !errors.Is(err, ErrNotIndexable) {
+		t.Errorf("oversized .docx: err = %v, want ErrNotIndexable", err)
 	}
 }
