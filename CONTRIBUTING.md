@@ -34,7 +34,18 @@ They load `libzenith`, built from this checkout (needs the C compiler and the as
 # name it libzenith.so on Linux, libzenith.dylib on macOS, libzenith.dll on Windows
 CGO_ENABLED=1 go build -buildmode=c-shared -o libzenith.so ./cmd/libzenith
 export ZENITH_LIB="$PWD/libzenith.so"
+```
 
+To run the [LangChain retriever](bindings/python/README.md#langchain-retriever) tests,
+install the optional extra in editable mode from the repository root. Without `langchain-core`,
+these tests are skipped.
+
+```bash
+ZENITH_PLAT="$(python -c "import sysconfig; print(sysconfig.get_platform().replace('-', '_').replace('.', '_'))")" \
+  python -m pip install -e './bindings/python[langchain]'
+```
+
+```bash
 (cd bindings/python && python -m unittest discover -s tests -t .)
 (cd bindings/node && npm install && npm test)
 (cd bindings/langchain && npm install && npm test)   # same for ai-sdk and mastra
