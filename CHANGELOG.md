@@ -2,6 +2,12 @@
 
 Every release is also on the [releases page](https://github.com/shramanb113/ZENITH/releases), with downloads.
 
+## 0.3.2
+
+- New (Python): `zenith.langchain.ZenithRetriever`, a LangChain retriever that returns passages with their file,
+  line or page. Install it with `pip install "zenith-search[langchain]"`. Thanks to @Phoenix0531-sudo.
+- The other packages have no changes; their version moves with the release.
+
 ## 0.3.1
 
 - New: Word (`.docx`) files are read when indexing files and folders.
