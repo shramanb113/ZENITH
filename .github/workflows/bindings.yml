@@ -61,7 +61,7 @@ jobs:
       - name: Python tests against the built library
         shell: bash
         run: |
-          python -m pip install --quiet build wheel setuptools
+          python -m pip install --quiet build wheel setuptools 'langchain-core>=0.3,<2'
           cd bindings/python
           ZENITH_LIB="${{ runner.temp }}/${{ matrix.lib }}" python -I -m unittest discover -s tests -t .
 

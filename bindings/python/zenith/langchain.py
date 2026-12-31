@@ -8,7 +8,7 @@ import zenith
 
 
 class ZenithRetriever(BaseRetriever):
-    """Return each matching passage with its available file and line citations."""
+    """Return each matching passage with its source metadata and citation details."""
 
     collection: str
 
@@ -19,8 +19,14 @@ class ZenithRetriever(BaseRetriever):
         return [
             Document(
                 page_content=source["text"],
-                metadata={key: source[key] for key in ("file", "start_line", "end_line")
-                          if source.get(key) is not None},
+                metadata={
+                    **(source.get("metadata") or {}),
+                    **{
+                        key: source[key]
+                        for key in ("id", "file", "start_line", "end_line", "page", "relevance")
+                        if source.get(key) is not None
+                    },
+                },
             )
             for source in evidence["sources"]
         ]
