@@ -45,9 +45,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/shramanb113/ZENITH/internal/serve/collections"
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
+	"github.com/shramanb113/ZENITH/internal/ai/gpu"
 	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
+	"github.com/shramanb113/ZENITH/internal/serve/collections"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -61,6 +62,15 @@ func versionLine() string { return serverName + " " + serverVersion }
 func main() {
 	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "version") {
 		fmt.Println(versionLine())
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "gpu-setup" {
+		r, err := gpu.Setup(context.Background(), func(line string) { fmt.Println(line) })
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "zenith-mcp: "+err.Error())
+			os.Exit(1)
+		}
+		fmt.Printf("GPU indexing is on: %s (files in %s)\n", r.Adapter, r.Dir)
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "install" {
@@ -90,7 +100,7 @@ func main() {
 	flag.IntVar(&defaultMaxDocs, "collection-max-docs", 1_000_000, "Default per-collection document quota")
 	flag.Parse()
 	if flag.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "zenith-mcp: unknown command %q (commands: install, version; without one it serves MCP on stdin)\n", flag.Arg(0))
+		fmt.Fprintf(os.Stderr, "zenith-mcp: unknown command %q (commands: install, gpu-setup, version; without one it serves MCP on stdin)\n", flag.Arg(0))
 		os.Exit(2)
 	}
 

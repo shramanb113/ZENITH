@@ -10,9 +10,9 @@ import (
 )
 
 type options struct {
-	readOnly bool
+	readOnly           bool
 	embedErr           error // why the bundled model did not load
-	recoverFromLog     bool // see WithRecoverFromLog
+	recoverFromLog     bool  // see WithRecoverFromLog
 	embedder           Embedder
 	remote             *remoteModel // WithOllama / WithAPIEmbedder
 	bm25Only           bool
@@ -59,15 +59,15 @@ type Option func(*options) error
 type SearchOption func(*searchOptions)
 
 type searchOptions struct {
-	limit     int
-	explain   bool
-	filter    *Filter
-	weights   index.Weights
+	limit   int
+	explain bool
+	filter  *Filter
+	weights index.Weights
 	// byDocument and groupFiles turn on grouped fusion (group.go).
 	byDocument bool
 	groupFiles bool
-	sortField string
-	sortDesc  bool
+	sortField  string
+	sortDesc   bool
 	// minRelevance drops results less relevant than this (0 keeps all).
 	minRelevance float64
 	// noRelevance skips the relevance judgement (see WithoutRelevance).
@@ -211,9 +211,8 @@ func WithoutSentenceVectors() Option {
 	}
 }
 
-// WithoutWordVectors skips per-token embeddings at index time. Semantic search still uses one vector
-// per document; only zero-result neural expansion is disabled. Recommended for small, short-lived
-// indexes where indexing latency matters.
+// WithoutWordVectors skips per-token embeddings at index time. This is now the default, so the
+// option changes nothing; it is kept so that existing callers still build.
 func WithoutWordVectors() Option {
 	return func(o *options) error {
 		o.noWordVectors = true

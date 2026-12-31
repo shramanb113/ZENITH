@@ -32,3 +32,5 @@ func (m *onnxModel) infer(_ []int64, _ []int64, _ []int64, _, _, _ int) ([]float
 }
 
 func (m *onnxModel) close() {}
+
+func initORT(string) error { return nil } // no runtime without CGo; no GPU either

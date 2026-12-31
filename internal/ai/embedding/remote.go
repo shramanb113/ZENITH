@@ -73,6 +73,7 @@ type RemoteConfig struct {
 	DocumentPrefix *string
 	Timeout        time.Duration // per request
 	BatchSize      int           // texts per request
+	Concurrency    int           // requests in flight at once
 }
 
 // DefaultPrefixes returns the task prefixes a model's card asks for, or two
@@ -84,6 +85,8 @@ type RemoteConfig struct {
 //     https://huggingface.co/intfloat/e5-small-v2
 //   - mxbai-embed-large: a query prompt only,
 //     https://huggingface.co/mixedbread-ai/mxbai-embed-large-v1
+//   - Qwen3 embedding: a query instruction only,
+//     https://huggingface.co/Qwen/Qwen3-Embedding-0.6B
 func DefaultPrefixes(model string) (query, document string) {
 	m := strings.ToLower(model)
 	m = m[strings.LastIndex(m, "/")+1:]
@@ -93,6 +96,8 @@ func DefaultPrefixes(model string) (query, document string) {
 		return "search_query: ", "search_document: "
 	case strings.HasPrefix(m, "mxbai-embed-large"):
 		return "Represent this sentence for searching relevant passages: ", ""
+	case strings.HasPrefix(m, "qwen3-embedding"):
+		return "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:", ""
 	}
 	for _, family := range []string{"e5-small", "e5-base", "e5-large"} {
 		if strings.HasPrefix(m, family) || strings.HasPrefix(m, "multilingual-"+family) {
@@ -112,6 +117,9 @@ type Remote struct {
 	queryPre  string
 	docPre    string
 	batch     int
+	slots     int
+	q         batcher
+	pausedTo  atomic.Int64 // unix nanos: a rate limit holds every request until then
 	budget    int
 	client    *http.Client
 	authorize func(*http.Request) // a closure, so printing Remote cannot show the key
@@ -136,6 +144,9 @@ func NewOllama(cfg RemoteConfig) (*Remote, error) {
 	if cfg.BatchSize == 0 {
 		cfg.BatchSize = 32
 	}
+	if cfg.Concurrency == 0 {
+		cfg.Concurrency = 2 // one machine, usually one GPU
+	}
 	return newRemote(ProviderOllama, cfg)
 }
 
@@ -149,6 +160,9 @@ func NewOpenAI(cfg RemoteConfig) (*Remote, error) {
 	}
 	if cfg.BatchSize == 0 {
 		cfg.BatchSize = 64 // several providers allow far fewer than OpenAI's 2048
+	}
+	if cfg.Concurrency == 0 {
+		cfg.Concurrency = 8
 	}
 	return newRemote(ProviderAPI, cfg)
 }
@@ -236,9 +250,11 @@ func newRemote(provider string, cfg RemoteConfig) (*Remote, error) {
 		queryPre: query,
 		docPre:   document,
 		batch:    max(cfg.BatchSize, 1),
+		slots:    max(cfg.Concurrency, 1),
 		budget:   budget,
 		client: &http.Client{
-			Timeout: cfg.Timeout,
+			Timeout:   cfg.Timeout,
+			Transport: pooledTransport(max(cfg.Concurrency, 1)),
 			// A redirect would send the document text somewhere the user did
 			// not name.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -264,6 +280,14 @@ func newRemote(provider string, cfg RemoteConfig) (*Remote, error) {
 		slog.Warn("embedding: the API key and document text go unencrypted over http", "host", u.Host)
 	}
 	return r, nil
+}
+
+// pooledTransport keeps one idle connection per request slot: the default
+// keeps two, and a new connection (and handshake) per batch after that.
+func pooledTransport(slots int) *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConnsPerHost = slots + 1
+	return t
 }
 
 // Name is what an index records, to refuse vectors from another model.
@@ -304,7 +328,7 @@ func (r *Remote) Embed(ctx context.Context, text string) ([]float32, error) {
 
 // EmbedQuery embeds a search query.
 func (r *Remote) EmbedQuery(ctx context.Context, text string) ([]float32, error) {
-	vecs, err := r.request(ctx, []string{r.queryPre + text})
+	vecs, _, err := r.request(ctx, []string{r.queryPre + text})
 	if err != nil {
 		return nil, err
 	}
@@ -323,36 +347,11 @@ func (r *Remote) EmbedQueries(ctx context.Context, texts []string) ([][]float32,
 }
 
 func (r *Remote) embedAll(ctx context.Context, prefix string, texts []string) ([][]float32, error) {
-	out := make([][]float32, 0, len(texts))
-	var inputs []string
-	tokens := 0
-	send := func() error {
-		if len(inputs) == 0 {
-			return nil
-		}
-		vecs, err := r.request(ctx, inputs)
-		if err != nil {
-			return err
-		}
-		out = append(out, vecs...)
-		inputs, tokens = nil, 0
-		return nil
+	inputs := make([]string, len(texts))
+	for i, t := range texts {
+		inputs[i] = prefix + t
 	}
-	for _, t := range texts {
-		t = prefix + t
-		n := chunk.Estimate(t)
-		if len(inputs) >= r.batch || tokens+n > maxRequestTokens {
-			if err := send(); err != nil {
-				return nil, err
-			}
-		}
-		inputs = append(inputs, t)
-		tokens += n
-	}
-	if err := send(); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return r.submit(ctx, inputs)
 }
 
 func (r *Remote) errorf(format string, args ...any) error {
@@ -360,20 +359,29 @@ func (r *Remote) errorf(format string, args ...any) error {
 }
 
 // request embeds inputs in one call, retrying while the server says to.
-func (r *Remote) request(ctx context.Context, inputs []string) ([][]float32, error) {
+func (r *Remote) request(ctx context.Context, inputs []string) ([][]float32, int, error) {
 	body, err := json.Marshal(struct {
 		Model string   `json:"model"`
 		Input []string `json:"input"`
 	}{r.model, inputs})
 	if err != nil {
-		return nil, r.errorf("encoding the request failed")
+		return nil, 0, r.errorf("encoding the request failed")
 	}
 
 	backoff := firstBackoff
+	var waited int64 // the pause this request has already sat out
 	for attempt := 0; ; attempt++ {
+		if to := r.pausedTo.Load(); to > waited {
+			if left := time.Until(time.Unix(0, to)); left > 0 {
+				if err := r.sleep(ctx, left); err != nil {
+					return nil, 0, r.errorf("%w", err)
+				}
+			}
+			waited = to
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.endpoint, bytes.NewReader(body))
 		if err != nil {
-			return nil, r.errorf("building the request failed")
+			return nil, 0, r.errorf("building the request failed")
 		}
 		req.Header.Set("Content-Type", "application/json")
 		r.authorize(req)
@@ -381,7 +389,7 @@ func (r *Remote) request(ctx context.Context, inputs []string) ([][]float32, err
 		resp, err := r.client.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, r.errorf("%w", ctx.Err())
+				return nil, 0, r.errorf("%w", ctx.Err())
 			}
 			var ue *url.Error
 			if errors.As(err, &ue) {
@@ -391,13 +399,13 @@ func (r *Remote) request(ctx context.Context, inputs []string) ([][]float32, err
 			if r.provider == ProviderOllama {
 				hint = " (is `ollama serve` running?)"
 			}
-			return nil, r.errorf("cannot reach %s%s: %w", r.endpoint, hint, err)
+			return nil, 0, r.errorf("cannot reach %s%s: %w", r.endpoint, hint, err)
 		}
 
 		if resp.StatusCode == http.StatusOK {
 			vecs, err := r.decode(io.LimitReader(resp.Body, maxResponseBytes), len(inputs))
 			resp.Body.Close()
-			return vecs, err
+			return vecs, 0, err
 		}
 		reply, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		resp.Body.Close()
@@ -406,7 +414,7 @@ func (r *Remote) request(ctx context.Context, inputs []string) ([][]float32, err
 		wait := backoff + rand.N(backoff/4)
 		if after, ok := retryAfter(resp.Header.Get("Retry-After")); ok {
 			if after > maxRetryAfter {
-				return nil, r.errorf("HTTP %d: the server asks to wait %s", resp.StatusCode, after.Round(time.Second))
+				return nil, resp.StatusCode, r.errorf("HTTP %d: the server asks to wait %s", resp.StatusCode, after.Round(time.Second))
 			}
 			wait = after
 		}
@@ -419,10 +427,16 @@ func (r *Remote) request(ctx context.Context, inputs []string) ([][]float32, err
 			} else if why != "" {
 				why = ": " + why
 			}
-			return nil, r.errorf("HTTP %d %s%s%s", resp.StatusCode, http.StatusText(resp.StatusCode), hint, why)
+			return nil, resp.StatusCode, r.errorf("HTTP %d %s%s%s", resp.StatusCode, http.StatusText(resp.StatusCode), hint, why)
+		}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			// The limit is the account's, so the other requests would be refused too.
+			waited = time.Now().Add(wait).UnixNano()
+			for old := r.pausedTo.Load(); waited > old && !r.pausedTo.CompareAndSwap(old, waited); old = r.pausedTo.Load() {
+			}
 		}
 		if err := r.sleep(ctx, wait); err != nil {
-			return nil, r.errorf("%w", err)
+			return nil, 0, r.errorf("%w", err)
 		}
 		backoff *= 2
 	}

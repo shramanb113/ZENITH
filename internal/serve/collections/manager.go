@@ -41,8 +41,8 @@ type Config struct {
 	// changed or deleted is picked up.
 	Shared   bool
 	LockWait time.Duration // how long a Shared manager waits; default 30s
-	Now            func() time.Time
-	Log            *slog.Logger
+	Now      func() time.Time
+	Log      *slog.Logger
 	// QueryCacheRedisAddr, when set, enables a shared Redis L2 query-result
 	// cache tier across every collection this Manager opens. Each
 	// collection automatically gets its own ID as the cache namespace (see
@@ -126,8 +126,13 @@ type Manager struct {
 	mu       sync.Mutex
 	creating map[string]bool // ids a Create of this Manager is working on
 	entries  map[string]*entry
-	openLRU *list.List // front = most recently used; values are *entry
-	closed  bool
+	openLRU  *list.List // front = most recently used; values are *entry
+	closed   bool
+
+	// Sentence vectors being added after AddDirSearchableFirst returned.
+	bg       context.Context
+	bgCancel context.CancelFunc
+	bgWork   sync.WaitGroup
 }
 
 // EmbedderName identifies e for storage in Meta.Embedder. nil means
@@ -193,8 +198,9 @@ func New(cfg Config) (*Manager, error) {
 		entries: make(map[string]*entry),
 
 		creating: make(map[string]bool),
-		openLRU: list.New(),
+		openLRU:  list.New(),
 	}
+	m.bg, m.bgCancel = context.WithCancel(context.Background())
 	if err := m.scan(); err != nil {
 		registeredRoots.Delete(absRoot)
 		return nil, err
@@ -1077,6 +1083,9 @@ func (m *Manager) CloseAll() error {
 		ents = append(ents, e)
 	}
 	m.mu.Unlock()
+	// What was not added yet is added by the next AddDir of the folder.
+	m.bgCancel()
+	m.bgWork.Wait()
 
 	var errs []error
 	closed := 0
@@ -1130,6 +1139,32 @@ func (m *Manager) AddDir(ctx context.Context, id, dir string) (zenith.DirReport,
 	}
 	return rep, addErr
 }
+
+// AddDirSearchableFirst is AddDir in two passes: it returns once the folder
+// can be searched and adds the sentence vectors in the background, where
+// CloseAll stops them. Writes to the collection wait for that second pass.
+func (m *Manager) AddDirSearchableFirst(ctx context.Context, id, dir string) (zenith.DirReport, error) {
+	rep, err := m.AddDir(zenith.ContextWithoutSentenceVectors(ctx), id, dir)
+	if err != nil {
+		return rep, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return rep, nil
+	}
+	m.bgWork.Add(1)
+	go func() {
+		defer m.bgWork.Done()
+		if _, err := m.AddDir(m.bg, id, dir); err != nil && m.bg.Err() == nil {
+			m.cfg.Log.Warn("collections: sentence vectors not added", "collection", id, "folder", dir, "error", err)
+		}
+	}()
+	return rep, nil
+}
+
+// Wait returns once the background work of AddDirSearchableFirst is done.
+func (m *Manager) Wait() { m.bgWork.Wait() }
 
 // AddFile adds or replaces a file in collection id (see zenith.DB.AddFile).
 // Its passages count towards the collection's document quota; replacing a file

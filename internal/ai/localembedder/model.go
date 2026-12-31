@@ -10,17 +10,18 @@ import (
 	ort "github.com/yalue/onnxruntime_go"
 )
 
-var (
-	ortOnce sync.Once
-	ortErr  error
-)
+var ortMu sync.Mutex
 
+// initORT loads the runtime once per process. A failed load is not remembered,
+// so another library can be tried (see the GPU fallback in NewEmbedder).
 func initORT(libPath string) error {
-	ortOnce.Do(func() {
-		ort.SetSharedLibraryPath(libPath)
-		ortErr = ort.InitializeEnvironment()
-	})
-	return ortErr
+	ortMu.Lock()
+	defer ortMu.Unlock()
+	if ort.IsInitialized() {
+		return nil
+	}
+	ort.SetSharedLibraryPath(libPath)
+	return ort.InitializeEnvironment()
 }
 
 type onnxModel struct {
