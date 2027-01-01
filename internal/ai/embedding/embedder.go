@@ -3,6 +3,7 @@ package embedding
 import (
 	"context"
 	"slices"
+	"sync"
 )
 
 type Embedder interface {
@@ -54,10 +55,33 @@ func EmbedQuery(ctx context.Context, e Embedder, text string) ([]float32, error)
 	if v, ok := queryVectors(ctx)[text]; ok {
 		return slices.Clone(v), nil
 	}
-	if q, ok := e.(QueryEmbedder); ok {
-		return q.EmbedQuery(ctx, text)
+	memo, _ := ctx.Value(queryMemoKey{}).(*sync.Map)
+	if memo != nil {
+		if v, ok := memo.Load(text); ok {
+			return slices.Clone(v.([]float32)), nil
+		}
 	}
-	return e.Embed(ctx, text)
+	var v []float32
+	var err error
+	if q, ok := e.(QueryEmbedder); ok {
+		v, err = q.EmbedQuery(ctx, text)
+	} else {
+		v, err = e.Embed(ctx, text)
+	}
+	if memo != nil && err == nil && len(v) > 0 {
+		memo.Store(text, slices.Clone(v))
+	}
+	return v, err
+}
+
+type queryMemoKey struct{}
+
+// WithQueryMemo returns a context under which EmbedQuery remembers each vector
+// it gets from the model, so that the steps of one search that need the same
+// query's vector cost one model run, cache or no cache. Only for calls to one
+// embedder. A failure is not remembered.
+func WithQueryMemo(ctx context.Context) context.Context {
+	return context.WithValue(ctx, queryMemoKey{}, new(sync.Map))
 }
 
 type queryVectorsKey struct{}

@@ -246,6 +246,8 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	if err != nil {
 		return PromptContext{}, err
 	}
+	// The built-in model is asked from several steps below; one run serves all.
+	ctx = embedding.WithQueryMemo(ctx)
 
 	hits, stored, err := db.candidateHits(ctx, query, so, ro)
 	if err != nil {
