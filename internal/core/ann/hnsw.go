@@ -22,56 +22,7 @@ import (
 	"math"
 	"math/rand"
 	"sort"
-	"sync"
-
-	"github.com/x448/float16"
 )
-
-var (
-	lutOnce sync.Once
-	lut     [65536]float32
-)
-
-func initLUT() {
-	for i := range lut {
-		lut[i] = float16.Frombits(uint16(i)).Float32()
-	}
-}
-
-// DotF32F16 returns dot(q, v) where v is stored as float16 bits, without
-// allocating a float32 copy of v. The arithmetic (float64 products, same
-// 4-way grouping) deliberately mirrors ranking.DotProduct so scores are
-// bit-identical to decoding v first and calling that.
-func DotF32F16(q []float32, v []uint16) float64 {
-	lutOnce.Do(initLUT)
-	if len(q) != len(v) || len(q) == 0 {
-		return 0
-	}
-	var dot float64
-	limit := len(q) - len(q)%4
-	for i := 0; i < limit; i += 4 {
-		dot += float64(q[i])*float64(lut[v[i]]) +
-			float64(q[i+1])*float64(lut[v[i+1]]) +
-			float64(q[i+2])*float64(lut[v[i+2]]) +
-			float64(q[i+3])*float64(lut[v[i+3]])
-	}
-	for i := limit; i < len(q); i++ {
-		dot += float64(q[i]) * float64(lut[v[i]])
-	}
-	return dot
-}
-
-func dotF16F16(a, b []uint16) float64 {
-	lutOnce.Do(initLUT)
-	if len(a) != len(b) || len(a) == 0 {
-		return 0
-	}
-	var s float32
-	for i := range a {
-		s += lut[a[i]] * lut[b[i]]
-	}
-	return float64(s)
-}
 
 // Hit is one search result: a document ID and its similarity to the query.
 type Hit struct {
