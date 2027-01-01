@@ -86,10 +86,9 @@ func queryVectors(ctx context.Context) map[string][]float32 {
 }
 
 // PersistentEmbedCache is a crash-surviving second tier beneath
-// CachingEmbedder's in-memory LRU. Satisfied by *storage.Engine
+// CachingEmbedder's in-memory LRU. Satisfied by *storage.EmbeddingCache
 // (internal/store/storage) — its GetEmbedding/PutEmbedding signatures match
-// exactly; no import of internal/store/storage is needed here, mirroring how
-// DocumentJournal/Txn already decouple internal/core/index from internal/store/storage.
+// exactly; no import of internal/store/storage is needed here.
 type PersistentEmbedCache interface {
 	GetEmbedding(key []byte) ([]float32, bool)
 	PutEmbedding(key []byte, vec []float32) error

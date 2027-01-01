@@ -1,35 +1,21 @@
 package index
 
 import (
-	"context"
 	"slices"
 	"testing"
 )
 
-type memJournal map[string][]byte
-
-func (j memJournal) Put(_ context.Context, k, v []byte) error {
-	j[string(k)] = slices.Clone(v)
-	return nil
-}
-func (j memJournal) Delete(_ context.Context, k []byte) error { delete(j, string(k)); return nil }
-
 func TestJournal_CarriesGroups(t *testing.T) {
-	ctx := context.Background()
 	e := diffEngine()
 	defer e.Close()
-	j := memJournal{}
-	e.SetDocumentJournal(j)
 	g := testGroups(t, e, "a", 3)
 	for _, attrs := range []Attrs{nil, {"k": {Kind: AttrString, S: "v"}}} {
 		vec := []float32{0.25, 0.5, 1}
-		if err := e.AddDoc(ctx, BatchDoc{ID: "a", Text: "kubernetes cluster", Vector: vec, Attrs: attrs, Groups: g}); err != nil {
-			t.Fatal(err)
-		}
-		if got := JournalGroups(j["a"]); !slices.Equal(got, g) {
+		value := withJournalGroups(encodeJournalValue("kubernetes cluster", vec, attrs), g)
+		if got := JournalGroups(value); !slices.Equal(got, g) {
 			t.Fatalf("journalled groups = %d values, want %d", len(got), len(g))
 		}
-		text, gotVec, gotAttrs := DecodeJournalValue(j["a"])
+		text, gotVec, gotAttrs := DecodeJournalValue(value)
 		if text != "kubernetes cluster" || !slices.Equal(gotVec, vec) || len(gotAttrs) != len(attrs) {
 			t.Fatalf("decoded %q %v %v", text, gotVec, gotAttrs)
 		}

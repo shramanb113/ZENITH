@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
-	"github.com/shramanb113/ZENITH/internal/store/storage"
+	"github.com/shramanb113/ZENITH/internal/store/legacyimport"
 	"github.com/spf13/cobra"
 )
 
@@ -41,22 +41,13 @@ func init() {
 	storageCmd.AddCommand(storageInspectCmd, storagePruneCmd)
 }
 
-// runStorageInspect opens its own short-lived, standalone storage.Engine —
-// unlike txn add/remove or prune, this is read-only and never runs alongside
-// another open in the same process in real usage (each CLI invocation is
-// its own process), so there is no lock-conflict risk here the way there was
-// for txn add/remove (see buildEngine's doc comment).
+// runStorageInspect reads a journal that has not been imported yet. It opens it
+// read-only and creates nothing.
 func runStorageInspect(cmd *cobra.Command, args []string) (bool, error) {
 	id := args[0]
-	storageEng, err := storage.Open(storage.EngineConfig{Dir: effectiveStorageDir()})
-	if err != nil {
-		return false, fmt.Errorf("open storage engine: %w", err)
-	}
-	defer storageEng.Close()
-
-	raw, ok := storageEng.Get([]byte(id))
-	if !ok {
-		return false, nil
+	raw, ok, err := legacyimport.Lookup(effectiveStorageDir(), id)
+	if err != nil || !ok {
+		return false, err
 	}
 	text, vector, attrs := index.DecodeJournalValue(raw)
 	fmt.Printf("id:      %s\n", id)

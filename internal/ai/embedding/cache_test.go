@@ -345,7 +345,7 @@ func TestCachingEmbedder_Dimensions(t *testing.T) {
 	}
 }
 
-// fakePersistentCache is a minimal in-memory stand-in for *storage.Engine's
+// fakePersistentCache is a minimal in-memory stand-in for *storage.EmbeddingCache's
 // GetEmbedding/PutEmbedding, used so this package's tests don't need to
 // import internal/store/storage (keeping the decoupling the production code
 // relies on honest in the tests too).

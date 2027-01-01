@@ -10,7 +10,6 @@ package legacyimport
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -21,7 +20,6 @@ import (
 
 	"github.com/shramanb113/ZENITH/internal/core/chunkid"
 	"github.com/shramanb113/ZENITH/internal/core/index"
-	"github.com/shramanb113/ZENITH/internal/store/storage"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -41,19 +39,18 @@ type Result struct {
 
 // ImportJournal drains the journal in dir into dst and, once every entry is
 // applied, renames dir to dir+".imported" so it is never applied twice. A
-// missing dir is not an error: there is nothing to import.
+// directory with no journal in it is left alone. If an entry cannot be written
+// the journal stays where it is and the next call applies it again.
 func ImportJournal(ctx context.Context, dir string, dst Target) (Result, error) {
 	var res Result
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		return res, nil
-	} else if err != nil {
+	if pending, err := Pending(dir); err != nil || !pending {
 		return res, err
 	}
-	eng, err := storage.Open(storage.EngineConfig{Dir: dir})
+	journal, err := openJournal(dir)
 	if err != nil {
-		return res, fmt.Errorf("legacyimport: open journal: %w", err)
+		return res, err
 	}
-	replayErr := eng.Replay(func(key, value []byte, isDelete bool) error {
+	replayErr := replay(journal, func(key, value []byte, isDelete bool) error {
 		id, chunkAttrs := storableID(string(key))
 		if isDelete {
 			if err := dst.Delete(ctx, id); err != nil {
@@ -93,7 +90,7 @@ func ImportJournal(ctx context.Context, dir string, dst Target) (Result, error) 
 		res.Imported++
 		return nil
 	})
-	closeErr := eng.Close()
+	closeErr := journal.Close()
 	if replayErr != nil {
 		return res, fmt.Errorf("legacyimport: %w", replayErr)
 	}

@@ -19,7 +19,6 @@ func TestBatchWrites_LeaveFSTRebuildToTheNextReader(t *testing.T) {
 	}
 	writes := map[string]func(*Engine) error{
 		"AddBatch":       func(e *Engine) error { return e.AddBatch(ctx, docs) },
-		"AddTransaction": func(e *Engine) error { return e.AddTransaction(ctx, docs, newFakeTxn()) },
 	}
 	for name, write := range writes {
 		t.Run(name, func(t *testing.T) {
