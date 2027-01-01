@@ -19,18 +19,32 @@ const groupWords = 40
 // groupWords words, words separated by one space. It returns nil when there
 // are fewer than two, since one group says nothing the passage does not.
 func SentenceGroups(text string) []string {
+	spans := SentenceGroupSpans(text)
+	if spans == nil {
+		return nil
+	}
 	fields := strings.Fields(text)
-	var out []string
+	out := make([]string, len(spans))
+	for i, s := range spans {
+		out[i] = strings.Join(fields[s[0]:s[1]], " ")
+	}
+	return out
+}
+
+// SentenceGroupSpans is SentenceGroups as half-open ranges of word indexes,
+// words being strings.Fields(text).
+func SentenceGroupSpans(text string) [][2]int {
+	var out [][2]int
 	from, to := 0, 0
 	for _, s := range SentenceSpans(text) {
 		if to > from && s[1]-from > groupWords {
-			out = append(out, strings.Join(fields[from:to], " "))
+			out = append(out, [2]int{from, to})
 			from = s[0]
 		}
 		to = s[1]
 	}
 	if to > from {
-		out = append(out, strings.Join(fields[from:to], " "))
+		out = append(out, [2]int{from, to})
 	}
 	if len(out) < 2 {
 		return nil
