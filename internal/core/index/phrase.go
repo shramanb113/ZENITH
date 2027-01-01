@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+
+	"github.com/shramanb113/ZENITH/internal/core/analysis"
 )
 
 // Phrase queries.
 //
-// A double-quoted part of a query — `"machine learning"` — is a phrase: every
-// result must contain the phrase's analysed terms at consecutive positions, in
+// In a typed search (analysis.QuotesRequired: one line, few words outside the
+// quotes) a double-quoted part of a query — `"machine learning"` — is a phrase:
+// every result must contain the phrase's analysed terms at consecutive positions, in
 // order. A phrase is a required clause (as in web search engines and Lucene's
 // "+"): documents without it are dropped from the lexical, vector and
 // neural-expansion candidate sets alike. The rest of the query, and the
@@ -22,6 +25,9 @@ import (
 // documents: `"Machine-Learning"` matches "machine learning" and "machines
 // learned", and a removed stop word holds no position (`"art of war"` matches
 // "art of war" and also "art, war").
+//
+// There is no fallback: a required phrase that nothing holds finds nothing. In
+// a longer or multi-line query the quotes are ignored.
 //
 // Quotes pair up left to right; an unpaired final quote is ordinary text (the
 // analyser drops punctuation anyway). A phrase that analyses to no terms — only
@@ -49,10 +55,11 @@ func extractPhrases(query string) []string {
 // analyzePhrases returns the analysed terms of each phrase in query, in
 // position order, using the indexing analysis (no synonyms, no FST
 // resolution) so they are exactly the terms a matching document holds. nil
-// when the query has no phrase that constrains anything.
+// when the query has no phrase that constrains anything, or its quotes are not
+// required.
 func (e *Engine) analyzePhrases(query string) [][]string {
 	raw := extractPhrases(query)
-	if len(raw) == 0 {
+	if len(raw) == 0 || !analysis.QuotesRequired(query) {
 		return nil
 	}
 	var out [][]string

@@ -10,24 +10,41 @@ import (
 // minIdentRunes is the shortest token taken for an identifier.
 const minIdentRunes = 4
 
-// Identifiers returns the code identifiers a query names outside double
-// quotes, as typed, each once, in order. An identifier is a run of letters,
+// Identifiers returns the code identifiers a query names, as typed, each once,
+// in order; those inside double quotes are left out when QuotesRequired. An identifier is a run of letters,
 // digits, '_' and '.' of at least four runes that holds a letter and either has
 // '_' or '.' inside, is camelCase or PascalCase with an inner capital, or mixes
 // letters and digits. The letter is required so that a decimal or a year is not
-// one. Quotes pair left to right; an unpaired one is ordinary text.
+// one. Quotes pair left to right; an unpaired
+// one is ordinary text.
 func Identifiers(query string) []string {
 	var out []string
 	notInToken := func(r rune) bool {
 		return r != '_' && r != '.' && !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
 	}
-	for _, tok := range strings.FieldsFunc(unquoted(query), notInToken) {
+	if QuotesRequired(query) {
+		query = unquoted(query) // a required phrase already counts them
+	}
+	for _, tok := range strings.FieldsFunc(query, notInToken) {
 		tok = strings.Trim(tok, ".") // sentence punctuation
 		if isIdentifier(tok) && !slices.Contains(out, tok) {
 			out = append(out, tok)
 		}
 	}
 	return out
+}
+
+// maxWordsBesideQuotes is the most words a typed search has outside its quotes.
+const maxWordsBesideQuotes = 8
+
+// QuotesRequired reports whether the double-quoted parts of query are phrases
+// that results must contain. That is so in a typed search: one line with at
+// most maxWordsBesideQuotes words outside the quotes, however long the quoted
+// text. A longer or multi-line query is usually pasted (an error message, a bug
+// report), and its quoted words are ordinary words.
+func QuotesRequired(query string) bool {
+	query = strings.TrimSpace(query)
+	return !strings.ContainsAny(query, "\r\n") && len(strings.Fields(unquoted(query))) <= maxWordsBesideQuotes
 }
 
 // unquoted is query without its double-quoted parts.
