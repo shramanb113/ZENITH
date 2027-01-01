@@ -130,3 +130,70 @@ func TestRetrieve_FileTerms(t *testing.T) {
 		t.Errorf("negative FileTerms: %v", err)
 	}
 }
+
+// TailWords cuts the passages after the third shorter, so that more files fit,
+// without the context growing.
+func TestRetrieve_TailWords(t *testing.T) {
+	filler := strings.Repeat("the server handles each request and writes a response to the client\n", 12)
+	files := map[string]string{}
+	for i := 0; i < 20; i++ {
+		files[fmt.Sprintf("pkg/other/f%02d.txt", i)] = fmt.Sprintf("server request number %d\n", i) + filler
+	}
+	db := fileDB(t, files)
+	retrieve := func(budget, tail int) PromptContext {
+		pc, err := db.Retrieve(context.Background(), "server request", RetrieveOptions{
+			MaxTokens: budget, TailWords: tail, DuplicateThreshold: -1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pc
+	}
+	off, on := retrieve(1200, 0), retrieve(1200, 30)
+	if len(off.Citations) < 4 || len(on.Citations) <= len(off.Citations) {
+		t.Fatalf("cited %d files without TailWords and %d with it", len(off.Citations), len(on.Citations))
+	}
+	if on.Tokens > off.Tokens {
+		t.Errorf("the context grew from %d to %d tokens", off.Tokens, on.Tokens)
+	}
+	for i := range 3 {
+		if on.Citations[i].ID != off.Citations[i].ID || on.Citations[i].Text != off.Citations[i].Text {
+			t.Errorf("passage %d changed", i+1)
+		}
+	}
+	for _, c := range on.Citations[3:] {
+		if n := len(strings.Fields(c.Text)); n > 30 {
+			t.Errorf("%s has %d words, want at most 30", c.Source, n)
+		}
+	}
+	// With room for everything there is nothing to gain and nothing is cut.
+	if a, b := retrieve(100000, 0), retrieve(100000, 30); a.Text != b.Text {
+		t.Error("TailWords cut passages that all fitted")
+	}
+}
+
+// The second sentence pass TailWords makes embeds nothing twice.
+func TestRememberVectors(t *testing.T) {
+	var asked []string
+	embed := rememberVectors(func(_ context.Context, texts []string) ([]float32, [][]float32, error) {
+		asked = append(asked, texts...)
+		vecs := make([][]float32, len(texts))
+		for i, s := range texts {
+			vecs[i] = []float32{float32(len(s))}
+		}
+		return []float32{1}, vecs, nil
+	})
+	for _, texts := range [][]string{{"a", "bb"}, {"bb", "ccc"}, {"a"}} {
+		q, vecs, err := embed(context.Background(), texts)
+		if err != nil || len(q) != 1 || len(vecs) != len(texts) {
+			t.Fatalf("%v: %v %v %v", texts, q, vecs, err)
+		}
+		for i, s := range texts {
+			if vecs[i][0] != float32(len(s)) {
+				t.Errorf("%q has the vector of another text", s)
+			}
+		}
+	}
+	if want := []string{"a", "bb", "ccc"}; !slices.Equal(asked, want) {
+		t.Errorf("embedded %v, want %v", asked, want)
+	}
+}

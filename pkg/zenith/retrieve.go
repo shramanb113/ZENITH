@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -31,6 +32,7 @@ const (
 	defaultFloorFrom     = 0.3 // the old absolute bar: below it relevance is not evidence
 	defaultSentenceTrim  = 10
 	defaultMaxSentences  = 256 // the smallest of 64, 128, 256 that kept 7 of 9 on both long-fact sets
+	tailHead             = 3   // passages TailWords leaves whole
 )
 
 // RetrieveOptions tunes Retrieve. The zero value is usable.
@@ -124,6 +126,15 @@ type RetrieveOptions struct {
 	// default, and does nothing otherwise, or with WithMinMaxFusion, or when
 	// WithIdentBoost matched something. 0, the default, is off. Experimental.
 	FileTerms float64
+	// TailWords, when positive, fits more sources into the same context: after
+	// the third passage each is cut to this many words, around the same words
+	// or sentence as PassageWords cuts around, and the budget is what the
+	// context without TailWords used, so it never grows. Which passages are
+	// ranked where does not change, and a context that already holds every
+	// passage is returned as it is. With SentenceTrim or SentenceRank it embeds
+	// the sentences of the longer passages once. 0, the default, is off.
+	// Experimental.
+	TailWords int
 }
 
 // Retrieve searches like Search, then turns the hits into prompt material:
@@ -241,17 +252,42 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	for _, h := range hits {
 		whole[h.ID] = h.Text
 	}
-	if hits, err = db.sentenceStep(ctx, query, hits, ro); err != nil {
+	hits, short, err := db.sentenceStep(ctx, query, hits, ro)
+	if err != nil {
 		return PromptContext{}, err
 	}
-	quoteExactly(hits, whole)
-	for i := range hits {
-		hits[i].Text = plainNewlines(hits[i].Text)
+	for _, hs := range [][]retrieval.Hit{hits, short} {
+		quoteExactly(hs, whole)
+		for i := range hs {
+			hs[i].Text = plainNewlines(hs[i].Text)
+		}
 	}
 	hits = retrieval.CapPerSource(hits, ro.MaxPerSource)
 	hits = retrieval.DropNearDuplicates(hits, ro.DuplicateThreshold, nil)
 	hits = retrieval.Diversify(hits, len(hits), ro.Diversity, nil)
-	return retrieval.Assemble(hits, retrieval.Budget{MaxTokens: ro.MaxTokens, Count: ro.CountTokens, MaxPassages: ro.MaxPassages}), nil
+	budget := retrieval.Budget{MaxTokens: ro.MaxTokens, Count: ro.CountTokens, MaxPassages: ro.MaxPassages}
+	pc = retrieval.Assemble(hits, budget)
+	if short == nil || !pc.Truncated || len(pc.Citations) == 0 {
+		return pc, nil
+	}
+	budget.MaxTokens = pc.Tokens
+	return retrieval.Assemble(shortenTail(hits, short, tailHead), budget), nil
+}
+
+// shortenTail returns hits with the text of every one after the first head
+// taken from short, which holds the same passages cut shorter, in any order.
+func shortenTail(hits, short []retrieval.Hit, head int) []retrieval.Hit {
+	text := make(map[string]string, len(short))
+	for _, h := range short {
+		text[h.ID] = h.Text
+	}
+	out := slices.Clone(hits)
+	for i := head; i < len(out); i++ {
+		if s, ok := text[out[i].ID]; ok {
+			out[i].Text = s
+		}
+	}
+	return out
 }
 
 // Count returns how many documents are currently indexed.
@@ -348,16 +384,21 @@ func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions
 }
 
 // sentenceStep cuts every hit to ro.PassageWords and, with a model, applies
-// SentenceTrim and SentenceRank. It runs without db.mu, holding only
+// SentenceTrim and SentenceRank. With ro.TailWords short of PassageWords it also
+// returns the hits cut to that (else nil). It runs without db.mu, holding only
 // db.embedding so that Close cannot take the model away meanwhile; Close
 // cancels its calls to a remote model (see useRemote).
-func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.Hit, ro RetrieveOptions) (_ []retrieval.Hit, err error) {
+func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.Hit, ro RetrieveOptions) (_, short []retrieval.Hit, err error) {
+	tail := ro.TailWords > 0 && (ro.PassageWords < 0 || ro.TailWords < ro.PassageWords)
+	if tail {
+		short = slices.Clone(hits)
+	}
 	rank := ro.SentenceRank
 	if db.reranker != nil {
 		rank = -1 // the reranker's order stands
 	}
 	if !db.semantic || (rank <= 0 && ro.SentenceTrim <= 0) {
-		return cutByWords(hits, query, ro.PassageWords), nil
+		return cutByWords(hits, query, ro.PassageWords), cutByWords(short, query, ro.TailWords), nil
 	}
 	if db.remote {
 		caller := ctx
@@ -370,7 +411,7 @@ func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.H
 		defer db.embedding.RUnlock()
 	}
 	if db.closed.Load() {
-		return nil, db.errClosed()
+		return nil, nil, db.errClosed()
 	}
 	embed := func(ctx context.Context, texts []string) ([]float32, [][]float32, error) {
 		q := db.engine.EmbedQueryText(ctx, query)
@@ -380,7 +421,43 @@ func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.H
 		vecs, err := db.engine.EmbedScratch(ctx, texts)
 		return q, vecs, err
 	}
-	return applySentences(ctx, query, hits, ro.PassageWords, ro.SentenceTrim, rank, ro.MaxSentences, db.window, embed)
+	if tail {
+		embed = rememberVectors(embed)
+	}
+	if hits, err = applySentences(ctx, query, hits, ro.PassageWords, ro.SentenceTrim, rank, ro.MaxSentences, db.window, embed); err != nil || !tail {
+		return hits, nil, err
+	}
+	short, err = applySentences(ctx, query, short, ro.TailWords, ro.SentenceTrim, rank, ro.MaxSentences, db.window, embed)
+	return hits, short, err
+}
+
+// rememberVectors embeds each text once over the calls made to it.
+func rememberVectors(embed sentenceEmbedder) sentenceEmbedder {
+	var query []float32
+	known := map[string][]float32{}
+	return func(ctx context.Context, texts []string) ([]float32, [][]float32, error) {
+		var missing []string
+		for _, t := range texts {
+			if _, ok := known[t]; !ok {
+				missing = append(missing, t)
+			}
+		}
+		if query == nil || len(missing) > 0 {
+			q, vecs, err := embed(ctx, missing)
+			if err != nil || len(vecs) != len(missing) {
+				return nil, nil, errors.Join(err, errors.New("zenith: sentence embedding failed"))
+			}
+			query = q
+			for i, t := range missing {
+				known[t] = vecs[i]
+			}
+		}
+		out := make([][]float32, len(texts))
+		for i, t := range texts {
+			out[i] = known[t]
+		}
+		return query, out, nil
+	}
 }
 
 // cutByWords cuts every hit around the query's words.
