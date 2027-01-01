@@ -150,6 +150,7 @@ type commitOptions struct {
 	atomic   bool
 	embeds   map[string]string        // id → what to embed, for documents stored whole
 	progress func(done, total int)    // see FileOnProgress
+	turn     func()                   // if set, waited on after embedding, before storing
 	drop     func() ([]string, error) // further stored ids to delete, read under db.mu
 }
 
@@ -293,6 +294,9 @@ func (db *DB) commit(ctx context.Context, docs []index.BatchDoc, o commitOptions
 	writes, err := db.prepare(ctx, docs, o.embeds, o.progress)
 	if err != nil {
 		return err
+	}
+	if o.turn != nil {
+		o.turn()
 	}
 
 	db.mu.Lock()

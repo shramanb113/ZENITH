@@ -24,9 +24,11 @@ func sentencesDeferred(ctx context.Context) bool {
 // documents (AddBatch, AddTransaction, AddFile, AddDir and their variants) tell
 // fn how many passages are embedded so far. The counts are those of one commit:
 // for AddDir they start again with every file. With a remote model or a GPU,
-// AddDir adds several files at once, so their counts interleave; calls to fn
-// never overlap. Otherwise fn is called from the goroutine that adds, and cancelling the context stops the work. FileOnProgress, when
-// given, takes precedence.
+// AddDir adds several files at once, so their counts interleave. With the
+// built-in model it also does, but reports one file after another. Calls to fn
+// never overlap. AddDir with several files may call fn from other goroutines;
+// otherwise it is called from the goroutine that adds. Cancelling the context
+// stops the work. FileOnProgress, when given, takes precedence.
 func ContextWithProgress(ctx context.Context, fn func(done, total int)) context.Context {
 	return context.WithValue(ctx, progressKey{}, fn)
 }
