@@ -27,6 +27,7 @@ type fileOptions struct {
 	onStore func(passages int) // told what a limited add is about to take
 	stamp   string             // set by AddDir
 	root    string             // see FileRoot
+	turn    func()             // set by AddDir: returns when the file may be stored
 	// replaceDoc also drops a document stored under the file's id itself.
 	replaceDoc bool
 	progress   func(done, total int)
@@ -123,6 +124,12 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 	}
 	passages, ocrErr, err := files.ExtractWithOCRStatus(abs, ext, o.id, name, db.fileSplitter())
 	if errors.Is(err, crawler.ErrNotIndexable) {
+		if o.turn != nil {
+			o.turn()
+			if cerr := ctx.Err(); cerr != nil {
+				return 0, prefixed(cerr)
+			}
+		}
 		if derr := db.dropFile(ctx, o.id, o.source); derr != nil {
 			return 0, derr
 		}
@@ -174,7 +181,7 @@ func (db *DB) AddFile(ctx context.Context, path string, opts ...FileOption) (n i
 	}
 	slices.SortFunc(batch, func(a, b index.BatchDoc) int { return strings.Compare(a.ID, b.ID) })
 
-	err = db.commit(ctx, batch, commitOptions{atomic: true, embeds: embeds, progress: o.progress, drop: func() ([]string, error) {
+	err = db.commit(ctx, batch, commitOptions{atomic: true, embeds: embeds, progress: o.progress, turn: o.turn, drop: func() ([]string, error) {
 		stale := db.staleLocked(o.id, o.source, keep)
 		// The filename document of an unreadable image is staleLocked's.
 		if o.replaceDoc && !keep[o.id] && db.engine.GetAttrs(o.id)["_source"].S != "filename" {
