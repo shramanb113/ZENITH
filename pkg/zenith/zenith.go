@@ -156,6 +156,9 @@ func Open(path string, opt ...Option) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s, ok := emb.(embedding.PersistentCacheSetter); ok && o.embedder == nil && o.vectorCache != nil {
+		s.SetPersistentCache(o.vectorCache)
+	}
 
 	semantic := embedderIsSemantic(emb)
 	// An index written without a model has no vectors. Opening it with one

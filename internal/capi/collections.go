@@ -210,7 +210,7 @@ func (a *collectionArgs) openInto(c *openCollection, path, model string, opts []
 		}
 		created = true
 	}
-	db, err := zenith.Open(path, opts...)
+	db, err := zenith.Open(path, append(opts, zenith.WithEmbeddingCache(vectorCache()))...)
 	if err != nil {
 		return false, err
 	}
@@ -288,6 +288,7 @@ func indexExists(path string) bool {
 }
 
 func closeCollections() error {
+	defer vectorCache().Release()
 	collectionsMu.Lock()
 	defer collectionsMu.Unlock()
 	var errs []error

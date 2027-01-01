@@ -75,6 +75,7 @@ func Open(path, optsJSON string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	opts = append(opts, zenith.WithEmbeddingCache(vectorCache()))
 	db, err := zenith.Open(path, append(opts, remote...)...)
 	if err != nil {
 		return 0, err
@@ -96,6 +97,7 @@ func Close(h int64) error {
 	if !ok {
 		return fmt.Errorf("zenith: %w %d", errClosed, h)
 	}
+	defer vectorCache().Release()
 	return db.Close()
 }
 

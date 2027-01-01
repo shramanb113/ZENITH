@@ -22,7 +22,6 @@ import (
 	"github.com/shramanb113/ZENITH/internal/serve/collections"
 	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
 	"github.com/shramanb113/ZENITH/internal/serve/boot"
-	"github.com/shramanb113/ZENITH/internal/store/storage"
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
 	"github.com/shramanb113/ZENITH/internal/serve/metrics"
@@ -111,12 +110,7 @@ moment of a kill are still lost, same as any other crash-safe system.`,
 
 		// Pebble's only job here is the embedding cache; documents are made
 		// durable by the library's own write-ahead log.
-		cache, cerr := storage.OpenEmbeddingCache(embedCacheDir())
-		if cerr != nil {
-			slog.Warn("embedding cache unavailable; continuing without it", "error", cerr)
-		} else if pc, ok := emb.(embedding.PersistentCacheSetter); ok {
-			pc.SetPersistentCache(cache)
-		}
+		cache := attachEmbedCache(emb)
 
 		db, _, err := boot.OpenDB(context.Background(), boot.Paths{
 			DB: cliFlags.dbPath, LegacyJournal: effectiveStorageDir(),
@@ -124,9 +118,7 @@ moment of a kill are still lost, same as any other crash-safe system.`,
 			zenith.WithCheckpointInterval(boot.LiveCheckpoint))
 		if err != nil {
 			alog.Close()
-			if cache != nil {
-				_ = cache.Close()
-			}
+			_ = cache.Close()
 			return openError(cliFlags.dbPath, err)
 		}
 		if !db.Semantic() {
@@ -138,9 +130,7 @@ moment of a kill are still lost, same as any other crash-safe system.`,
 			} else {
 				alog.Log("SAVED", cliFlags.dbPath)
 			}
-			if cache != nil {
-				_ = cache.Close()
-			}
+			_ = cache.Close()
 			alog.Close()
 		}
 
@@ -303,10 +293,11 @@ func requireKey(key string, next http.Handler) http.Handler {
 // (/v1/collections/*) under --collections-dir, each a durable pkg/zenith DB. It never opens the
 // --db index.
 func runHTTP(addr string) error {
-	emb, model, err := sidecarEmbedder(cliFlags.embedder, cliFlags.model)
+	emb, model, release, err := httpEmbedder(cliFlags.embedder, cliFlags.model)
 	if err != nil {
 		return err
 	}
+	defer release()
 	if err := preflightEmbedder(context.Background()); err != nil {
 		return err
 	}
@@ -413,6 +404,17 @@ func runHTTP(addr string) error {
 		}
 	}
 	return nil
+}
+
+// httpEmbedder is sidecarEmbedder with the on-disk vector cache under it; the
+// caller releases the cache when it is done.
+func httpEmbedder(kind, model string) (zenith.Embedder, string, func(), error) {
+	emb, name, err := sidecarEmbedder(kind, model)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	cache := attachEmbedCache(emb)
+	return emb, name, func() { _ = cache.Close() }, nil
 }
 
 // sidecarEmbedder returns one embedder shared by every namespace and its model id.

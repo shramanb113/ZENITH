@@ -24,7 +24,19 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
-	os.Exit(m.Run())
+	// Servers keep vectors on disk: never in the user's own cache from a test.
+	os.Exit(runWithOwnCache(m))
+}
+
+func runWithOwnCache(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "zenith-mcp-cache")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	os.Setenv("LocalAppData", dir)
+	os.Setenv("XDG_CACHE_HOME", dir)
+	return m.Run()
 }
 
 type agent struct {
