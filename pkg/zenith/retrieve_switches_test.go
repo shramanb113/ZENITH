@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -164,6 +165,11 @@ func TestRetrieve_TailWords(t *testing.T) {
 		if n := len(strings.Fields(c.Text)); n > 30 {
 			t.Errorf("%s has %d words, want at most 30", c.Source, n)
 		}
+		// The cited lines are those of the shorter cut.
+		from, to := attrInt(c.Attrs, "_line"), attrInt(c.Attrs, "_line_end")
+		if from == 0 || to-from != strings.Count(c.Text, "\n") {
+			t.Errorf("%s: lines %d to %d cited for %q", c.Source, from, to, c.Text)
+		}
 	}
 	// With room for everything there is nothing to gain and nothing is cut.
 	if a, b := retrieve(100000, 0), retrieve(100000, 30); a.Text != b.Text {
@@ -171,29 +177,78 @@ func TestRetrieve_TailWords(t *testing.T) {
 	}
 }
 
-// The second sentence pass TailWords makes embeds nothing twice.
-func TestRememberVectors(t *testing.T) {
-	var asked []string
-	embed := rememberVectors(func(_ context.Context, texts []string) ([]float32, [][]float32, error) {
-		asked = append(asked, texts...)
-		vecs := make([][]float32, len(texts))
-		for i, s := range texts {
-			vecs[i] = []float32{float32(len(s))}
+// tailRecorder keeps every text it is asked for.
+type tailRecorder struct {
+	markEmbedder
+	mu    sync.Mutex
+	texts []string
+}
+
+func (e *tailRecorder) EmbedBatch(ctx context.Context, texts []string) ([][]float32, error) {
+	e.mu.Lock()
+	e.texts = append(e.texts, texts...)
+	e.mu.Unlock()
+	return e.markEmbedder.EmbedBatch(ctx, texts)
+}
+
+// TailWords cuts around the best stored sentence group and embeds no sentence
+// for it, even when the group is longer than the cut.
+func TestRetrieve_TailWordsEmbedsNothing(t *testing.T) {
+	ctx := context.Background()
+	text := filler(8) + targetSentence + " " + filler(8) // within PassageWords
+	retrieve := func(tail int) PromptContext {
+		emb := &tailRecorder{}
+		db, err := Open(":memory:", WithEmbedder(emb), WithoutWordVectors(), WithQueryCacheSize(0))
+		if err != nil {
+			t.Fatal(err)
 		}
-		return []float32{1}, vecs, nil
-	})
-	for _, texts := range [][]string{{"a", "bb"}, {"bb", "ccc"}, {"a"}} {
-		q, vecs, err := embed(context.Background(), texts)
-		if err != nil || len(q) != 1 || len(vecs) != len(texts) {
-			t.Fatalf("%v: %v %v %v", texts, q, vecs, err)
+		defer db.Close()
+		for i := range 12 {
+			if err := db.Add(ctx, fmt.Sprintf("doc%02d", i), text); err != nil {
+				t.Fatal(err)
+			}
 		}
-		for i, s := range texts {
-			if vecs[i][0] != float32(len(s)) {
-				t.Errorf("%q has the vector of another text", s)
+		emb.mu.Lock()
+		emb.texts = nil
+		emb.mu.Unlock()
+		pc, err := db.Retrieve(ctx, "which gate code", RetrieveOptions{MaxTokens: 1300, TailWords: tail,
+			DuplicateThreshold: -1, MinRelevance: -1, RelativeFloor: -1, EmptyBelow: -1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		emb.mu.Lock()
+		defer emb.mu.Unlock()
+		if slices.Contains(emb.texts, targetSentence) {
+			t.Errorf("TailWords %d: sentences were embedded", tail)
+		}
+		return pc
+	}
+	off := retrieve(0)
+	for _, tail := range []int{30, 60} {
+		on := retrieve(tail)
+		if len(off.Citations) < 4 || len(on.Citations) <= len(off.Citations) {
+			t.Fatalf("TailWords %d: %d passages without it and %d with it", tail, len(off.Citations), len(on.Citations))
+		}
+		for _, c := range on.Citations[3:] {
+			if n := len(strings.Fields(c.Text)); n > tail || !strings.Contains(c.Text, targetSentence) {
+				t.Errorf("TailWords %d: %s cut to %d words: %q", tail, c.Source, n, c.Text)
 			}
 		}
 	}
-	if want := []string{"a", "bb", "ccc"}; !slices.Equal(asked, want) {
-		t.Errorf("embedded %v, want %v", asked, want)
+}
+
+// A sentence that was read says more than the group it is in, and sources past
+// the first trim are cut by the query's words.
+func TestTailFocus(t *testing.T) {
+	hits := hitsFor([2]string{"a#c0", ""}, [2]string{"b", ""}, [2]string{"c", ""}, [2]string{"a#c1", ""}, [2]string{"d", ""})
+	group := storedRead{ok: true, span: [2]int{10, 40}}
+	stored := []storedRead{group, {ok: true, whole: true}, group, group, {}}
+	read := map[string][2]int{"a#c0": {12, 20}, "c": {12, 20}}
+	got := tailFocus(hits, stored, read, 2)
+	if want := map[string][2]int{"a#c0": {12, 20}, "a#c1": {10, 40}}; !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if got := tailFocus(hits, stored, read, -1); len(got) != 0 {
+		t.Errorf("SentenceTrim off: %v", got)
 	}
 }

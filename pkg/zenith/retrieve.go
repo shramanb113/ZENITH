@@ -143,9 +143,10 @@ type RetrieveOptions struct {
 	// or sentence as PassageWords cuts around, and the budget is what the
 	// context without TailWords used, so it never grows. Which passages are
 	// ranked where does not change, and a context that already holds every
-	// passage is returned as it is. With SentenceTrim or SentenceRank it embeds
-	// the sentences of the longer passages once. 0, the default, is off.
-	// Experimental.
+	// passage is returned as it is. It embeds nothing more: a passage is cut
+	// around the sentence SentenceTrim or SentenceRank found in it, else around
+	// its best stored sentence group, else around the query's words. 0, the
+	// default, is off. Experimental.
 	TailWords int
 }
 
@@ -263,44 +264,76 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		return PromptContext{}, err
 	}
 	whole := make(map[string]string, len(hits))
+	uncut := make(map[string]retrieval.Hit, len(hits))
 	for _, h := range hits {
-		whole[h.ID] = h.Text
+		whole[h.ID], uncut[h.ID] = h.Text, h
 	}
 	// SentenceRank orders what the search ranked, not the passages added after.
 	ro.SentenceRank = min(ro.SentenceRank, ranked)
-	hits, short, err := db.sentenceStep(ctx, query, hits, stored, ro)
+	hits, focus, err := db.sentenceStep(ctx, query, hits, stored, ro)
 	if err != nil {
 		return PromptContext{}, err
 	}
-	for _, hs := range [][]retrieval.Hit{hits, short} {
-		quoteExactly(hs, whole)
-		for i := range hs {
-			hs[i].Text = plainNewlines(hs[i].Text)
+	quote := func(hits []retrieval.Hit) {
+		quoteExactly(hits, whole)
+		for i := range hits {
+			hits[i].Text = plainNewlines(hits[i].Text)
 		}
 	}
+	quote(hits)
 	hits = retrieval.CapPerSource(hits, ro.MaxPerSource)
 	hits = retrieval.DropNearDuplicates(hits, ro.DuplicateThreshold, nil)
 	hits = retrieval.Diversify(hits, len(hits), ro.Diversity, nil)
 	budget := retrieval.Budget{MaxTokens: ro.MaxTokens, Count: ro.CountTokens, MaxPassages: ro.MaxPassages}
 	pc = retrieval.Assemble(hits, budget)
-	if short == nil || !pc.Truncated || len(pc.Citations) == 0 {
+	tail := ro.TailWords > 0 && (ro.PassageWords < 0 || ro.TailWords < ro.PassageWords)
+	if !tail || !pc.Truncated || len(pc.Citations) == 0 || len(hits) <= tailHead {
 		return pc, nil
 	}
+	short := slices.Clone(hits)
+	for i := tailHead; i < len(short); i++ {
+		// From the stored passage, whose position attributes quote narrows.
+		short[i] = cutAround(uncut[short[i].ID], focus, query, ro.TailWords)
+	}
+	quote(short[tailHead:])
 	budget.MaxTokens = pc.Tokens
-	return retrieval.Assemble(shortenTail(hits, short, tailHead), budget), nil
+	return retrieval.Assemble(short, budget), nil
 }
 
-// shortenTail returns hits with the text of every one after the first head
-// taken from short, which holds the same passages cut shorter, in any order.
-func shortenTail(hits, short []retrieval.Hit, head int) []retrieval.Hit {
-	text := make(map[string]string, len(short))
-	for _, h := range short {
-		text[h.ID] = h.Text
+// cutAround cuts the stored passage h to words words around its words
+// focus[h.ID], or around the query's words when it has none. Of a focus longer
+// than the cut, the part with the query's words is kept.
+func cutAround(h retrieval.Hit, focus map[string][2]int, query string, words int) retrieval.Hit {
+	fields := strings.Fields(h.Text)
+	at, ok := focus[h.ID]
+	switch {
+	case !ok || len(fields) <= words:
+		h.Text = retrieval.BestPassage(h.Text, query, words)
+	case at[1]-at[0] > words:
+		h.Text = retrieval.BestPassage(strings.Join(fields[at[0]:at[1]], " "), query, words)
+	default:
+		h.Text = retrieval.WindowAround(fields, at, words)
 	}
-	out := slices.Clone(hits)
-	for i := head; i < len(out); i++ {
-		if s, ok := text[out[i].ID]; ok {
-			out[i].Text = s
+	return h
+}
+
+// tailFocus is the range of words that answers the query best in each passage
+// of the first trim sources, by id, as far as it is known without the model:
+// the sentence read found, else the best stored group. hits hold whole texts.
+func tailFocus(hits []retrieval.Hit, stored []storedRead, read map[string][2]int, trim int) map[string][2]int {
+	out := map[string][2]int{}
+	sources := map[string]bool{}
+	for i, h := range hits {
+		if !sources[h.Source] {
+			if len(sources) >= trim {
+				continue
+			}
+			sources[h.Source] = true
+		}
+		if at, ok := read[h.ID]; ok {
+			out[h.ID] = at
+		} else if i < len(stored) && stored[i].ok && !stored[i].whole {
+			out[h.ID] = stored[i].span
 		}
 	}
 	return out
@@ -518,23 +551,18 @@ func (db *DB) storedReads(ctx context.Context, query string, hits []retrieval.Hi
 }
 
 // sentenceStep cuts every hit to ro.PassageWords and, with a model, applies
-// sentenceStep cuts every hit to ro.PassageWords and, with a model, applies
 // SentenceTrim and SentenceRank, from the stored vectors where they suffice.
-// With ro.TailWords short of PassageWords it also returns the hits cut to that
-// (else nil). It runs without db.mu, holding only db.embedding so that Close
-// cannot take the model away meanwhile; Close cancels its calls to a remote
-// model (see useRemote).
-func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.Hit, stored []storedRead, ro RetrieveOptions) (_, short []retrieval.Hit, err error) {
-	tail := ro.TailWords > 0 && (ro.PassageWords < 0 || ro.TailWords < ro.PassageWords)
-	if tail {
-		short = slices.Clone(hits)
-	}
+// With ro.TailWords it also returns the words a shorter cut of each passage
+// goes around (see tailFocus). It runs without db.mu, holding only db.embedding
+// so that Close cannot take the model away meanwhile; Close cancels its calls
+// to a remote model (see useRemote).
+func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.Hit, stored []storedRead, ro RetrieveOptions) (_ []retrieval.Hit, focus map[string][2]int, err error) {
 	rank := ro.SentenceRank
 	if db.reranker != nil {
 		rank = -1 // the reranker's order stands
 	}
 	if !db.semantic || (rank <= 0 && ro.SentenceTrim <= 0) {
-		return cutByWords(hits, query, ro.PassageWords), cutByWords(short, query, ro.TailWords), nil
+		return cutByWords(hits, query, ro.PassageWords), nil, nil
 	}
 	if db.remote {
 		caller := ctx
@@ -557,43 +585,12 @@ func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.H
 		vecs, err := db.engine.EmbedScratch(ctx, texts)
 		return q, vecs, err
 	}
-	if tail {
-		embed = rememberVectors(embed)
-	}
-	if hits, err = applySentences(ctx, query, hits, ro.PassageWords, ro.SentenceTrim, rank, ro.MaxSentences, db.window, stored, embed); err != nil || !tail {
+	uncut := slices.Clone(hits)
+	hits, read, err := applySentences(ctx, query, hits, ro.PassageWords, ro.SentenceTrim, rank, ro.MaxSentences, db.window, stored, embed)
+	if err != nil || ro.TailWords <= 0 {
 		return hits, nil, err
 	}
-	short, err = applySentences(ctx, query, short, ro.TailWords, ro.SentenceTrim, rank, ro.MaxSentences, db.window, stored, embed)
-	return hits, short, err
-}
-
-// rememberVectors embeds each text once over the calls made to it.
-func rememberVectors(embed sentenceEmbedder) sentenceEmbedder {
-	var query []float32
-	known := map[string][]float32{}
-	return func(ctx context.Context, texts []string) ([]float32, [][]float32, error) {
-		var missing []string
-		for _, t := range texts {
-			if _, ok := known[t]; !ok {
-				missing = append(missing, t)
-			}
-		}
-		if query == nil || len(missing) > 0 {
-			q, vecs, err := embed(ctx, missing)
-			if err != nil || len(vecs) != len(missing) {
-				return nil, nil, errors.Join(err, errors.New("zenith: sentence embedding failed"))
-			}
-			query = q
-			for i, t := range missing {
-				known[t] = vecs[i]
-			}
-		}
-		out := make([][]float32, len(texts))
-		for i, t := range texts {
-			out[i] = known[t]
-		}
-		return query, out, nil
-	}
+	return hits, tailFocus(uncut, stored, read, ro.SentenceTrim), nil
 }
 
 // cutByWords cuts every hit around the query's words.
@@ -632,7 +629,10 @@ type sentenceEmbedder func(ctx context.Context, texts []string) ([]float32, [][]
 // Every hit not cut by sentence is cut around the query's words. If the
 // embedding fails or returns a bad vector, nothing is reordered or cut by
 // sentence; if ctx is done, its error is returned.
-func applySentences(ctx context.Context, query string, hits []retrieval.Hit, words, trim, rank, maxSentences int, window embedding.TokenCounter, stored []storedRead, embed sentenceEmbedder) ([]retrieval.Hit, error) {
+//
+// The second result is the best sentence, as a range of words, of each hit whose
+// sentences were embedded, by id.
+func applySentences(ctx context.Context, query string, hits []retrieval.Hit, words, trim, rank, maxSentences int, window embedding.TokenCounter, stored []storedRead, embed sentenceEmbedder) ([]retrieval.Hit, map[string][2]int, error) {
 	type read struct {
 		fields  []string
 		spans   [][2]int
@@ -806,24 +806,26 @@ func applySentences(ctx context.Context, query string, hits []retrieval.Hit, wor
 		q, vecs, err = embed(ctx, texts)
 	}
 	if cerr := ctx.Err(); cerr != nil {
-		return nil, cerr
+		return nil, nil, cerr
 	}
 	if err != nil || len(vecs) != len(texts) {
-		return cutByWords(hits, query, words), nil
+		return cutByWords(hits, query, words), nil, nil
 	}
-	for _, r := range reads {
+	best := map[string][2]int{}
+	for i, r := range reads {
 		if r == nil || r.from < 0 {
 			continue
 		}
 		for k := range r.spans {
 			c := cosine(q, vecs[r.from+k])
 			if math.IsInf(c, -1) || math.IsNaN(c) {
-				return cutByWords(hits, query, words), nil
+				return cutByWords(hits, query, words), nil, nil
 			}
 			if c > r.bestCos {
 				r.best, r.bestCos = k, c
 			}
 		}
+		best[hits[i].ID] = r.spans[r.best]
 	}
 
 	for i, r := range reads {
@@ -874,7 +876,7 @@ func applySentences(ctx context.Context, query string, hits []retrieval.Hit, wor
 		}
 		copy(hits, lead)
 	}
-	return hits, nil
+	return hits, best, nil
 }
 
 // cosine is the cosine of a and b; NaN-free: an empty or zero vector gives -Inf.

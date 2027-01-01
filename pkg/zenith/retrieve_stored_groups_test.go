@@ -84,7 +84,7 @@ func TestApplySentences_StoredGroups(t *testing.T) {
 		{ok: true, cos: 0.9, span: [2]int{at, at + 8}},
 	}
 	e := &targetEmbedder{}
-	got, err := applySentences(ctx, "q", mk(), 20, 2, -1, 64, nil, stored, e.embed)
+	got, _, err := applySentences(ctx, "q", mk(), 20, 2, -1, 64, nil, stored, e.embed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestApplySentences_StoredGroups(t *testing.T) {
 	// A source with a passage that has nothing stored is read by sentence.
 	stored[0] = storedRead{}
 	e.calls = nil
-	got, err = applySentences(ctx, "q", mk(), 20, 2, -1, 64, nil, stored, e.embed)
+	got, _, err = applySentences(ctx, "q", mk(), 20, 2, -1, 64, nil, stored, e.embed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestApplySentences_LoneHitCutFromStoredGroup(t *testing.T) {
 		{"SentenceRank on", 20, 3, 1},
 	} {
 		e := &targetEmbedder{}
-		got, err := applySentences(ctx, "q", hitsFor([2]string{"a", long}), c.words, 2, c.rank, 64, nil, stored, e.embed)
+		got, _, err := applySentences(ctx, "q", hitsFor([2]string{"a", long}), c.words, 2, c.rank, 64, nil, stored, e.embed)
 		if err != nil {
 			t.Fatal(err)
 		}
