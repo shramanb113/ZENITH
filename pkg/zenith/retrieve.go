@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/core/retrieval"
+	"github.com/shramanb113/ZENITH/internal/ingest/chunk"
 )
 
 // PromptContext is retrieved material ready to put in an LLM prompt: numbered
@@ -107,6 +109,8 @@ type RetrieveOptions struct {
 	// in PassageWords and SentenceRank is off.
 	// With MaxPerSource 1 the first N sources are read through up to three of
 	// their matched passages, so that the one with the best sentence is kept.
+	// A code file keeps the passage the search ranked: on code the choice by
+	// sentence found no more, and on one question set less.
 	SentenceTrim int
 	// SentenceRank reorders the first N candidates (after the floor) by their
 	// best sentence's similarity to the query instead of by the search's rank,
@@ -403,7 +407,7 @@ func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions
 				if rel[r.ID] < floor {
 					continue
 				}
-				if h, ok := db.hit(r.ID, r.Score, rel[r.ID]); ok {
+				if h, ok := db.hit(r.ID, r.Score, rel[r.ID]); ok && !codeSource(h) {
 					hits = append(hits, h)
 				}
 			}
@@ -436,6 +440,16 @@ func siblings(raw []index.SearchResponse, sources, perSource int) []index.Search
 		}
 	}
 	return out
+}
+
+// codeSource reports whether h is a passage of a code file, named by its source
+// or, when that name has no extension, by its "source" attribute.
+func codeSource(h retrieval.Hit) bool {
+	name := h.Source
+	if path.Ext(strings.ReplaceAll(name, `\`, "/")) == "" {
+		name, _ = h.Attrs["source"].(string)
+	}
+	return chunk.LangOf(name) == chunk.Code
 }
 
 // hit is the stored passage id as a candidate. Caller holds db.mu.

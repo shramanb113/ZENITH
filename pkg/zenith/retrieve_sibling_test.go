@@ -81,3 +81,36 @@ func TestRetrieve_SiblingPassageWithTheBestSentenceIsKept(t *testing.T) {
 		t.Errorf("citations %+v, want only s#c1:\n%s", pc.Citations, pc.Text)
 	}
 }
+
+// A code file gets no extra passages: Retrieve keeps the one the search ranked.
+func TestRetrieve_CodeFileKeepsThePassageTheSearchRanked(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(":memory:", WithEmbedder(dilutedEmbedder{}), WithoutWordVectors())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for id, text := range map[string]string{
+		"s.go#c0": "The VAGUE note on which gate code applies. " + filler(30),
+		"s.go#c1": filler(30) + targetSentence + " " + filler(30),
+	} {
+		if err := db.AddWithAttrs(ctx, id, text, Attrs{"source": "s.go"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The search alone prefers the other passage.
+	res, err := db.Search(ctx, "which gate code", GroupFiles())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 1 || res[0].ID != "s.go#c0" {
+		t.Fatalf("search returned %+v, want the source once, as s#c0", res)
+	}
+	pc, err := db.Retrieve(ctx, "which gate code", RetrieveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pc.Citations) != 1 || pc.Citations[0].ID != "s.go#c0" {
+		t.Errorf("citations %+v, want only s#c1:\n%s", pc.Citations, pc.Text)
+	}
+}
