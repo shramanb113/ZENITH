@@ -33,6 +33,7 @@ const (
 	defaultSentenceTrim  = 10
 	defaultMaxSentences  = 256 // the smallest of 64, 128, 256 that kept 7 of 9 on both long-fact sets
 	tailHead             = 3   // passages TailWords leaves whole
+	siblingsRead         = 3   // passages of one source the sentence step chooses among
 )
 
 // RetrieveOptions tunes Retrieve. The zero value is usable.
@@ -104,6 +105,8 @@ type RetrieveOptions struct {
 	// group, so that a call embeds few sentences. The only candidate of its
 	// source is cut around that group without reading it, when the group fits
 	// in PassageWords and SentenceRank is off.
+	// With MaxPerSource 1 the first N sources are read through up to three of
+	// their matched passages, so that the one with the best sentence is kept.
 	SentenceTrim int
 	// SentenceRank reorders the first N candidates (after the floor) by their
 	// best sentence's similarity to the query instead of by the search's rank,
@@ -251,7 +254,7 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	// The built-in model is asked from several steps below; one run serves all.
 	ctx = embedding.WithQueryMemo(ctx)
 
-	hits, stored, err := db.candidateHits(ctx, query, so, ro)
+	hits, stored, ranked, err := db.candidateHits(ctx, query, so, ro)
 	if err != nil {
 		return PromptContext{}, err
 	}
@@ -259,6 +262,8 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	for _, h := range hits {
 		whole[h.ID] = h.Text
 	}
+	// SentenceRank orders what the search ranked, not the passages added after.
+	ro.SentenceRank = min(ro.SentenceRank, ranked)
 	hits, short, err := db.sentenceStep(ctx, query, hits, stored, ro)
 	if err != nil {
 		return PromptContext{}, err
@@ -317,18 +322,23 @@ func (db *DB) Count() (n int) {
 // with their whole texts copied out, so that nothing after it holds db.mu. The
 // second result, parallel to them, is what their stored vectors say about the
 // query; it is nil when the sentence step has no use for it.
-func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions, ro RetrieveOptions) ([]retrieval.Hit, []storedRead, error) {
+//
+// The first ranked hits are the search's candidates. With one passage per
+// source wanted the search ranks a source once, as one passage, so others of
+// it that matched are added after them for the sentence step to choose from
+// (see siblings); CapPerSource keeps one of them.
+func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions, ro RetrieveOptions) (_ []retrieval.Hit, _ []storedRead, ranked int, _ error) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	if db.closed.Load() {
-		return nil, nil, db.errClosed()
+		return nil, nil, 0, db.errClosed()
 	}
 
 	weights := so.rankingWeights(query)
 	weights.SentenceGroups = !db.opts.noSentenceVectors
 	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), weights)
 	if err != nil {
-		return nil, nil, prefixed(err)
+		return nil, nil, 0, prefixed(err)
 	}
 	raw = db.rerank(ctx, query, so.weights, raw)
 	if so.byDocument {
@@ -346,7 +356,7 @@ func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions
 			ids[i] = r.ID
 		}
 		if rel, err = db.passageRelevance(ctx, query, so.indexFilter(), ids); err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 	}
 
@@ -366,30 +376,88 @@ func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions
 	}
 
 	hits := make([]retrieval.Hit, 0, len(raw))
+	var kept []index.SearchResponse
 	for _, r := range raw {
 		if rel != nil && rel[r.ID] < floor {
 			continue
 		}
-		text, ok := db.engine.GetText(r.ID)
-		if !ok {
-			continue
+		if h, ok := db.hit(r.ID, r.Score, rel[r.ID]); ok {
+			hits = append(hits, h)
+			kept = append(kept, r)
 		}
-		parent, _ := parseChunkID(r.ID)
-		attrs := db.engine.GetAttrs(r.ID)
-		if ref, ok := fileChunk(r.ID, attrs); ok {
-			parent = ref.Doc
-		}
-		hits = append(hits, retrieval.Hit{
-			ID:     r.ID,
-			Text:   text,
-			Source: parent,
-			Score:  r.Score,
-			Attrs:  index.AttrsToAny(attrs),
-
-			Relevance: rel[r.ID],
-		})
 	}
-	return hits, db.storedReads(ctx, query, hits, ro), nil
+	ranked = len(hits)
+
+	// Only stored sentence vectors keep the extra reading small, so without
+	// them nothing is added.
+	if ro.MaxPerSource == 1 && ro.SentenceTrim > 0 && ro.PassageWords > 0 && db.wantsGroups() {
+		if extra := siblings(kept, ro.SentenceTrim, siblingsRead); len(extra) > 0 {
+			ids := make([]string, len(extra))
+			for i, r := range extra {
+				ids[i] = r.ID
+			}
+			if rel, err = db.passageRelevance(ctx, query, so.indexFilter(), ids); err != nil {
+				return nil, nil, 0, err
+			}
+			for _, r := range extra {
+				if rel[r.ID] < floor {
+					continue
+				}
+				if h, ok := db.hit(r.ID, r.Score, rel[r.ID]); ok {
+					hits = append(hits, h)
+				}
+			}
+		}
+	}
+
+	stored := db.storedReads(ctx, query, hits, ro)
+	// An added passage with nothing stored would have its whole source read
+	// sentence by sentence.
+	n := ranked
+	for i := ranked; i < len(hits); i++ {
+		if i < len(stored) && stored[i].ok {
+			hits[n], stored[n] = hits[i], stored[i]
+			n++
+		}
+	}
+	if stored != nil {
+		stored = stored[:n]
+	}
+	return hits[:n], stored, ranked, nil
+}
+
+// siblings lists, for each of the first sources candidates, the passages of its
+// source that the search ranked after it, up to perSource with the candidate.
+func siblings(raw []index.SearchResponse, sources, perSource int) []index.SearchResponse {
+	var out []index.SearchResponse
+	for _, r := range raw[:min(len(raw), sources)] {
+		for _, id := range r.Rest[:min(len(r.Rest), perSource-1)] {
+			out = append(out, index.SearchResponse{ID: id, Score: r.Score})
+		}
+	}
+	return out
+}
+
+// hit is the stored passage id as a candidate. Caller holds db.mu.
+func (db *DB) hit(id string, score, relevance float64) (retrieval.Hit, bool) {
+	text, ok := db.engine.GetText(id)
+	if !ok {
+		return retrieval.Hit{}, false
+	}
+	parent, _ := parseChunkID(id)
+	attrs := db.engine.GetAttrs(id)
+	if ref, ok := fileChunk(id, attrs); ok {
+		parent = ref.Doc
+	}
+	return retrieval.Hit{
+		ID:     id,
+		Text:   text,
+		Source: parent,
+		Score:  score,
+		Attrs:  index.AttrsToAny(attrs),
+
+		Relevance: relevance,
+	}, true
 }
 
 // storedRead is what the stored vectors of a candidate say about the query, in
