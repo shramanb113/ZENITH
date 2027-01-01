@@ -117,6 +117,13 @@ type RetrieveOptions struct {
 	// reordered or cut by sentence. 0 means the default, 256. Without an
 	// embedding model SentenceTrim and SentenceRank have no effect.
 	MaxSentences int
+	// FileTerms, when positive, is the weight of a third ranked list over the
+	// files AddFile stored: each file is scored by the rare query words found
+	// anywhere in it or in its path, and that list is fused with the keyword and
+	// vector ones (the keyword list weighs 1). It needs MaxPerSource 1, the
+	// default, and does nothing otherwise, or with WithMinMaxFusion, or when
+	// WithIdentBoost matched something. 0, the default, is off. Experimental.
+	FileTerms float64
 }
 
 // Retrieve searches like Search, then turns the hits into prompt material:
@@ -164,6 +171,9 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	}
 	if ro.MinRelevance != ro.MinRelevance {
 		return PromptContext{}, fmt.Errorf("%w: MinRelevance must be a number", ErrInvalidOption)
+	}
+	if !(ro.FileTerms >= 0 && ro.FileTerms <= math.MaxFloat64) {
+		return PromptContext{}, fmt.Errorf("%w: FileTerms must be 0 or more, got %v", ErrInvalidOption, ro.FileTerms)
 	}
 	if ro.Diversity == 0 {
 		ro.Diversity = 0.5
@@ -213,6 +223,9 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	// so a long one does not use up the candidates (measured: design/EVAL.md).
 	if ro.MaxPerSource == 1 {
 		so.byDocument, so.groupFiles = true, true
+		if ro.FileTerms > 0 {
+			so.weights.FileList, so.weights.FilePath = ro.FileTerms, filePath
+		}
 	}
 
 	ctx, err = db.remoteVectors(ctx, query, true)

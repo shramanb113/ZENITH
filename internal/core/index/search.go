@@ -155,6 +155,15 @@ type Weights struct {
 	// sentence-group vector (groups.go). Not a weight, but like them it
 	// changes one call's ranking, and it is part of the cache key.
 	SentenceGroups bool
+	// FileList is the RRF weight of a third ranked list over files: each is
+	// scored by the rare query words found anywhere in it or in its path
+	// (filelist.go). It needs Group, and FilePath to say which groups are
+	// files; it is not applied under min-max fusion, or when the identifier
+	// list has documents. Experimental; zero is off.
+	FileList float64
+	// FilePath returns the path of the file a passage was cut from. Like Group
+	// it is called with the engine lock held.
+	FilePath func(id string, attrs Attrs) (string, bool)
 }
 
 // ErrInvalidWeights is returned for a Weights override holding a NaN,
@@ -168,7 +177,7 @@ func (w Weights) Validate() error {
 	for _, f := range [...]struct {
 		name string
 		v    float64
-	}{{"vector", w.Vector}, {"phonetic", w.Phonetic}, {"rrf_k", w.RRF}, {"ident", w.Ident}} {
+	}{{"vector", w.Vector}, {"phonetic", w.Phonetic}, {"rrf_k", w.RRF}, {"ident", w.Ident}, {"file_list", w.FileList}} {
 		if math.IsNaN(f.v) || math.IsInf(f.v, 0) || f.v < 0 {
 			return fmt.Errorf("%w: %s = %v", ErrInvalidWeights, f.name, f.v)
 		}
@@ -285,6 +294,9 @@ func (e *Engine) SearchFilteredWeighted(ctx context.Context, query string, f *Fi
 	bucket := bucketKey(e.config.QueryCacheNamespace, gen, specJSON, w, e.processEpoch)
 	if sig := e.phraseSignature(query); sig != "" {
 		bucket = phraseBucket(bucket, sig)
+	}
+	if w.FileList > 0 {
+		bucket = fileListBucket(bucket, w.FileList, e.analyzedTerms(query))
 	}
 	if identWeight(w) > 0 {
 		if sig := e.identSignature(query); sig != "" {
@@ -465,7 +477,7 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 
 	ident := e.identMatches(query, keywordScores, bm25Results, identWeight(w))
 	scorer := e.scorerFor(w)
-	ranks, err := e.rankAndFuse(ctx, keywordScores, bm25Results, vectorScores, scorer, ident, w)
+	ranks, err := e.rankAndFuse(ctx, query, keywordScores, bm25Results, vectorScores, scorer, ident, w)
 	if err != nil {
 		return cacheResult{}, err
 	}
@@ -501,7 +513,7 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 			expandedKeywords[id] += score
 		}
 
-		ranks, err = e.rankAndFuse(ctx, expandedKeywords, bm25Results, vectorScores, scorer, ident, w)
+		ranks, err = e.rankAndFuse(ctx, query, expandedKeywords, bm25Results, vectorScores, scorer, ident, w)
 		if err != nil {
 			return cacheResult{}, err
 		}
@@ -803,6 +815,7 @@ func (e *Engine) neuralExpand(expandedTokens []string) map[uint64]float64 {
 
 func (e *Engine) rankAndFuse(
 	ctx context.Context,
+	query string,
 	kwScores map[uint64]float64,
 	bm25Results []ranking.BM25Result,
 	vScores map[uint64]float64,
@@ -820,6 +833,9 @@ func (e *Engine) rankAndFuse(
 	if w.Group != nil {
 		name = memoNames(name)
 		kwRank, vScores, bm25ByID, ident, members = e.groupScores(w, scorer, kwRank, bm25ByID, vScores, ident, name)
+		if w.FileList > 0 && w.FilePath != nil && len(ident.docs) == 0 {
+			ident = e.fileList(query, w, kwRank, vScores, members, name)
+		}
 	}
 	kwIDs := make([]uint64, 0, len(kwRank))
 	for id := range kwRank {

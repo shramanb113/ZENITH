@@ -38,6 +38,7 @@ type Knobs struct {
 	SentenceTrim      int     // RetrieveOptions.SentenceTrim; 0 = as shipped, negative = off
 	SentenceRank      int     // RetrieveOptions.SentenceRank; 0 = as shipped, negative = off
 	MaxSentences      int     // RetrieveOptions.MaxSentences; 0 = as shipped
+	FileTerms         float64 // RetrieveOptions.FileTerms; 0 = off
 }
 
 // BindKnobs adds one flag per knob to fs, filling k when fs is parsed.
@@ -81,6 +82,7 @@ func BindKnobs(fs *flag.FlagSet, k *Knobs) {
 	fs.IntVar(&k.PassageWords, "passage-words", 0, "words Retrieve keeps of a passage (0 = as shipped, negative = all)")
 	fs.IntVar(&k.MaxTokens, "max-tokens", 0, "Retrieve's token budget (0 = 2000)")
 	fs.IntVar(&k.Candidates, "candidates", 0, "search hits Retrieve considers (0 = as shipped)")
+	fs.Float64Var(&k.FileTerms, "file-terms", 0, "weight of Retrieve's list of files holding the query's rare words (0 = off)")
 }
 
 // minMaxAlpha reads the alpha of -fusion minmax:A.
@@ -137,6 +139,7 @@ func (k Knobs) check(configs []config) error {
 		{"-sentence-trim", k.SentenceTrim != 0},
 		{"-sentence-rank", k.SentenceRank != 0},
 		{"-max-sentences", k.MaxSentences != 0},
+		{"-file-terms", k.FileTerms != 0},
 	} {
 		if u.set && !slices.ContainsFunc(configs, func(c config) bool { return c.retrieve }) {
 			return fmt.Errorf("%s needs the retrieve or longfact config", u.flag)
@@ -199,6 +202,7 @@ func (k Knobs) record(c zenith.ChunkOptions) map[string]string {
 	add("sentence-trim", k.SentenceTrim != 0, k.SentenceTrim)
 	add("sentence-rank", k.SentenceRank != 0, k.SentenceRank)
 	add("max-sentences", k.MaxSentences != 0, k.MaxSentences)
+	add("file-terms", k.FileTerms != 0, k.FileTerms)
 	add("chunk-tokens", c.MaxTokens != 0, c.MaxTokens)
 	add("window", c.Window != 0, c.Window)
 	add("whole", c.Disabled, true)
@@ -234,5 +238,6 @@ func (k Knobs) retrieveOptions() zenith.RetrieveOptions {
 	return zenith.RetrieveOptions{MaxTokens: maxTokens, MinRelevance: k.MinRelevance, MaxPerSource: k.MaxPerSource,
 		Diversity: k.Diversity, DuplicateThreshold: k.DupThreshold, PassageWords: k.PassageWords, Candidates: k.Candidates,
 		RelativeFloor: k.RelativeFloor, EmptyBelow: k.EmptyBelow, FloorFrom: k.FloorFrom, SentenceTrim: k.SentenceTrim,
-		SentenceRank: k.SentenceRank, MaxSentences: k.MaxSentences}
+		SentenceRank: k.SentenceRank, MaxSentences: k.MaxSentences,
+		FileTerms: k.FileTerms}
 }

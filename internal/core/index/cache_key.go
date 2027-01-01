@@ -97,6 +97,21 @@ func identBucket(bucket, sig string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// fileListBucket narrows a bucket to searches with the same file list: its
+// weight and the query's terms, for the same reason as phraseBucket.
+func fileListBucket(bucket string, weight float64, terms []string) string {
+	h := sha256.New()
+	writeField(h, []byte(bucket))
+	writeField(h, []byte("filelist"))
+	var w [8]byte
+	binary.BigEndian.PutUint64(w[:], math.Float64bits(weight))
+	h.Write(w[:])
+	for _, t := range terms {
+		writeField(h, []byte(t))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // fullCacheKey extends a bucket with the query text, producing the actual
 // cache/singleflight key used for the exact-match path.
 func fullCacheKey(bucket, query string) string {
