@@ -150,15 +150,9 @@ func dumpBM25Detail(t *testing.T, tag string, e *Engine, query, targetName strin
 		return
 	}
 	e.mu.RLock()
-	rawTokens, _, bm25Results, _ := e.lexicalPhase(context.Background(), query, nil, e.config.PhoneticWeight)
+	rawTokens, _, bm25ByID, _ := e.lexicalPhase(context.Background(), query, nil, e.config.PhoneticWeight)
 	e.mu.RUnlock()
-	var full float64
-	for _, r := range bm25Results {
-		if r.DocID == targetID {
-			full = r.Score
-			break
-		}
-	}
+	full := bm25ByID[targetID]
 	t.Logf("--- %s: BM25 detail for %q against %q: tokens=%v combined=%.17g ---", tag, targetName, query, rawTokens, full)
 	for _, term := range rawTokens {
 		var sc float64
