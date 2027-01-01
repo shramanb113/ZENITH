@@ -144,14 +144,14 @@ With --facets and no query, it counts over every document in the index.`,
 			return err
 		}
 
-		dbOpts := []zenith.Option{zenith.WithReadOnly()}
+		var dbOpts []zenith.Option
 		if searchFlags.rerank {
 			dbOpts = append(dbOpts, zenith.WithReranker(true), zenith.WithModelsDir(modelsDir()))
 			if searchFlags.rerankModel != "" {
 				dbOpts = append(dbOpts, zenith.WithRerankerModel(searchFlags.rerankModel))
 			}
 		}
-		db, alog, teardown, err := buildDB(dbOpts...)
+		db, alog, teardown, err := buildReadDB(dbOpts...)
 		if err != nil {
 			return err
 		}

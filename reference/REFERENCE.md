@@ -590,7 +590,7 @@ Every document in a `txn` is written to the index's write-ahead log as one recor
 
 ### `zenith storage`: old journals only
 
-Versions before 0.2 kept documents in a Pebble journal. Opening an index with `--storage-dir` pointing at one imports it once into the current format and renames the directory to `<dir>.imported`. `zenith storage inspect` and `zenith storage prune` only make sense for that old journal; for the current index use `zenith status`, `zenith ls` and `zenith prune`.
+Development builds before 0.2 kept recent documents in a Pebble journal (no release did). Opening an index with `--storage-dir` pointing at one, `search` included, imports it once into the current format and renames the directory to `<dir>.imported`. `zenith storage inspect` and `zenith storage prune` only make sense for that old journal; for the current index use `zenith status`, `zenith ls` and `zenith prune`.
 
 ---
 
@@ -650,8 +650,7 @@ Every document mutation (`index`, `watch`, `serve`, `txn add/remove`) is written
 | Write-ahead log | Active | Single durability path for the CLI, both servers and the library |
 | Atomic multi-document transactions | Active | `AddTransaction`/`RemoveBatch`, one fsync, all-or-nothing; exposed via `zenith txn add/remove` |
 | Persistent embedding cache | Active | Content-addressed (hash of model + text), survives restarts — see "Storage Engine" |
-| Journal vector carry (format v2) | Active | Replay never re-embeds a document whose vector it already journaled |
-| `zenith storage inspect`/`prune` | Active | Direct journal inspection and on-demand pruning — see "CLI Reference" |
+| `zenith storage inspect`/`prune` | Active | Look at, or import, a journal left by an old development build |
 | BK-tree fuzzy matching | Active | O(log n) Levenshtein |
 | BM25 + TF-IDF scoring | Active | |
 | Edge n-gram prefix search | Active | |

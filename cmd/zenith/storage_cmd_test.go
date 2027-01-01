@@ -1,11 +1,10 @@
 package main
 
 import (
-	"context"
 	"os"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/store/storage"
+	"github.com/shramanb113/ZENITH/internal/store/legacyimport/legacytest"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -17,16 +16,7 @@ func dbText(db *zenith.DB, id string) (string, bool) {
 
 func writeLegacyJournal(t *testing.T, id, text string) {
 	t.Helper()
-	eng, err := storage.Open(storage.EngineConfig{Dir: effectiveStorageDir()})
-	if err != nil {
-		t.Fatalf("storage.Open: %v", err)
-	}
-	if err := eng.Put(context.Background(), []byte(id), []byte(text)); err != nil {
-		t.Fatalf("Put: %v", err)
-	}
-	if err := eng.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
+	legacytest.Write(t, effectiveStorageDir(), legacytest.Put(id, []byte(text)))
 }
 
 func TestStorageInspectCmd_FindsJournaledDoc(t *testing.T) {
@@ -52,6 +42,34 @@ func TestStorageInspectCmd_MissingDocReturnsFalse(t *testing.T) {
 	}
 	if found {
 		t.Error("expected a miss for an id that was never journaled")
+	}
+}
+
+// Looking for a journal that is not there must not make one.
+func TestStorageInspectCmd_CreatesNothing(t *testing.T) {
+	withTestCLIFlags(t)
+	found, err := runStorageInspect(nil, []string{"x"})
+	if err != nil || found {
+		t.Fatalf("found=%v, err=%v", found, err)
+	}
+	if _, err := os.Stat(effectiveStorageDir()); !os.IsNotExist(err) {
+		t.Error("inspect created the journal directory")
+	}
+}
+
+// `zenith search` opens read-only, which cannot import. It must import first
+// rather than fail.
+func TestBuildReadDB_ImportsAPendingJournal(t *testing.T) {
+	withTestCLIFlags(t)
+	writeLegacyJournal(t, "old", "legacy document text")
+
+	db, _, teardown, err := buildReadDB()
+	if err != nil {
+		t.Fatalf("buildReadDB: %v", err)
+	}
+	defer teardown()
+	if text, ok := dbText(db, "old"); !ok || text != "legacy document text" {
+		t.Fatalf("old = %q, %v", text, ok)
 	}
 }
 

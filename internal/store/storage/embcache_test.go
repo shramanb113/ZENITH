@@ -35,3 +35,36 @@ func TestEmbeddingCache_PersistsAcrossReopen(t *testing.T) {
 		t.Fatal("unknown key reported a hit")
 	}
 }
+
+func TestEmbeddingCache_Overwrite(t *testing.T) {
+	c, err := OpenEmbeddingCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, vec := range [][]float32{{1, 2, 3}, {9, 9}} {
+		if err := c.PutEmbedding([]byte("k"), vec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, ok := c.GetEmbedding([]byte("k")); !ok || len(got) != 2 || got[0] != 9 {
+		t.Errorf("got %v, ok=%v, want [9 9], true", got, ok)
+	}
+}
+
+// A closed cache misses and refuses writes; it does not panic.
+func TestEmbeddingCache_AfterClose(t *testing.T) {
+	c, err := OpenEmbeddingCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.GetEmbedding([]byte("k")); ok {
+		t.Error("hit after Close")
+	}
+	if err := c.PutEmbedding([]byte("k"), []float32{1}); err == nil {
+		t.Error("write accepted after Close")
+	}
+}

@@ -1,0 +1,30 @@
+[
+  {
+    "key": "/docs/report.pdf||p3||c1||text||1.00,2.00,3.00,4.00",
+    "value": "AXF1YXJ0ZXJseSByZXZlbnVlIGdyZXc="
+  },
+  {
+    "key": "gone",
+    "value": "Ag=="
+  },
+  {
+    "key": "long",
+    "value": "AVRoZSBzY2hlZHVsZXIgcGxhY2VzIHBvZHMgb24gbm9kZXMuIEl0IHJlYWRzIHJlc291cmNlIHJlcXVlc3RzIGZpcnN0LiBUaGUgc2NoZWR1bGVyIHBsYWNlcyBwb2RzIG9uIG5vZGVzLiBJdCByZWFkcyByZXNvdXJjZSByZXF1ZXN0cyBmaXJzdC4gVGhlIHNjaGVkdWxlciBwbGFjZXMgcG9kcyBvbiBub2Rlcy4gSXQgcmVhZHMgcmVzb3VyY2UgcmVxdWVzdHMgZmlyc3QuIFRoZSBzY2hlZHVsZXIgcGxhY2VzIHBvZHMgb24gbm9kZXMuIEl0IHJlYWRzIHJlc291cmNlIHJlcXVlc3RzIGZpcnN0LiBUaGUgc2NoZWR1bGVyIHBsYWNlcyBwb2RzIG9uIG5vZGVzLiBJdCByZWFkcyByZXNvdXJjZSByZXF1ZXN0cyBmaXJzdC4gVGhlIHNjaGVkdWxlciBwbGFjZXMgcG9kcyBvbiBub2Rlcy4gSXQgcmVhZHMgcmVzb3VyY2UgcmVxdWVzdHMgZmlyc3QuIFRoZSBzY2hlZHVsZXIgcGxhY2VzIHBvZHMgb24gbm9kZXMuIEl0IHJlYWRzIHJlc291cmNlIHJlcXVlc3RzIGZpcnN0LiBUaGUgc2NoZWR1bGVyIHBsYWNlcyBwb2RzIG9uIG5vZGVzLiBJdCByZWFkcyByZXNvdXJjZSByZXF1ZXN0cyBmaXJzdC4g"
+  },
+  {
+    "key": "plain",
+    "value": "AWt1YmVybmV0ZXMgb3BlcmF0b3JzIGd1aWRl"
+  },
+  {
+    "key": "tagged",
+    "value": "Af9aQTIzeyJ0ZWFtIjp7ImsiOjEsInMiOiJjb3JlIn0sInllYXIiOnsiayI6MiwibiI6MjAyNn19CAAAgD8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcG9zdGdyZXMgdmFjdXVtIHR1bmluZw=="
+  },
+  {
+    "key": "txn-a",
+    "value": "AWFscGhhIGJhdGNoIGVudHJ5"
+  },
+  {
+    "key": "txn-b",
+    "value": "AWJldGEgYmF0Y2ggZW50cnk="
+  }
+]

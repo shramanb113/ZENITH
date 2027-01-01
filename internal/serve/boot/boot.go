@@ -4,8 +4,10 @@ package boot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/shramanb113/ZENITH/internal/store/legacyimport"
@@ -51,6 +53,38 @@ func OpenDB(ctx context.Context, p Paths, opts ...zenith.Option) (*zenith.DB, le
 	if res.Imported > 0 || res.Deleted > 0 {
 		slog.Info("Imported documents from the legacy journal",
 			"imported", res.Imported, "deleted", res.Deleted, "skipped", res.Skipped, "kept_at", res.Retired)
+	}
+	return db, res, nil
+}
+
+// OpenReadOnly opens the index for a command that only reads it. A read-only DB
+// cannot take an import, so a pending journal is imported first through a
+// writable open that is closed again. While another process holds the index
+// that has to wait: what is already saved is still readable.
+func OpenReadOnly(ctx context.Context, p Paths, opts ...zenith.Option) (*zenith.DB, legacyimport.Result, error) {
+	var res legacyimport.Result
+	pending, err := legacyimport.Pending(p.LegacyJournal)
+	if err != nil {
+		return nil, res, err
+	}
+	if pending {
+		w, imported, err := OpenDB(ctx, p, opts...)
+		switch {
+		case err == nil:
+			res = imported
+			if err := w.Close(); err != nil {
+				return nil, res, fmt.Errorf("save the imported documents: %w", err)
+			}
+		case errors.Is(err, zenith.ErrLocked):
+			slog.Warn("documents in the legacy journal are not imported yet: another process holds the index",
+				"journal", p.LegacyJournal)
+		default:
+			return nil, res, err
+		}
+	}
+	db, err := zenith.Open(p.DB, append(slices.Clone(opts), zenith.WithReadOnly())...)
+	if err != nil {
+		return nil, res, err
 	}
 	return db, res, nil
 }
