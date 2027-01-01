@@ -11,32 +11,18 @@ import (
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/store/legacyimport"
-	"github.com/shramanb113/ZENITH/internal/store/storage"
+	"github.com/shramanb113/ZENITH/internal/store/legacyimport/legacytest"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
 func writeLegacyJournal(t *testing.T, dir string) {
 	t.Helper()
-	eng, err := storage.Open(storage.EngineConfig{Dir: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	for id, text := range map[string]string{
-		"plain": "kubernetes operators guide",
-		"gone":  "this one is deleted later",
-		"report||p3||c1||text||1.00,2.00,3.00,4.00": "quarterly revenue grew",
-	} {
-		if err := eng.Put(ctx, []byte(id), []byte(text)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := eng.Delete(ctx, []byte("gone")); err != nil {
-		t.Fatal(err)
-	}
-	if err := eng.Close(); err != nil {
-		t.Fatal(err)
-	}
+	legacytest.Write(t, dir,
+		legacytest.Put("plain", []byte("kubernetes operators guide")),
+		legacytest.Put("gone", []byte("this one is deleted later")),
+		legacytest.Put("report||p3||c1||text||1.00,2.00,3.00,4.00", []byte("quarterly revenue grew")),
+		legacytest.Delete("gone"),
+	)
 }
 
 // The old server kept documents added since its last save in a Pebble
@@ -121,18 +107,9 @@ func journalValue(t *testing.T, text string, attrs map[string]any) []byte {
 // not stop the server from starting.
 func TestImportJournal_DropsReservedAttributes(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "pebble")
-	eng, err := storage.Open(storage.EngineConfig{Dir: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := eng.Put(context.Background(), []byte("doc"), journalValue(t, "an old note", map[string]any{
+	legacytest.Write(t, dir, legacytest.Put("doc", journalValue(t, "an old note", map[string]any{
 		"_start": 1, "_end": 2, "_line": 3, "_line_end": 4, "_heading": "h", "_part": 5, "team": "core",
-	})); err != nil {
-		t.Fatal(err)
-	}
-	if err := eng.Close(); err != nil {
-		t.Fatal(err)
-	}
+	})))
 	db, err := zenith.Open(":memory:", zenith.WithBM25Only())
 	if err != nil {
 		t.Fatal(err)
@@ -154,22 +131,11 @@ func TestImportJournal_DropsReservedAttributes(t *testing.T) {
 func TestImportJournal_OCRChunksAreRemovedWithTheirImage(t *testing.T) {
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "pebble")
-	eng, err := storage.Open(storage.EngineConfig{Dir: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for id, text := range map[string]string{
-		"/pics/scan.png":          "scan png pics",
-		"/pics/scan.png||ocr||c0": "invoice total forty",
-		"/pics/scan.png||ocr||c1": "payable within thirty days",
-	} {
-		if err := eng.Put(ctx, []byte(id), []byte(text)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := eng.Close(); err != nil {
-		t.Fatal(err)
-	}
+	legacytest.Write(t, dir,
+		legacytest.Put("/pics/scan.png", []byte("scan png pics")),
+		legacytest.Put("/pics/scan.png||ocr||c0", []byte("invoice total forty")),
+		legacytest.Put("/pics/scan.png||ocr||c1", []byte("payable within thirty days")),
+	)
 	db, err := zenith.Open(":memory:", zenith.WithBM25Only())
 	if err != nil {
 		t.Fatal(err)

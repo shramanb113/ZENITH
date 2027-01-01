@@ -18,8 +18,7 @@ func TestBatchWrites_LeaveFSTRebuildToTheNextReader(t *testing.T) {
 		{ID: "d2", Text: "kubernetes deployment pod"},
 	}
 	writes := map[string]func(*Engine) error{
-		"AddBatch":       func(e *Engine) error { return e.AddBatch(ctx, docs) },
-		"AddTransaction": func(e *Engine) error { return e.AddTransaction(ctx, docs, newFakeTxn()) },
+		"AddBatch": func(e *Engine) error { return e.AddBatch(ctx, docs) },
 	}
 	for name, write := range writes {
 		t.Run(name, func(t *testing.T) {

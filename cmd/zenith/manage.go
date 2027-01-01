@@ -157,7 +157,7 @@ var statusCmd = &cobra.Command{
 		if err := requireIndex(); err != nil {
 			return err
 		}
-		db, _, teardown, err := buildDB(zenith.WithReadOnly())
+		db, _, teardown, err := buildReadDB()
 		if err != nil {
 			return err
 		}
@@ -180,7 +180,7 @@ var lsCmd = &cobra.Command{
 		if err := requireIndex(); err != nil {
 			return err
 		}
-		db, _, teardown, err := buildDB(zenith.WithReadOnly())
+		db, _, teardown, err := buildReadDB()
 		if err != nil {
 			return err
 		}

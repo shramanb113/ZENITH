@@ -17,6 +17,7 @@ import (
 	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
 	"github.com/shramanb113/ZENITH/internal/serve/boot"
 	"github.com/shramanb113/ZENITH/internal/serve/metrics"
+	"github.com/shramanb113/ZENITH/internal/store/legacyimport"
 	"github.com/shramanb113/ZENITH/internal/store/storage"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
@@ -25,7 +26,7 @@ import (
 var cliFlags struct {
 	dbPath      string
 	fstPath     string
-	storageDir  string // Pebble-backed document journal + persistent embedding cache
+	storageDir  string // legacy journal from an older version, imported once
 	embedder    string // "auto" | "local" | "ollama" | "api" | "deterministic"
 	model       string // registered local model id; "" = the bundled one
 	ollamaURL   string
@@ -53,6 +54,18 @@ var cliFlags struct {
 // returned teardown closes the index (which checkpoints it), the cache and the
 // activity log; callers defer it exactly once.
 func buildDB(opts ...zenith.Option) (*zenith.DB, *activitylog.Logger, func(), error) {
+	return build(boot.OpenDB, opts...)
+}
+
+// buildReadDB is buildDB for a command that only reads: the index is open
+// read-only, so it works while `zenith watch` or `serve` holds it.
+func buildReadDB(opts ...zenith.Option) (*zenith.DB, *activitylog.Logger, func(), error) {
+	return build(boot.OpenReadOnly, opts...)
+}
+
+type opener func(context.Context, boot.Paths, ...zenith.Option) (*zenith.DB, legacyimport.Result, error)
+
+func build(open opener, opts ...zenith.Option) (*zenith.DB, *activitylog.Logger, func(), error) {
 	// The index decides which embedding model to use: an existing index records
 	// the model that built its vectors, and opening it with any other would mix
 	// vector spaces. So unless --model says otherwise, follow the index.
@@ -93,7 +106,7 @@ func buildDB(opts ...zenith.Option) (*zenith.DB, *activitylog.Logger, func(), er
 		_ = cache.Close()
 		alog.Close()
 	}
-	db, res, err := boot.OpenDB(context.Background(), boot.Paths{DB: cliFlags.dbPath, LegacyJournal: effectiveStorageDir()}, all...)
+	db, res, err := open(context.Background(), boot.Paths{DB: cliFlags.dbPath, LegacyJournal: effectiveStorageDir()}, all...)
 	if err != nil {
 		closeAux()
 		return nil, nil, nil, openError(cliFlags.dbPath, err)

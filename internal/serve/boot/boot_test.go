@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/shramanb113/ZENITH/internal/serve/boot"
-	"github.com/shramanb113/ZENITH/internal/store/storage"
+	"github.com/shramanb113/ZENITH/internal/store/legacyimport/legacytest"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -20,14 +20,7 @@ func TestStartup_ImportsLegacyJournalOnceAndSurvivesRestart(t *testing.T) {
 		DB:            filepath.Join(root, "zenith.db"),
 		LegacyJournal: filepath.Join(root, "data", "pebble"),
 	}
-	eng, err := storage.Open(storage.EngineConfig{Dir: p.LegacyJournal})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := eng.Put(context.Background(), []byte("old-doc"), []byte("kubernetes operators guide")); err != nil {
-		t.Fatal(err)
-	}
-	eng.Close()
+	legacytest.Write(t, p.LegacyJournal, legacytest.Put("old-doc", []byte("kubernetes operators guide")))
 
 	ctx := context.Background()
 	db, res, err := boot.OpenDB(ctx, p, zenith.WithBM25Only())

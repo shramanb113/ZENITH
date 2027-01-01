@@ -45,25 +45,6 @@ type BatchDoc struct {
 	Groups []uint16
 }
 
-// DocumentJournal durably records document mutations before they touch the
-// in-memory index. Satisfied by *storage.Engine — its Put/Delete signatures
-// match exactly. Set via SetDocumentJournal; nil means no journaling.
-type DocumentJournal interface {
-	Put(ctx context.Context, key, value []byte) error
-	Delete(ctx context.Context, key []byte) error
-}
-
-// Txn stages a batch of document mutations for one atomic commit. Satisfied
-// by *storage.Txn (internal/store/storage) — every method here uses only []byte,
-// context.Context, and error, so no import of internal/store/storage is needed in
-// either direction (the same pattern DocumentJournal already uses).
-type Txn interface {
-	Put(key, value []byte) error
-	Delete(key []byte) error
-	Commit(ctx context.Context) error
-	Discard() error
-}
-
 // Engine is the central orchestrator — it owns all sub-indexes and the
 // scoring pipeline.
 //
@@ -198,7 +179,6 @@ type Engine struct {
 	walCovered uint64 // recorded in the manifest; see SetFrozenWALMark
 	readOnly bool // never delete or write files (see SetReadOnly)
 
-	journal DocumentJournal
 }
 
 // NewEngine constructs a fully initialised Engine.
@@ -251,8 +231,6 @@ func (e *Engine) SetFSTPath(path string)               { e.fstPath = path }
 // SetReadOnly makes Load and the engine's background work leave every file as it
 // is. Call it before Load on an index another process may be writing.
 func (e *Engine) SetReadOnly() { e.readOnly = true }
-func (e *Engine) SetDocumentJournal(j DocumentJournal) { e.journal = j }
-
 // RebuildFST rebuilds the FST from the current global vocabulary.
 // Takes Engine.mu.Lock() — safe to call from outside the engine.
 func (e *Engine) RebuildFST() error {
@@ -592,73 +570,6 @@ func (e *Engine) AddBatch(ctx context.Context, docs []BatchDoc) error {
 	return nil
 }
 
-// AddTransaction indexes docs atomically: every document's mutation is
-// staged into txn, which is committed once at the end. If embedding or
-// staging any document fails, txn is discarded and the whole call returns an
-// error with nothing applied to the in-memory index — unlike AddBatch, which
-// still applies documents before a later failure.
-func (e *Engine) AddTransaction(ctx context.Context, docs []BatchDoc, txn Txn) error {
-	// vecs is carried through to the apply loop below without re-embedding.
-	// Kept as a local slice rather than writing back into docs[i].Vector —
-	// AddBatch's own contract is non-mutating (it copies before sorting),
-	// and this must match: a caller is not expected to see its input slice
-	// altered after the call.
-	vecs := e.embedDocs(ctx, docs)
-
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	for i, d := range docs {
-		if vecs[i] == nil {
-			if v, err := e.embedder.Embed(ctx, d.Text); err == nil {
-				vecs[i] = v
-			} else {
-				slog.With("doc_id", d.ID).Warn("Embedding failed, indexing purely lexically", "error", err)
-			}
-		}
-		if err := txn.Put([]byte(d.ID), withJournalGroups(encodeJournalValue(d.Text, vecs[i], d.Attrs), d.Groups)); err != nil {
-			_ = txn.Discard()
-			return fmt.Errorf("index: txn stage put %q: %w", d.ID, err)
-		}
-	}
-
-	if err := txn.Commit(ctx); err != nil {
-		return fmt.Errorf("index: txn commit: %w", err)
-	}
-
-	for i, d := range docs {
-		d.Vector = vecs[i]
-		if err := e.applyInternal(ctx, d); err != nil {
-			return fmt.Errorf("index: apply after committed txn: %w", err)
-		}
-	}
-	return nil
-}
-
-// RemoveBatch deletes all index entries for every id in ids atomically:
-// every deletion is staged into txn, committed once, then applied to the
-// in-memory delta. If Commit fails, nothing is removed.
-func (e *Engine) RemoveBatch(ctx context.Context, ids []string, txn Txn) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	for _, id := range ids {
-		if err := txn.Delete([]byte(id)); err != nil {
-			_ = txn.Discard()
-			return fmt.Errorf("index: txn stage delete %q: %w", id, err)
-		}
-	}
-	if err := txn.Commit(ctx); err != nil {
-		return fmt.Errorf("index: txn commit: %w", err)
-	}
-	for _, id := range ids {
-		if err := e.removeInternal(ctx, id); err != nil {
-			return fmt.Errorf("index: apply remove after committed txn: %w", err)
-		}
-	}
-	return nil
-}
-
 // warmWordVectors embeds every vocabulary token in docs that has no stored
 // word vector yet and writes the result directly into the vector store.
 // The previous implementation only warmed the LRU embed cache: with a
@@ -810,18 +721,11 @@ func (e *Engine) Remove(ctx context.Context, originalID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	if e.journal != nil {
-		if err := e.journal.Delete(ctx, []byte(originalID)); err != nil {
-			return fmt.Errorf("index: journal delete: %w", err)
-		}
-	}
 	return e.removeInternal(ctx, originalID)
 }
 
-// removeInternal applies one document's removal to the in-memory delta
-// without touching the journal — used directly by RemoveBatch, whose caller
-// has already durably committed the deletion via its own Txn. Caller must
-// hold Engine.mu.
+// removeInternal applies one document's removal to the in-memory delta. Caller
+// must hold Engine.mu.
 func (e *Engine) removeInternal(ctx context.Context, originalID string) error {
 	h := fnv.New64a()
 	h.Write([]byte(originalID))
@@ -966,22 +870,9 @@ func (e *Engine) CacheEnabled() bool {
 	return e.cache != nil
 }
 
-// addInternal journals then applies one document. Used by Add,
-// AddWithVectorAttrs, AddBatch.
+// addInternal applies one document to the in-memory delta. Used by Add,
+// AddWithVectorAttrs, AddBatch. Caller must hold Engine.mu.
 func (e *Engine) addInternal(ctx context.Context, d BatchDoc) error {
-	if e.journal != nil {
-		value := withJournalGroups(encodeJournalValue(d.Text, d.Vector, d.Attrs), d.Groups)
-		if err := e.journal.Put(ctx, []byte(d.ID), value); err != nil {
-			return fmt.Errorf("index: journal write: %w", err)
-		}
-	}
-	return e.applyInternal(ctx, d)
-}
-
-// applyInternal applies one document to the in-memory delta without
-// touching the journal — used directly by AddTransaction, whose caller has
-// already durably committed the document via its own Txn.
-func (e *Engine) applyInternal(ctx context.Context, d BatchDoc) error {
 	originalID, fullText, preVec, attrs := d.ID, d.Text, d.Vector, d.Attrs
 
 	tokens := e.analyzer.Analyze(fullText)

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"github.com/shramanb113/ZENITH/pkg/zenith"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -26,7 +25,7 @@ ranked by how often they occur.`,
 			return err
 		}
 		setupLogger()
-		db, _, teardown, err := buildDB(zenith.WithReadOnly())
+		db, _, teardown, err := buildReadDB()
 		if err != nil {
 			return err
 		}

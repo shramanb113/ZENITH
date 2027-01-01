@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/shramanb113/ZENITH/internal/store/legacyimport"
-	"github.com/shramanb113/ZENITH/internal/store/storage"
+	"github.com/shramanb113/ZENITH/internal/store/legacyimport/legacytest"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -16,22 +16,12 @@ import (
 func TestImportJournal_SkipsRefusedEntries(t *testing.T) {
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "pebble")
-	eng, err := storage.Open(storage.EngineConfig{Dir: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
 	long := strings.Repeat("x", 600)
-	for _, id := range []string{"a", long, "z"} {
-		if err := eng.Put(ctx, []byte(id), []byte("some words")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := eng.Delete(ctx, []byte(long+"y")); err != nil {
-		t.Fatal(err)
-	}
-	if err := eng.Close(); err != nil {
-		t.Fatal(err)
-	}
+	words := []byte("some words")
+	legacytest.Write(t, dir,
+		legacytest.Put("a", words), legacytest.Put(long, words), legacytest.Put("z", words),
+		legacytest.Delete(long+"y"),
+	)
 	db, err := zenith.Open(":memory:", zenith.WithBM25Only())
 	if err != nil {
 		t.Fatal(err)

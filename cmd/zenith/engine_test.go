@@ -5,8 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/store/storage"
-	"github.com/shramanb113/ZENITH/pkg/zenith"
+	"github.com/shramanb113/ZENITH/internal/store/legacyimport/legacytest"
 )
 
 // withTestCLIFlags points cliFlags at a fresh temp directory for one test
@@ -89,14 +88,7 @@ func TestBuildDB_IndexSurvivesCloseAndReopen(t *testing.T) {
 // journal. Opening must carry them over so nothing is lost on upgrade.
 func TestBuildDB_ImportsALegacyJournalOnce(t *testing.T) {
 	withTestCLIFlags(t)
-	eng, err := storage.Open(storage.EngineConfig{Dir: effectiveStorageDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := eng.Put(context.Background(), []byte("old"), []byte("legacy document text")); err != nil {
-		t.Fatal(err)
-	}
-	eng.Close()
+	legacytest.Write(t, effectiveStorageDir(), legacytest.Put("old", []byte("legacy document text")))
 
 	db, _, teardown, err := buildDB()
 	if err != nil {
@@ -132,7 +124,7 @@ func TestBuildDB_ReadOnlyWorksWhileAWriterHoldsTheIndex(t *testing.T) {
 	}
 	defer wTeardown()
 
-	r, _, rTeardown, err := buildDB(zenith.WithReadOnly())
+	r, _, rTeardown, err := buildReadDB()
 	if err != nil {
 		t.Fatalf("read-only open while the index is held: %v", err)
 	}

@@ -8,18 +8,11 @@ import (
 	"testing"
 )
 
-// The tests in this file check that `zenith txn add/remove` correctly wire
-// the CLI's JSONL/--ids input to index.Engine.AddTransaction/RemoveBatch —
-// not the all-or-nothing atomicity guarantee itself, which is already
-// proven directly against AddTransaction/RemoveBatch at the index.Engine
-// unit level (internal/core/index/transaction_test.go:
-// TestAddTransaction_CommitFailureAppliesNothing,
-// TestRemoveBatch_AllRemovedAfterCommit) and isn't realistically
-// re-triggerable from the CLI surface (it requires a Pebble commit
-// failure, not a CLI input error — a malformed JSONL line, covered below,
-// fails before AddTransaction is ever called at all, so it doesn't
-// exercise atomicity either; it just proves nothing partial gets applied
-// on a parse error).
+// The tests in this file check that `zenith txn add/remove` wire the CLI's
+// JSONL and --ids input to the library's AddTransactionWithAttrs and
+// RemoveBatch. All-or-nothing itself is proven against power cuts in
+// pkg/zenith/txn_powerloss_test.go; a malformed line, covered below, fails
+// before anything is written.
 func TestTxnAddCmd_AllDocsAppliedAtomically(t *testing.T) {
 	dir := withTestCLIFlags(t)
 

@@ -60,10 +60,10 @@ var serveCmd = &cobra.Command{
 API for remote clients. Loads the existing index from zenith.db on startup
 and saves it on graceful shutdown (SIGINT / SIGTERM).
 
-Writes received over gRPC are durably journaled (Pebble-backed, --storage-dir)
-before being acknowledged, so an acknowledged write survives a SIGKILL — the
-next start replays it from the journal. Unacknowledged in-flight writes at the
-moment of a kill are still lost, same as any other crash-safe system.`,
+Writes received over gRPC are in the write-ahead log beside the index before
+they are acknowledged, so an acknowledged write survives a SIGKILL and the
+next start replays it. Writes still in flight at that moment are lost, as in
+any crash-safe system.`,
 
 	RunE: func(cmd *cobra.Command, args []string) error {
 		serveFlags.key = serveKey(serveFlags.key)

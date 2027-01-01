@@ -1,15 +1,27 @@
+// Package storage holds the persistent embedding cache. Documents are made
+// durable by pkg/zenith's write-ahead log (the wal subpackage).
 package storage
 
 import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"sync/atomic"
 
 	"github.com/cockroachdb/pebble"
 )
+
+// quietPebbleLogger silences Pebble's progress messages, which would otherwise
+// print on every open. A Pebble-fatal error stays visible.
+type quietPebbleLogger struct{}
+
+func (quietPebbleLogger) Infof(format string, args ...interface{}) {}
+func (quietPebbleLogger) Fatalf(format string, args ...interface{}) {
+	log.Fatalf(format, args...)
+}
 
 // EmbeddingCache is a persistent key -> vector cache on its own Pebble store.
 // It is a cache, never a source of truth: a lost or unreadable entry costs one
