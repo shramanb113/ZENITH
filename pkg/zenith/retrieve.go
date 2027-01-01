@@ -112,8 +112,8 @@ type RetrieveOptions struct {
 	// MaxSentences bounds how many pieces SentenceRank and SentenceTrim embed
 	// for one Retrieve. When the passages they read hold more sentences,
 	// neighbouring sentences are joined into longer pieces so that all of them
-	// are still read. The pieces are embedded in one batch, after the database lock is released, without
-	// touching the embedding caches. If that embedding fails nothing is
+	// are still read. The pieces are embedded in one batch, after the database lock is released, and
+	// cached, so asking again does not embed them again. If that embedding fails nothing is
 	// reordered or cut by sentence. 0 means the default, 256. Without an
 	// embedding model SentenceTrim and SentenceRank have no effect.
 	MaxSentences int

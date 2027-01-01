@@ -115,7 +115,7 @@ const maxGroupFailures = 3
 //
 // The texts are embedded in batches ordered by length and content, so that a
 // model whose output depends on its batch builds the same index every time.
-// The vectors stay out of the embedding caches (see EmbedScratch).
+// Their vectors are cached (see EmbedScratch).
 func (e *Engine) AttachGroups(ctx context.Context, docs []*BatchDoc) (missing []*BatchDoc, err error) {
 	type piece struct {
 		text       string
