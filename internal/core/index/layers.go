@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"sort"
 
+	"github.com/shramanb113/ZENITH/internal/core/ranking"
 	"github.com/shramanb113/ZENITH/internal/core/segment"
 )
 
@@ -263,6 +264,101 @@ func (e *Engine) eachFragDoc(frag string, fn func(id uint64)) {
 			})
 		}
 	}
+}
+
+// keywordAcc adds up the lexical pass's scores: by document for the in-memory
+// layers, by row for each segment (a document is live in exactly one place).
+type keywordAcc struct {
+	e    *Engine
+	mem  map[uint64]float64
+	segs []*ranking.RowScores
+}
+
+func (e *Engine) newKeywordAcc() *keywordAcc {
+	a := &keywordAcc{e: e, mem: make(map[uint64]float64), segs: make([]*ranking.RowScores, len(e.segs))}
+	for i, l := range e.segs {
+		a.segs[i] = ranking.NewRowScores(l.seg.NumDocs())
+	}
+	return a
+}
+
+func (a *keywordAcc) release() {
+	for _, s := range a.segs {
+		s.Release()
+	}
+}
+
+func (a *keywordAcc) addMem(delta, frozen []uint64, w float64) {
+	for _, id := range delta {
+		a.mem[id] += w
+	}
+	if f := a.e.frozen; f != nil {
+		for _, id := range frozen {
+			if _, gone := f.dead[id]; !gone {
+				a.mem[id] += w
+			}
+		}
+	}
+}
+
+// addFrag adds w to every live document indexed under frag (see eachFragDoc).
+func (a *keywordAcc) addFrag(frag string, w float64) {
+	var frozen []uint64
+	if f := a.e.frozen; f != nil {
+		frozen = f.inverted.GetData()[frag]
+	}
+	a.addMem(a.e.inverted.GetData()[frag], frozen, w)
+	for i, l := range a.e.segs {
+		if fi := l.seg.FindFrag(frag); fi >= 0 {
+			acc := a.segs[i]
+			l.seg.FragPostings(fi, func(row int) bool {
+				if !l.isDead(row) {
+					acc.Add(row, w)
+				}
+				return true
+			})
+		}
+	}
+}
+
+// addPhon is addFrag for phonetic codes.
+func (a *keywordAcc) addPhon(code string, w float64) {
+	var frozen []uint64
+	if f := a.e.frozen; f != nil {
+		frozen = f.phonetics.GetData()[code]
+	}
+	a.addMem(a.e.phonetics.GetData()[code], frozen, w)
+	for i, l := range a.e.segs {
+		if pi := l.seg.FindPhon(code); pi >= 0 {
+			acc := a.segs[i]
+			l.seg.PhonPostings(pi, func(row int) bool {
+				if !l.isDead(row) {
+					acc.Add(row, w)
+				}
+				return true
+			})
+		}
+	}
+}
+
+// scores is every document added to, keyed by internal ID.
+func (a *keywordAcc) scores() map[uint64]float64 {
+	n := len(a.mem)
+	for _, s := range a.segs {
+		n += s.Len()
+	}
+	if n == len(a.mem) {
+		return a.mem
+	}
+	out := make(map[uint64]float64, n) // sized once
+	for id, s := range a.mem {
+		out[id] = s
+	}
+	for i, s := range a.segs {
+		seg := a.e.segs[i].seg
+		s.Each(func(row int, sum float64) { out[seg.DocID(row)] = sum })
+	}
+	return out
 }
 
 // eachPhonDoc is eachFragDoc for phonetic codes.
@@ -633,6 +729,20 @@ func (b segBacking) DocFreq(term string) int {
 }
 
 func (b segBacking) EachPosting(term string, fn func(docID uint64, tf, docLen int)) {
+	b.EachLoosePosting(term, fn)
+	for i, l := range b.e.segs {
+		b.EachRowPosting(i, term, func(row, tf, docLen int) { fn(l.seg.DocID(row), tf, docLen) })
+	}
+}
+
+// The rest of ranking.BM25RowBacking: one block of rows per segment, the
+// frozen layer's documents loose.
+
+func (b segBacking) Blocks() int                { return len(b.e.segs) }
+func (b segBacking) BlockRows(i int) int        { return b.e.segs[i].seg.NumDocs() }
+func (b segBacking) RowDocID(i, row int) uint64 { return b.e.segs[i].seg.DocID(row) }
+
+func (b segBacking) EachLoosePosting(term string, fn func(docID uint64, tf, docLen int)) {
 	if f := b.e.frozen; f != nil {
 		f.bm25.EachLocalPosting(term, func(id uint64, tf, dl int) {
 			if _, gone := f.dead[id]; !gone {
@@ -640,18 +750,20 @@ func (b segBacking) EachPosting(term string, fn func(docID uint64, tf, docLen in
 			}
 		})
 	}
-	for _, l := range b.e.segs {
-		t := l.seg.FindTerm(term)
-		if t < 0 {
-			continue
-		}
-		l.seg.TermPostings(t, func(row, tf int) bool {
-			if !l.isDead(row) {
-				fn(l.seg.DocID(row), tf, l.seg.DocLen(row))
-			}
-			return true
-		})
+}
+
+func (b segBacking) EachRowPosting(i int, term string, fn func(row, tf, docLen int)) {
+	l := b.e.segs[i]
+	t := l.seg.FindTerm(term)
+	if t < 0 {
+		return
 	}
+	l.seg.TermPostings(t, func(row, tf int) bool {
+		if !l.isDead(row) {
+			fn(row, tf, l.seg.DocLen(row))
+		}
+		return true
+	})
 }
 
 func (b segBacking) TermFreq(docID uint64, term string) (tf, docLen int, ok bool) {

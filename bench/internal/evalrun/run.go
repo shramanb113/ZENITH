@@ -23,6 +23,7 @@ const (
 	Precision3 = "p@3"
 	MRR10      = "mrr@10"
 	Hit10      = "hit@10"
+	Hit6       = "hit@6"
 )
 
 // Reported for retrieve configs only. Retrieve's ranking is as long as its token
@@ -33,7 +34,7 @@ const (
 	MatchedRecall = "search-matched-recall@10"
 )
 
-var metricNames = []string{NDCG10, Recall10, Precision3, MRR10, Hit10, Found}
+var metricNames = []string{NDCG10, Recall10, Precision3, MRR10, Hit10, Hit6, Found}
 
 // Options describes one run.
 type Options struct {
@@ -422,6 +423,7 @@ func measure(c config, ids []string, queries map[string]string, qrels map[string
 			Precision3: metrics.Precision(ranked, rel, 3),
 			MRR10:      metrics.MRR(ranked, rel, 10),
 			Hit10:      metrics.Hit(ranked, rel, 10),
+			Hit6:       metrics.Hit(ranked, rel, 6),
 		}
 		if reference != nil {
 			full, err := reference(id, queries[id])
