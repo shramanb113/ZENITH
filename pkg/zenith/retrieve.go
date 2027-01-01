@@ -101,7 +101,9 @@ type RetrieveOptions struct {
 	// keeps. 0 means the default, 10; a negative value is off.
 	// A passage with stored sentence vectors (see WithoutSentenceVectors) is
 	// read only inside its best sentence group, or not at all when it is one
-	// group, so that a call embeds few sentences.
+	// group, so that a call embeds few sentences. The only candidate of its
+	// source is cut around that group without reading it, when the group fits
+	// in PassageWords and SentenceRank is off.
 	SentenceTrim int
 	// SentenceRank reorders the first N candidates (after the floor) by their
 	// best sentence's similarity to the query instead of by the search's rank,
@@ -541,7 +543,9 @@ type sentenceEmbedder func(ctx context.Context, texts []string) ([]float32, [][]
 // Of a hit with stored vectors (stored, parallel to hits) only the sentences of
 // its best sentence group are embedded; a passage of one group is judged by its
 // own vector. The passages of one source are all read one way, so that they
-// compare.
+// compare. With rank off, a source's only hit whose best group fits in words is
+// cut around that group and no sentence is embedded: there is nothing to
+// compare it with.
 //
 // Every hit not cut by sentence is cut around the query's words. If the
 // embedding fails or returns a bad vector, nothing is reordered or cut by
@@ -598,6 +602,10 @@ func applySentences(ctx context.Context, query string, hits []retrieval.Hit, wor
 			bySentence[h.Source] = true
 		}
 	}
+	perSource := map[string]int{}
+	for _, h := range hits {
+		perSource[h.Source]++
+	}
 	for i, h := range hits {
 		if want[i] && !bySentence[h.Source] {
 			span := stored[i].span
@@ -606,7 +614,8 @@ func applySentences(ctx context.Context, query string, hits []retrieval.Hit, wor
 			// A group's vector dilutes the one sentence that answers, which
 			// then loses to a passage that is vaguely on the subject. So the
 			// sentences of the best group, and no others, are embedded.
-			if !stored[i].whole {
+			lone := rank <= 0 && perSource[h.Source] == 1 && span[1]-span[0] <= words
+			if !stored[i].whole && !lone {
 				var in [][2]int
 				for _, sp := range retrieval.SentenceSpans(h.Text) {
 					if sp[0] >= span[0] && sp[1] <= span[1] {

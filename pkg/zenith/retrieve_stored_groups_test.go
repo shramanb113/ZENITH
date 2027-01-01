@@ -36,9 +36,9 @@ func (e *markEmbedder) EmbedBatch(_ context.Context, texts []string) ([][]float3
 
 func (*markEmbedder) Dimensions() int { return 2 }
 
-// With stored sentence vectors a search embeds the query and the sentences of
-// the best group only, and a long passage is still cut around the part that is
-// about it.
+// With stored sentence vectors a search embeds at most the query and the
+// sentences of the best group, and a long passage is still cut around the part
+// that is about it.
 func TestRetrieve_CutsByStoredGroups(t *testing.T) {
 	ctx := context.Background()
 	emb := &markEmbedder{}
@@ -107,5 +107,35 @@ func TestApplySentences_StoredGroups(t *testing.T) {
 	}
 	if ids(got) != "s#c1 x s#c0" {
 		t.Errorf("order %q", ids(got))
+	}
+}
+
+// A source's only hit is cut around its best stored group without reading any
+// sentence, unless the group is longer than the cut or SentenceRank is on.
+func TestApplySentences_LoneHitCutFromStoredGroup(t *testing.T) {
+	ctx := context.Background()
+	long := filler(10) + targetSentence + " " + filler(10)
+	at := len(strings.Fields(filler(10)))
+	stored := []storedRead{{ok: true, cos: 0.9, span: [2]int{at, at + len(strings.Fields(targetSentence))}}}
+	for _, c := range []struct {
+		name        string
+		words, rank int
+		calls       int
+	}{
+		{"lone hit", 20, -1, 0},
+		{"group longer than the cut", 5, -1, 1},
+		{"SentenceRank on", 20, 3, 1},
+	} {
+		e := &targetEmbedder{}
+		got, err := applySentences(ctx, "q", hitsFor([2]string{"a", long}), c.words, 2, c.rank, 64, nil, stored, e.embed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(e.calls) != c.calls {
+			t.Errorf("%s: %d embedding calls, want %d", c.name, len(e.calls), c.calls)
+		}
+		if c.words == 20 && (!strings.Contains(got[0].Text, targetSentence) || len(strings.Fields(got[0].Text)) > c.words) {
+			t.Errorf("%s: cut to %q", c.name, got[0].Text)
+		}
 	}
 }
