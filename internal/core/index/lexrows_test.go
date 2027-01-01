@@ -121,7 +121,7 @@ func oldSearch(t *testing.T, e *Engine, query string, f *Filter) []SearchRespons
 	} else if vScores, err = e.vectorPass(ctx, queryVec, f); err != nil {
 		t.Fatal(err)
 	}
-	out, err := e.rankAndFuse(ctx, want, bm25, vScores, e.scorer, identList{}, Weights{})
+	out, err := e.rankAndFuse(ctx, query, want, bm25, vScores, e.scorer, identList{}, Weights{})
 	if err != nil {
 		t.Fatal(err)
 	}

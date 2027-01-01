@@ -79,6 +79,12 @@ func (o *searchOptions) rankingWeights(query string) index.Weights {
 	return w
 }
 
+// filePath is the path of the file a passage was cut from.
+func filePath(id string, attrs index.Attrs) (string, bool) {
+	ref, ok := fileChunk(id, attrs)
+	return ref.Doc, ok
+}
+
 // documentGroup groups passages as Search's results do (parseChunkID) and, when
 // files is set, a file's passages too. A file's key starts with "||", which no
 // document's can, so a file and a document of the same name stay two groups.

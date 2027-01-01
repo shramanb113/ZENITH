@@ -36,6 +36,7 @@ type listScorer interface {
 type identList struct {
 	docs   map[uint64]struct{}
 	weight float64
+	score  map[uint64]float64 // orders the list ahead of BM25; nil for identifiers
 }
 
 func identWeight(w Weights) float64 {
@@ -113,13 +114,17 @@ func (e *Engine) identCandidates(kwScores, bm25ByID map[uint64]float64, limit in
 	return out
 }
 
-// ordered is the list, best BM25 first, then vector score, then document id.
+// ordered is the list, best score first, then BM25, then vector score, then
+// document id.
 func (l identList) ordered(bm25ByID, vScores map[uint64]float64, name ranking.IDLookup) []uint64 {
 	ids := make([]uint64, 0, len(l.docs))
 	for id := range l.docs {
 		ids = append(ids, id)
 	}
 	slices.SortFunc(ids, func(a, b uint64) int {
+		if d := cmp.Compare(l.score[b], l.score[a]); d != 0 {
+			return d
+		}
 		if d := cmp.Compare(bm25ByID[b], bm25ByID[a]); d != 0 {
 			return d
 		}
