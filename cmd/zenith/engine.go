@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -69,14 +68,7 @@ func buildDB(opts ...zenith.Option) (*zenith.DB, *activitylog.Logger, func(), er
 		return nil, nil, nil, err
 	}
 
-	cache, cerr := storage.OpenEmbeddingCache(embedCacheDir())
-	if cerr != nil {
-		// Pebble allows one opener per directory, so a command run while
-		// `zenith serve` or `watch` is up simply goes without the cache.
-		slog.Debug("embedding cache unavailable; continuing without it", "error", cerr)
-	} else if pc, ok := emb.(embedding.PersistentCacheSetter); ok {
-		pc.SetPersistentCache(cache)
-	}
+	cache := attachEmbedCache(emb)
 
 	all := []zenith.Option{
 		zenith.WithEmbedder(emb),
@@ -98,9 +90,7 @@ func buildDB(opts ...zenith.Option) (*zenith.DB, *activitylog.Logger, func(), er
 	all = append(all, opts...)
 
 	closeAux := func() {
-		if cache != nil {
-			_ = cache.Close()
-		}
+		_ = cache.Close()
 		alog.Close()
 	}
 	db, res, err := boot.OpenDB(context.Background(), boot.Paths{DB: cliFlags.dbPath, LegacyJournal: effectiveStorageDir()}, all...)
@@ -127,11 +117,16 @@ func buildDB(opts ...zenith.Option) (*zenith.DB, *activitylog.Logger, func(), er
 // embedCacheDir is the persistent embedding cache. Its keys include the
 // embedding model's identity, so one per-user directory safely serves every
 // index.
-func embedCacheDir() string {
-	if d, err := os.UserCacheDir(); err == nil {
-		return filepath.Join(d, "zenith", "embcache")
+func embedCacheDir() string { return storage.DefaultEmbeddingCacheDir() }
+
+// attachEmbedCache puts the on-disk vector cache under emb. Another process
+// may have it open at any moment; emb goes without it for that long.
+func attachEmbedCache(emb embedding.Embedder) *storage.SharedEmbeddingCache {
+	cache := storage.NewSharedEmbeddingCache(embedCacheDir())
+	if pc, ok := emb.(embedding.PersistentCacheSetter); ok {
+		pc.SetPersistentCache(cache)
 	}
-	return filepath.Join(os.TempDir(), "zenith-embcache")
+	return cache
 }
 
 // effectiveStorageDir returns cliFlags.storageDir, or, when it was left
