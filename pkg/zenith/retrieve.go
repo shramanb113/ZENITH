@@ -97,6 +97,9 @@ type RetrieveOptions struct {
 	// query's words (which a paraphrased question does not share), and the
 	// passage holding the source's best sentence is the one MaxPerSource
 	// keeps. 0 means the default, 10; a negative value is off.
+	// A passage with stored sentence vectors (see WithoutSentenceVectors) is
+	// read only inside its best sentence group, or not at all when it is one
+	// group, so that a call embeds few sentences.
 	SentenceTrim int
 	// SentenceRank reorders the first N candidates (after the floor) by their
 	// best sentence's similarity to the query instead of by the search's rank,
@@ -220,7 +223,7 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 		return PromptContext{}, err
 	}
 
-	hits, err := db.candidateHits(ctx, query, so, ro)
+	hits, stored, err := db.candidateHits(ctx, query, so, ro)
 	if err != nil {
 		return PromptContext{}, err
 	}
@@ -228,7 +231,7 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	for _, h := range hits {
 		whole[h.ID] = h.Text
 	}
-	if hits, err = db.sentenceStep(ctx, query, hits, ro); err != nil {
+	if hits, err = db.sentenceStep(ctx, query, hits, stored, ro); err != nil {
 		return PromptContext{}, err
 	}
 	quoteExactly(hits, whole)
@@ -258,19 +261,21 @@ func (db *DB) Count() (n int) {
 }
 
 // candidateHits searches and returns Retrieve's candidates after the floor,
-// with their whole texts copied out, so that nothing after it holds db.mu.
-func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions, ro RetrieveOptions) ([]retrieval.Hit, error) {
+// with their whole texts copied out, so that nothing after it holds db.mu. The
+// second result, parallel to them, is what their stored vectors say about the
+// query; it is nil when the sentence step has no use for it.
+func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions, ro RetrieveOptions) ([]retrieval.Hit, []storedRead, error) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	if db.closed.Load() {
-		return nil, db.errClosed()
+		return nil, nil, db.errClosed()
 	}
 
 	weights := so.rankingWeights(query)
 	weights.SentenceGroups = !db.opts.noSentenceVectors
 	raw, err := db.engine.SearchFilteredWeighted(ctx, query, so.indexFilter(), weights)
 	if err != nil {
-		return nil, prefixed(err)
+		return nil, nil, prefixed(err)
 	}
 	raw = db.rerank(ctx, query, so.weights, raw)
 	if so.byDocument {
@@ -288,7 +293,7 @@ func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions
 			ids[i] = r.ID
 		}
 		if rel, err = db.passageRelevance(ctx, query, so.indexFilter(), ids); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -331,14 +336,58 @@ func (db *DB) candidateHits(ctx context.Context, query string, so *searchOptions
 			Relevance: rel[r.ID],
 		})
 	}
-	return hits, nil
+	return hits, db.storedReads(ctx, query, hits, ro), nil
+}
+
+// storedRead is what the stored vectors of a candidate say about the query, in
+// place of reading it sentence by sentence.
+type storedRead struct {
+	ok    bool
+	whole bool    // one sentence group: cos is the passage's own
+	cos   float64 // of the best sentence group, or of the passage
+	span  [2]int  // that group's words
+}
+
+// storedReads looks up the stored vectors of hits. A passage that should have
+// group vectors and has none is left to be read by sentence. Caller holds db.mu.
+func (db *DB) storedReads(ctx context.Context, query string, hits []retrieval.Hit, ro RetrieveOptions) []storedRead {
+	rank := ro.SentenceRank > 0 && db.reranker == nil
+	if len(hits) == 0 || !db.wantsGroups() || (!rank && ro.SentenceTrim <= 0) {
+		return nil
+	}
+	q := db.engine.EmbedQueryText(ctx, query)
+	if len(q) == 0 {
+		return nil
+	}
+	out := make([]storedRead, len(hits))
+	for i, h := range hits {
+		passage, groups, ok := db.engine.StoredCosines(q, h.ID)
+		if !ok {
+			continue
+		}
+		spans := retrieval.SentenceGroupSpans(h.Text)
+		switch {
+		case spans == nil:
+			out[i] = storedRead{ok: true, whole: true, cos: passage}
+		case len(groups) == len(spans):
+			best := 0
+			for k := range groups {
+				if groups[k] > groups[best] {
+					best = k
+				}
+			}
+			out[i] = storedRead{ok: true, cos: groups[best], span: spans[best]}
+		}
+	}
+	return out
 }
 
 // sentenceStep cuts every hit to ro.PassageWords and, with a model, applies
-// SentenceTrim and SentenceRank. It runs without db.mu, holding only
-// db.embedding so that Close cannot take the model away meanwhile; Close
-// cancels its calls to a remote model (see useRemote).
-func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.Hit, ro RetrieveOptions) (_ []retrieval.Hit, err error) {
+// SentenceTrim and SentenceRank, from the stored vectors where they suffice.
+// It runs without db.mu, holding only db.embedding so that Close cannot take
+// the model away meanwhile; Close cancels its calls to a remote model (see
+// useRemote).
+func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.Hit, stored []storedRead, ro RetrieveOptions) (_ []retrieval.Hit, err error) {
 	rank := ro.SentenceRank
 	if db.reranker != nil {
 		rank = -1 // the reranker's order stands
@@ -367,7 +416,7 @@ func (db *DB) sentenceStep(ctx context.Context, query string, hits []retrieval.H
 		vecs, err := db.engine.EmbedScratch(ctx, texts)
 		return q, vecs, err
 	}
-	return applySentences(ctx, query, hits, ro.PassageWords, ro.SentenceTrim, rank, ro.MaxSentences, db.window, embed)
+	return applySentences(ctx, query, hits, ro.PassageWords, ro.SentenceTrim, rank, ro.MaxSentences, db.window, stored, embed)
 }
 
 // cutByWords cuts every hit around the query's words.
@@ -396,10 +445,15 @@ type sentenceEmbedder func(ctx context.Context, texts []string) ([]float32, [][]
 //   - rank > 0: the leading hits that were read are reordered by their best
 //     sentence; the rest keep their places after them.
 //
+// Of a hit with stored vectors (stored, parallel to hits) only the sentences of
+// its best sentence group are embedded; a passage of one group is judged by its
+// own vector. The passages of one source are all read one way, so that they
+// compare.
+//
 // Every hit not cut by sentence is cut around the query's words. If the
 // embedding fails or returns a bad vector, nothing is reordered or cut by
 // sentence; if ctx is done, its error is returned.
-func applySentences(ctx context.Context, query string, hits []retrieval.Hit, words, trim, rank, maxSentences int, window embedding.TokenCounter, embed sentenceEmbedder) ([]retrieval.Hit, error) {
+func applySentences(ctx context.Context, query string, hits []retrieval.Hit, words, trim, rank, maxSentences int, window embedding.TokenCounter, stored []storedRead, embed sentenceEmbedder) ([]retrieval.Hit, error) {
 	type read struct {
 		fields  []string
 		spans   [][2]int
@@ -437,6 +491,46 @@ func applySentences(ctx context.Context, query string, hits []retrieval.Hit, wor
 			}
 		}
 	}
+	// What the stored vectors already tell is not embedded.
+	usable := func(i int) bool {
+		if i >= len(stored) || !stored[i].ok {
+			return false
+		}
+		// Only a group says where to cut a passage longer than words.
+		return !stored[i].whole || words <= 0 || len(strings.Fields(hits[i].Text)) <= words
+	}
+	bySentence := map[string]bool{} // sources with a passage to embed
+	for i, h := range hits {
+		if want[i] && !usable(i) {
+			bySentence[h.Source] = true
+		}
+	}
+	for i, h := range hits {
+		if want[i] && !bySentence[h.Source] {
+			span := stored[i].span
+			fields := strings.Fields(h.Text)
+			want[i] = false
+			// A group's vector dilutes the one sentence that answers, which
+			// then loses to a passage that is vaguely on the subject. So the
+			// sentences of the best group, and no others, are embedded.
+			if !stored[i].whole {
+				var in [][2]int
+				for _, sp := range retrieval.SentenceSpans(h.Text) {
+					if sp[0] >= span[0] && sp[1] <= span[1] {
+						in = append(in, sp)
+					}
+				}
+				if len(in) > 0 && len(texts)+len(in) <= maxSentences {
+					reads[i] = &read{fields: fields, spans: in, from: len(texts), best: -1, bestCos: math.Inf(-1)}
+					for _, sp := range in {
+						texts = append(texts, strings.Join(fields[sp[0]:sp[1]], " "))
+					}
+					continue
+				}
+			}
+			reads[i] = &read{fields: fields, spans: [][2]int{span}, from: -1, best: 0, bestCos: stored[i].cos}
+		}
+	}
 	// Sentences are joined into pieces of up to limit words so that all the
 	// wanted passages fit in maxSentences pieces: one sentence each when they
 	// fit, a few sentences each when they do not.
@@ -468,7 +562,7 @@ func applySentences(ctx context.Context, query string, hits []retrieval.Hit, wor
 		}
 		return out
 	}
-	if total > maxSentences {
+	if total > maxSentences-len(texts) {
 		if window != nil {
 			for i := range hits {
 				if !want[i] {
@@ -489,7 +583,7 @@ func applySentences(ctx context.Context, query string, hits []retrieval.Hit, wor
 					n += len(grouped[i])
 				}
 			}
-			if n <= maxSentences || limit > 1<<20 {
+			if n <= maxSentences-len(texts) || limit > 1<<20 {
 				spans = grouped
 				break
 			}
@@ -521,10 +615,12 @@ func applySentences(ctx context.Context, query string, hits []retrieval.Hit, wor
 			delete(trimmed, h.Source)
 		}
 	}
-	if len(texts) == 0 {
-		return cutByWords(hits, query, words), ctx.Err()
+	var q []float32
+	var vecs [][]float32
+	var err error
+	if len(texts) > 0 {
+		q, vecs, err = embed(ctx, texts)
 	}
-	q, vecs, err := embed(ctx, texts)
 	if cerr := ctx.Err(); cerr != nil {
 		return nil, cerr
 	}
@@ -532,7 +628,7 @@ func applySentences(ctx context.Context, query string, hits []retrieval.Hit, wor
 		return cutByWords(hits, query, words), nil
 	}
 	for _, r := range reads {
-		if r == nil {
+		if r == nil || r.from < 0 {
 			continue
 		}
 		for k := range r.spans {
