@@ -70,7 +70,7 @@ func fetchGit(ctx context.Context, src source, root, dir, ref string) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return fmt.Errorf("git: %s", strings.TrimSpace(string(out)))
+			return fmt.Errorf("git: %s", redactOutput(string(out), ""))
 		}
 		return nil
 	}
@@ -79,10 +79,10 @@ func fetchGit(ctx context.Context, src source, root, dir, ref string) error {
 	here := []string{"--git-dir=" + gitDir, "--work-tree=" + dir}
 
 	update := func() error {
-		if fresh {
-			if err := git("init", "--quiet", "--template="); err != nil {
-				return err
-			}
+		// Every time: it changes nothing in a repository, and finishes one
+		// whose first init was stopped.
+		if err := git("init", "--quiet", "--template="); err != nil {
+			return err
 		}
 		// The address is given to fetch each time, never stored in the config.
 		if err := git(append(slices.Clone(here), "fetch", "--quiet", "--depth", "1", "--no-tags",
@@ -98,13 +98,20 @@ func fetchGit(ctx context.Context, src source, root, dir, ref string) error {
 		if fresh && created {
 			_ = os.RemoveAll(dir)
 		}
+		if ctx.Err() != nil {
+			// git was killed by us, so these locks are its own and stale.
+			_ = os.Remove(filepath.Join(gitDir, "index.lock"))
+			_ = os.Remove(filepath.Join(gitDir, "shallow.lock"))
+		} else if msg := err.Error(); strings.Contains(msg, ".lock") && strings.Contains(msg, "File exists") {
+			return fmt.Errorf("%w\nIf no other git is running there, delete %s and try again", err, dir)
+		}
 		return err
 	}
 	return nil
 }
 
-// gitEnv is the environment git runs in: one transport, no questions asked, and
-// nothing that points it at another repository.
+// gitEnv is the environment git runs in: limited transports, no questions
+// asked, and nothing that points it at another repository.
 func gitEnv(ctx context.Context, protocol string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
@@ -115,15 +122,24 @@ func gitEnv(ctx context.Context, protocol string) []string {
 		}
 		env = append(env, kv)
 	}
+	// https and ssh may stand in for each other: a user's url.insteadOf often
+	// rewrites one to the other.
+	allow := protocol
+	switch protocol {
+	case "https":
+		allow = "https:ssh"
+	case "ssh":
+		allow = "ssh:https"
+	}
 	env = append(env,
-		"GIT_ALLOW_PROTOCOL="+protocol,
+		"GIT_ALLOW_PROTOCOL="+allow,
 		"GIT_TERMINAL_PROMPT=0",
 		"GCM_INTERACTIVE=never",
 		"GIT_LFS_SKIP_SMUDGE=1",
 	)
 	// ssh asks for passphrases itself; batch mode makes it fail instead. A
 	// caller's own ssh command is left alone.
-	if protocol == "ssh" && os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" &&
+	if protocol != "file" && os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" &&
 		exec.CommandContext(ctx, "git", "config", "--get", "core.sshCommand").Run() != nil {
 		env = append(env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
 	}

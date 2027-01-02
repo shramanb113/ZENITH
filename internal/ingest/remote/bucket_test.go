@@ -25,7 +25,8 @@ func TestMain(m *testing.M) {
 
 func fakeTool(source string) int {
 	args := os.Args[1:]
-	if os.Getenv("FAKE_FAIL") == "" && (slices.Contains(args, "list-objects-v2") || args[0] == "ls" || args[0] == "list") {
+	// FAKE_FAIL=copy lets the listing through and fails the copy.
+	if f := os.Getenv("FAKE_FAIL"); (f == "" || f == "copy") && (slices.Contains(args, "list-objects-v2") || args[0] == "ls" || args[0] == "list") {
 		return fakeList(source, args)
 	}
 	_ = os.WriteFile(os.Getenv("FAKE_ARGS"), []byte(strings.Join(args, "\n")), 0o600)

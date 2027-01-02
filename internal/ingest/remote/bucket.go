@@ -25,6 +25,8 @@ var (
 
 	secretParam = regexp.MustCompile(`(?i)\b(sig|token|x-amz-signature|x-amz-security-token|x-goog-signature)(=|%3d)[^&\s"']+`)
 	accessKey   = regexp.MustCompile(`\b(AKIA|ASIA)[A-Z0-9]{16}\b`)
+	// The user and token part of an address in a tool's output.
+	userInfo = regexp.MustCompile(`://[^/\s'"@]+@`)
 )
 
 type bucketTool struct {
@@ -150,6 +152,7 @@ func redactOutput(out, secret string) string {
 	}
 	out = secretParam.ReplaceAllString(out, "$1$2REDACTED")
 	out = accessKey.ReplaceAllString(out, "REDACTED")
+	out = userInfo.ReplaceAllString(out, "://")
 	out = strings.TrimSpace(out)
 	if len(out) > 1500 {
 		out = "…" + out[len(out)-1500:]
