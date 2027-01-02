@@ -48,8 +48,12 @@ test('status and the dashboard of the collections', async () => {
   await zenith.index({ collection: 'notes', documents: [{ id: 'a', text: 'raft elects a leader' }] });
   assert.deepStrictEqual((await zenith.status({ collection: 'notes' })).ids, ['a']);
   const ui = await zenith.ui();
-  assert.match(ui.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
-  const page = await (await fetch(`${ui.url}?c=notes&q=leader`)).text();
+  assert.match(ui.url, /^http:\/\/127\.0\.0\.1:\d+\/\?token=[A-Z2-7]{26,}$/);
+  const { origin, searchParams } = new URL(ui.url);
+  const target = `${origin}/?c=notes&q=leader`;
+  assert.strictEqual((await fetch(target)).status, 401);
+  const headers = { Authorization: `Bearer ${searchParams.get('token')}` };
+  const page = await (await fetch(target, { headers })).text();
   assert.ok(page.includes('elects'));
   ui.close();
   await assert.rejects(fetch(ui.url));

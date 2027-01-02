@@ -11,7 +11,7 @@ import (
 
 // Running is a dashboard serving in the background.
 type Running struct {
-	URL string
+	URL string // opens the dashboard; holds this run's secret
 	srv *http.Server
 	end context.CancelFunc
 }
@@ -25,8 +25,9 @@ func Start(cfg Config, port int) (*Running, error) {
 	}
 	p := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 	ctx, end := context.WithCancel(context.Background())
+	ui := New(cfg)
 	srv := &http.Server{
-		Handler:           New(cfg).Handler(p),
+		Handler:           ui.Handler(p),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		// Stopping cancels the requests still running.
@@ -37,7 +38,7 @@ func Start(cfg Config, port int) (*Running, error) {
 			cfg.logger().Error("ui: serving", "error", err)
 		}
 	}()
-	return &Running{URL: "http://127.0.0.1:" + p + "/", srv: srv, end: end}, nil
+	return &Running{URL: ui.Link(p), srv: srv, end: end}, nil
 }
 
 // Stop ends the server. It may be called more than once.

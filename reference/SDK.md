@@ -350,6 +350,10 @@ zenith.close()
 A page on your machine that searches your collections and adds folders to them. It listens on 127.0.0.1 only and
 loads nothing from the internet. It serves while your program runs.
 
+The URL you get back ends in `?token=` and a secret made for that run. Opening it signs the browser in; a request
+without that cookie is refused with 401, and a program sends the secret as `Authorization: Bearer <secret>`. Treat
+the URL like a password: do not log it.
+
 ```ts
 const dashboard = await ui();          // or ui({ port: 7710 })
 console.log(dashboard.url);

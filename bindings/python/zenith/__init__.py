@@ -594,7 +594,9 @@ def status(*, collection: str, prefix: Optional[str] = None) -> Dict[str, Any]:
 
 
 class Dashboard:
-    """A running dashboard; ``url`` is the page. Use as a context manager, or call close()."""
+    """A running dashboard; ``url`` is the page. Use as a context manager, or call close().
+
+    ``url`` ends in ``?token=`` and a secret made for this run; without it every request is refused."""
 
     def __init__(self, handle: int, url: str):
         self._handle, self.url = handle, url

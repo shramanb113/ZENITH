@@ -573,7 +573,9 @@ One screen: pick a collection, ask a question, read the numbered passages with t
 
 It searches the collections under `--collections-dir` (default `~/.zenith/collections`), the ones `zenith-mcp` and `zenith serve --http` use, not the `--db` index of `zenith index`. It takes the same embedder flags as `zenith serve`.
 
-It listens on 127.0.0.1 only and has no accounts: any program or user on the same computer can reach it while it runs. It refuses requests addressed to another name and calls from other web pages.
+It listens on 127.0.0.1 only. The printed link ends in `?token=` and a secret made for this run; opening it sets a cookie, and every request without the cookie (or `Authorization: Bearer <secret>`) is refused with 401. The browser that `zenith ui` starts itself gets a link that works once, because other users of a computer may be able to read a program's arguments. It also refuses requests addressed to another name and calls from other web pages.
+
+Keep the printed link to yourself: it works until the dashboard stops. The secret does not protect against an administrator or programs running as you, which can read what you can. Browsers send a cookie for 127.0.0.1 to every port of it, so another local web server you open in the same browser receives the session cookie.
 
 ---
 

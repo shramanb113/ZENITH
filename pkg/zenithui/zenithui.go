@@ -1,6 +1,7 @@
 // Package zenithui starts the local dashboard of `zenith ui` from a Go program:
 // one page that searches collections and adds folders to them. It listens on
-// 127.0.0.1 only and the page loads nothing from the internet.
+// 127.0.0.1 only, lets in only who holds the link it returns, and the page
+// loads nothing from the internet.
 //
 // It is a package of its own so that importing pkg/zenith does not bring the
 // web framework in.
@@ -38,7 +39,9 @@ type Options struct {
 
 // Server is a running dashboard.
 type Server struct {
-	// URL is the page to open in a browser on this machine.
+	// URL is the page to open in a browser on this machine. It ends in
+	// ?token= and a secret made for this run, without which every request is
+	// refused: do not log it. A program sends it as "Authorization: Bearer".
 	URL     string
 	running *webui.Running
 	manager *collections.Manager

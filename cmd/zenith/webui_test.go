@@ -5,8 +5,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -52,19 +54,36 @@ func TestUI_ServesOnLoopbackUntilStopped(t *testing.T) {
 	if !strings.HasPrefix(url, "http://127.0.0.1:") {
 		t.Errorf("opened %q", url)
 	}
-	res, err := http.Get(url)
-	if err != nil {
-		t.Fatal(err)
+	// fetch opens a link as a browser does, keeping the cookie.
+	fetch := func(link string) (int, string) {
+		jar, _ := cookiejar.New(nil)
+		res, err := (&http.Client{Jar: jar}).Get(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
 	}
-	body, _ := io.ReadAll(res.Body)
-	res.Body.Close()
-	if res.StatusCode != 200 || !strings.Contains(string(body), "Add folder") || !strings.Contains(string(body), "Keyword search only") {
-		t.Errorf("status %d: %s", res.StatusCode, body)
+	code, body := fetch(url)
+	if code != 200 || !strings.Contains(body, "Add folder") || !strings.Contains(body, "Keyword search only") {
+		t.Errorf("status %d: %s", code, body)
+	}
+	if code, _ := fetch(url); code != 401 {
+		t.Errorf("the browser's link worked twice: %d", code)
+	}
+	bare, _, _ := strings.Cut(url, "?")
+	if code, _ := fetch(bare); code != 401 {
+		t.Errorf("the address without a token: %d", code)
+	}
+	printed := regexp.MustCompile(`http://\S+`).FindString(out.String())
+	if printed == url {
+		t.Error("the printed link is the one-time one")
+	}
+	if code, _ := fetch(printed); code != 200 {
+		t.Errorf("the printed link %q: %d", printed, code)
 	}
 	stop()
-	if !strings.Contains(out.String(), url) {
-		t.Errorf("the address was not printed: %q", out.String())
-	}
 	if _, err := http.Get(url); err == nil {
 		t.Error("still serving after it was stopped")
 	}

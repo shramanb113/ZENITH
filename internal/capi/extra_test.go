@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,7 +145,8 @@ func TestCollectionStatusAndUI(t *testing.T) {
 	if !strings.HasPrefix(url, "http://127.0.0.1:") {
 		t.Fatal(url)
 	}
-	res, err := http.Get(url + "?c=Notes.v1&q=leader")
+	jar, _ := cookiejar.New(nil)
+	res, err := (&http.Client{Jar: jar}).Get(url + "&c=Notes.v1&q=leader")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -213,8 +213,10 @@ flowchart LR
 ## Dashboard
 
 ```bash
-zenith ui      # opens http://127.0.0.1:7710 in your browser
+zenith ui      # opens the dashboard in your browser, at 127.0.0.1:7710
 ```
+
+Only the link it prints, which holds a secret made for that run, lets a browser in.
 
 Ask a question, read the passages it found with their file and lines, and add folders. See [`zenith ui`](reference/REFERENCE.md#zenith-ui).
 

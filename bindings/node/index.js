@@ -455,7 +455,8 @@ const dashboards = new Set();
 
 /**
  * Start the dashboard over the collections (as configure() set them) and return {url, close()}.
- * It listens on 127.0.0.1 only and loads nothing from the internet.
+ * It listens on 127.0.0.1 only and loads nothing from the internet. url holds the
+ * secret that signs a browser in.
  */
 async function ui(o = {}) {
   const { port } = options('ui', o, ['port']);

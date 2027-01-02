@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -57,7 +58,14 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(zenith.status(collection="notes")["ids"], ["a"])
         with zenith.ui() as dashboard:
             self.assertTrue(dashboard.url.startswith("http://127.0.0.1:"))
-            with urllib.request.urlopen(dashboard.url + "?c=notes&q=leader") as res:
+            link = urllib.parse.urlsplit(dashboard.url)
+            target = f"{link.scheme}://{link.netloc}/?c=notes&q=leader"
+            with self.assertRaises(urllib.error.HTTPError) as refused:
+                urllib.request.urlopen(target)
+            self.assertEqual(refused.exception.code, 401)
+            token = urllib.parse.parse_qs(link.query)["token"][0]
+            signed = urllib.request.Request(target, headers={"Authorization": f"Bearer {token}"})
+            with urllib.request.urlopen(signed) as res:
                 self.assertIn("elects", res.read().decode())
         with self.assertRaises(urllib.error.URLError):
             urllib.request.urlopen(dashboard.url, timeout=5)

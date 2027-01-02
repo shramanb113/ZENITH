@@ -4,12 +4,14 @@
 // the MCP server use.
 //
 // The page can read local files through "Add folder", so the server answers
-// only requests addressed to it as this machine (DNS rebinding) and only calls
+// only requests addressed to it as this machine (DNS rebinding), that carry the
+// secret of this run (other programs and users of the machine), and only calls
 // made by its own page (cross-site requests). It must listen on loopback.
 package webui
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
@@ -45,7 +47,11 @@ type Server struct {
 	cfg Config
 	ana *analysis.StandardAnalyzer
 
-	mu    sync.Mutex
+	secret string // lets a request in, for as long as the server runs
+
+	mu     sync.Mutex
+	launch string // lets one browser in, once: see LaunchLink
+
 	files map[string]tally // what each collection holds, by id
 }
 
@@ -57,7 +63,7 @@ func New(cfg Config) *Server {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	return &Server{cfg: cfg, ana: analysis.NewStandardAnalyzer(), files: map[string]tally{}}
+	return &Server{cfg: cfg, ana: analysis.NewStandardAnalyzer(), secret: rand.Text(), files: map[string]tally{}}
 }
 
 // Handler serves the dashboard to a browser on this machine, which reaches it
@@ -76,7 +82,7 @@ func (s *Server) Handler(port string) http.Handler {
 	mux.Handle("GET "+gothic.FrameworkPrefix+"/{path...}", gothic.Assets())
 	mux.Handle("POST "+gothic.FrameworkPrefix+"/rpc/{name}", gothic.RPC(procedures))
 
-	return s.recover(guard(port, policy(gothic.ImportMap()), mux))
+	return s.recover(guard(port, policy(gothic.ImportMap()), s.auth(port, mux)))
 }
 
 // policy is the page's Content-Security-Policy. The one inline script Gothic

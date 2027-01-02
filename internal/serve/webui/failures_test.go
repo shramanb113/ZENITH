@@ -146,7 +146,7 @@ func TestOtherEmbeddingModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ := quietManager(t, collections.Config{Root: root, Embedder: namedEmbedder{embedding.NewDeterministicEmbedder(384), "model-b"}})
-	h := s.Handler("7710")
+	h := signedIn(s)
 	w := get(h, "/?q=refunds")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "That did not work") {
 		t.Errorf("status %d: %s", w.Code, w.Body)

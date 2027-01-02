@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"strings"
 	"testing"
 
@@ -12,7 +13,8 @@ import (
 
 func get(t *testing.T, url string) (int, string) {
 	t.Helper()
-	res, err := http.Get(url)
+	jar, _ := cookiejar.New(nil)
+	res, err := (&http.Client{Jar: jar}).Get(url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +39,7 @@ func TestStart_ServesAndStops(t *testing.T) {
 	if !strings.HasPrefix(s.URL, "http://127.0.0.1:") {
 		t.Fatalf("url %q", s.URL)
 	}
-	code, page := get(t, s.URL+"?c=notes&q=leader")
+	code, page := get(t, s.URL+"&c=notes&q=leader")
 	if code != 200 || !strings.Contains(page, "notes") || !strings.Contains(page, "elects") {
 		t.Fatalf("%d %s", code, page)
 	}

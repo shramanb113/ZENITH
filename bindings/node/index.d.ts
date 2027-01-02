@@ -91,9 +91,9 @@ export class Database {
   /** addMany off the event loop. */
   addManyAsync(docs: Iterable<BatchDoc>, options?: JobOptions): Promise<number>;
   /** Read a PDF or text file, cut it into passages and store them all at once. Returns the passage count. */
-  addFile(path: string, options?: { id?: string; attrs?: Record<string, string | number | boolean>; source?: string; root?: string; replaceDocument?: boolean; maxNew?: number }): number;
+  addFile(path: string, options?: { id?: string; attrs?: Attrs; source?: string; root?: string; replaceDocument?: boolean; maxNew?: number }): number;
   /** addFile off the event loop. */
-  addFileAsync(path: string, options?: { id?: string; attrs?: Record<string, string | number | boolean>; source?: string; root?: string; replaceDocument?: boolean; maxNew?: number } & JobOptions): Promise<number>;
+  addFileAsync(path: string, options?: { id?: string; attrs?: Attrs; source?: string; root?: string; replaceDocument?: boolean; maxNew?: number } & JobOptions): Promise<number>;
   /** Index every text file and PDF of a folder; running it again picks up changes. */
   addDir(dir: string, options?: FolderOptions): FolderReport;
   addDirAsync(dir: string, options?: FolderOptions & JobOptions): Promise<FolderReport>;
@@ -140,7 +140,7 @@ export interface IndexRequest extends JobOptions {
   documents?: Iterable<{ id: string; text: string; metadata?: Metadata }>;
   metadata?: Metadata;
 }
-export interface IndexReport { added: number; updated: number; unchanged: number; removed: number; failed: string[]; /** the local copy, when path was an address */ path?: string }
+export interface IndexReport { added: number; updated: number; unchanged: number; removed: number; failed: string[]; /** false: the collection is searched by keywords only */ semantic: boolean; /** the local copy, when path was an address */ path?: string }
 export interface SearchRequest {
   collection: string;
   query: string;
@@ -157,14 +157,15 @@ export interface SearchRequest {
   contextBudget?: number;
 }
 export interface Source { n: number; /** the passage itself, as it appears in context */ text: string; id: string; file: string | null; startLine: number | null; endLine: number | null; page: number | null; /** 0-1: how likely the passage answers the query; low on every source means the answer is probably not there */ relevance: number; metadata: Metadata }
-export interface Evidence { context: string; sources: Source[]; tokens: number; truncated: boolean }
+export interface Evidence { context: string; sources: Source[]; tokens: number; truncated: boolean; /** false: the search was by keywords only */ semantic: boolean }
 export function index(request: IndexRequest): Promise<IndexReport>;
 export function search(request: SearchRequest): Promise<Evidence>;
 export function read(request: { collection: string; file?: string; id?: string; startLine?: number; endLine?: number; page?: number; maxTokens?: number }): Promise<{ text: string; startLine: number; endLine: number; page: number; truncated: boolean }>;
 export function remove(request: { collection: string; path?: string; file?: string; id?: string }): Promise<boolean>;
 export function close(): Promise<boolean>;
 export function status(request: { collection: string; prefix?: string }): Promise<{ ids: string[]; count: number; semantic: boolean; stale: number; checked: number }>;
-/** The dashboard over the collections, on 127.0.0.1 only. It keeps the process alive until closed. */
+/** The dashboard over the collections, on 127.0.0.1 only. It keeps the process alive until closed.
+ *  url ends in ?token= and a secret made for this run, without which every request is refused: do not log it. */
 export function ui(options?: { port?: number }): Promise<{ url: string; close(): void }>;
 /** Merge the segments of an index that is not open. */
 export function compact(path: string): { before: number; after: number };
