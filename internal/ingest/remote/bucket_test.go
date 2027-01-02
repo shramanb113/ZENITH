@@ -2,6 +2,8 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -23,6 +25,9 @@ func TestMain(m *testing.M) {
 
 func fakeTool(source string) int {
 	args := os.Args[1:]
+	if os.Getenv("FAKE_FAIL") == "" && (slices.Contains(args, "list-objects-v2") || args[0] == "ls" || args[0] == "list") {
+		return fakeList(source, args)
+	}
 	_ = os.WriteFile(os.Getenv("FAKE_ARGS"), []byte(strings.Join(args, "\n")), 0o600)
 	var dest, from string
 	for _, a := range args {
@@ -56,6 +61,37 @@ func fakeTool(source string) int {
 	})
 	if err != nil {
 		return 1
+	}
+	return 0
+}
+
+// fakeList prints source's files, and FAKE_NAME if set, as each tool does.
+func fakeList(source string, args []string) int {
+	entries, _ := os.ReadDir(source)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if n := os.Getenv("FAKE_NAME"); n != "" {
+		names = append(names, n)
+	}
+	last := args[len(args)-1]
+	switch {
+	case slices.Contains(args, "list-objects-v2"):
+		if i := slices.Index(args, "--prefix"); i >= 0 {
+			for j := range names {
+				names[j] = args[i+1] + names[j]
+			}
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(names)
+	case args[0] == "ls":
+		for _, n := range names {
+			os.Stdout.WriteString(strings.TrimSuffix(last, "**") + n + "\n")
+		}
+	default:
+		for _, n := range names {
+			os.Stdout.WriteString("INFO: " + n + "; Content Length: 1.00 B\n")
+		}
 	}
 	return 0
 }
@@ -144,6 +180,34 @@ func TestFetch_Buckets(t *testing.T) {
 	}
 	if got := Redact("https://acct.blob.core.windows.net/box?sig=s3cretTOKEN"); strings.Contains(got, "s3cretTOKEN") {
 		t.Errorf("Redact kept the token: %s", got)
+	}
+}
+
+func TestFetch_NameThatLeavesTheFolder(t *testing.T) {
+	for _, c := range []struct{ tool, address string }{
+		{"aws", "s3://my-bucket/docs"},
+		{"gsutil", "gs://my-bucket"},
+		{"azcopy", "https://acct.blob.core.windows.net/box"},
+	} {
+		for _, name := range []string{"../../evil.md", `a\..\..\evil.md`, "a/.. /evil.md", "/etc/evil", "C:/evil.md"} {
+			t.Run(c.tool+" "+name, func(t *testing.T) {
+				source, argsFile := fakeOnPath(t, c.tool)
+				_ = os.WriteFile(filepath.Join(source, "a.md"), []byte("a"), 0o600)
+				t.Setenv("FAKE_NAME", name)
+				o := Options{Root: t.TempDir()}
+				if _, err := Fetch(context.Background(), c.address, o); !errors.Is(err, ErrAddress) {
+					t.Fatalf("error: %v", err)
+				}
+				if _, err := os.Stat(argsFile); err == nil {
+					t.Error("the copy was still run")
+				}
+			})
+		}
+	}
+	for _, name := range []string{"a..b.md", "..hidden/x", "notes...md", "2024-01-01T10:00.log", "dir/"} {
+		if leavesFolder(name) {
+			t.Errorf("%q refused", name)
+		}
 	}
 }
 

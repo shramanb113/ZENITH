@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var (
@@ -99,20 +100,28 @@ func fetchBucket(ctx context.Context, src source, dir string) error {
 	if err != nil {
 		return fmt.Errorf("%s was not found: %s", t.name, t.hint)
 	}
+	list := listArgs(src)
 	if ext := strings.ToLower(filepath.Ext(path)); ext == ".bat" || ext == ".cmd" {
-		for _, a := range args {
+		for _, a := range append(list, args...) {
 			if strings.ContainsAny(a, "&|<>^%!\"\r\n") {
 				return refuse("%s is a batch file here, which cannot be given %q safely (a SAS token needs the .exe)", t.name, "&|<>^%!")
 			}
 		}
 	}
+	command := func(args []string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, path, args...)
+		cmd.Env = append(os.Environ(), "AWS_PAGER=", "AWS_CLI_AUTO_PROMPT=off", "CLOUDSDK_CORE_DISABLE_PROMPTS=1")
+		cmd.WaitDelay = 5 * time.Second
+		return cmd
+	}
+	if err := checkNames(ctx, src, command(list), t); err != nil {
+		return err
+	}
 	created, err := makeDir(dir)
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Env = append(os.Environ(), "AWS_PAGER=", "AWS_CLI_AUTO_PROMPT=off", "CLOUDSDK_CORE_DISABLE_PROMPTS=1")
-	out, err := run(cmd)
+	out, err := run(command(args))
 	if err == nil {
 		return nil
 	}
@@ -122,6 +131,11 @@ func fetchBucket(ctx context.Context, src source, dir string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	return toolError(t, src, out, err)
+}
+
+// toolError reports a failed run with its output, secrets removed.
+func toolError(t bucketTool, src source, out []byte, err error) error {
 	msg := redactOutput(string(out), src.secret)
 	if msg == "" {
 		msg = err.Error()
