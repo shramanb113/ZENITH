@@ -94,6 +94,13 @@ type Reader struct {
 // maxObjStmDepth bounds how often reading one object stream may need another.
 const maxObjStmDepth = 32
 
+// maxObject bounds the object numbers a file may use, so that a few bytes
+// cannot make the reader reserve a huge table. 1<<23 is the PDF
+// specification's own limit; the file's size is a far tighter one for small files.
+func (r *Reader) maxObject() int {
+	return int(min(1<<23, 1<<16+r.end))
+}
+
 type xref struct {
 	ptr      objptr
 	inStream bool
@@ -231,12 +238,12 @@ func readXrefStream(r *Reader, b *buffer) ([]xref, objptr, dict, error) {
 		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref stream does not have type XRef")
 	}
 	size, ok := strm.hdr["Size"].(int64)
-	if !ok {
+	if !ok || size < 0 {
 		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref stream missing Size")
 	}
-	table := make([]xref, size)
 
-	table, err := readXrefStreamData(r, strm, table, size)
+	// The table grows as entries are read: Size is only the file's word.
+	table, err := readXrefStreamData(r, strm, nil, size)
 	if err != nil {
 		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: %v", err)
 	}
@@ -297,7 +304,7 @@ func readXrefStreamData(r *Reader, strm stream, table []xref, size int64) ([]xre
 	var w []int
 	for _, x := range ww {
 		i, ok := x.(int64)
-		if !ok || int64(int(i)) != i {
+		if !ok || i < 0 || i > 8 { // a field is an int: at most 8 bytes
 			return nil, fmt.Errorf("invalid W array %v", objfmt(ww))
 		}
 		w = append(w, int(i))
@@ -336,8 +343,11 @@ func readXrefStreamData(r *Reader, strm stream, table []xref, size int64) ([]xre
 			v2 := decodeInt(buf[w[0] : w[0]+w[1]])
 			v3 := decodeInt(buf[w[0]+w[1] : w[0]+w[1]+w[2]])
 			x := int(start) + i
-			for cap(table) <= x {
-				table = append(table[:cap(table)], xref{})
+			if x < 0 || x >= r.maxObject() {
+				return nil, fmt.Errorf("object number %d out of range", x)
+			}
+			for len(table) <= x {
+				table = append(table, xref{})
 			}
 			if table[x].ptr != (objptr{}) {
 				continue
@@ -370,7 +380,7 @@ func decodeInt(b []byte) int {
 func readXrefTable(r *Reader, b *buffer) ([]xref, objptr, dict, error) {
 	var table []xref
 
-	table, err := readXrefTableData(b, table)
+	table, err := readXrefTableData(b, table, r.maxObject())
 	if err != nil {
 		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: %v", err)
 	}
@@ -395,7 +405,7 @@ func readXrefTable(r *Reader, b *buffer) ([]xref, objptr, dict, error) {
 		if tok != keyword("xref") {
 			return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref Prev does not point to xref")
 		}
-		table, err = readXrefTableData(b, table)
+		table, err = readXrefTableData(b, table, r.maxObject())
 		if err != nil {
 			return nil, objptr{}, nil, fmt.Errorf("malformed PDF: %v", err)
 		}
@@ -408,7 +418,7 @@ func readXrefTable(r *Reader, b *buffer) ([]xref, objptr, dict, error) {
 	}
 
 	size, ok := trailer[name("Size")].(int64)
-	if !ok {
+	if !ok || size < 0 {
 		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: trailer missing /Size entry")
 	}
 
@@ -419,7 +429,7 @@ func readXrefTable(r *Reader, b *buffer) ([]xref, objptr, dict, error) {
 	return table, objptr{}, trailer, nil
 }
 
-func readXrefTableData(b *buffer, table []xref) ([]xref, error) {
+func readXrefTableData(b *buffer, table []xref, maxObject int) ([]xref, error) {
 	for {
 		tok := b.readToken()
 		if tok == keyword("trailer") {
@@ -438,6 +448,9 @@ func readXrefTableData(b *buffer, table []xref) ([]xref, error) {
 				return nil, fmt.Errorf("malformed xref table")
 			}
 			x := int(start) + i
+			if x < 0 || x >= maxObject {
+				return nil, fmt.Errorf("object number %d out of range", x)
+			}
 			for cap(table) <= x {
 				table = append(table[:cap(table)], xref{})
 			}
@@ -892,6 +905,9 @@ func applyFilter(rd io.Reader, name string, param Value) io.Reader {
 			return zr
 		}
 		columns := param.Key("Columns").Int64()
+		if columns < 0 || columns > 1<<20 {
+			panic(fmt.Errorf("unsupported predictor row of %d columns", columns))
+		}
 		switch pred.Int64() {
 		default:
 			if DebugOn {

@@ -10,7 +10,9 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 - Fix: some malformed PDF files could hang or crash indexing. They are now refused or end with an error.
 - Fix: 40-bit encrypted PDFs were read as noise, and pages using the `"` text operator lost their text.
 - Fix: an empty filter condition (`{"year": {}}`) is now an error. It used to match every document with a
-  number in that field. In JavaScript, `{ year: { gte: undefined } }` is such a condition.
+  number in that field. In JavaScript, `{ year: { gte: undefined } }` is such a condition. So is a range
+  whose bounds are all `null`.
+- Fix: a search with `Explain()` left out results that matched only by the beginning or sound of a word.
 
 ## 0.3.2
 
