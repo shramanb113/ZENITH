@@ -234,6 +234,17 @@ On macOS the downloaded binaries are not signed, so a browser download is blocke
 
 The index follows your files. Delete one and `zenith index` (or `zenith prune`) drops its documents; `zenith prune --dry-run` shows what would go first. Only files that are certainly gone are dropped, and `zenith search` hides their results meanwhile. Run the dry run first on Linux and macOS: files on a drive or share that is not mounted look deleted there. `zenith watch run ~/Documents` keeps it up to date as you work (`zenith watch add` and `zenith watch start` for a saved list), and `zenith search` in another terminal can read it meanwhile.
 
+### Index a git repository
+
+```bash
+zenith index https://github.com/owner/repo
+zenith index git@github.com:owner/repo.git --ref v1.2.0
+```
+
+Your installed `git` fetches a shallow copy into `~/.zenith/sources`, and results cite the files there. Run the command again to fetch the latest version. Private repositories use your own git login; ZENITH never sees a password. Nothing in the repository is run.
+
+For files in a bucket, copy them down first and index the folder: `aws s3 sync s3://your-bucket ./bucket-copy` then `zenith index ./bucket-copy`.
+
 ## Faster indexing on a graphics card
 
 Measured on one laptop (RTX 3050): indexing 902 files took 212 s on the card against 316 s on the CPU.

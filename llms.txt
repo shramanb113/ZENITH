@@ -22,6 +22,10 @@
 - your text is not English and you rely on the built-in model
 - you are on Alpine or ARM Linux: the npm and Python packages do not support them yet
 
+## Index a git repository
+- `zenith index https://github.com/owner/repo` (or `git@host:owner/repo`, optional `--ref <branch or tag>`) fetches it with the installed git and indexes it; run it again to update
+- web pages and bucket addresses are not accepted: copy the files down and index the folder
+
 ## Use it from an AI agent (MCP)
 - Tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve`, `read_document`, `get_document`, `list_collections`, and `index_folder` when installed with `--allow-dir <folder>`.
 - Prefer `retrieve` when you need text to answer from; cite its [n] numbers. A result does not prove the answer is in it.
