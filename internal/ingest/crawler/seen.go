@@ -7,6 +7,7 @@ package crawler
 import (
 	"context"
 	"crypto/sha256"
+	"github.com/shramanb113/ZENITH/internal/ingest/sharedfile"
 	"io"
 	"log/slog"
 	"os"
@@ -29,7 +30,7 @@ func awaitContent(ctx context.Context, path string) {
 }
 
 func hashFile(path string) (sum [sha256.Size]byte, ok bool) {
-	f, err := os.Open(path)
+	f, err := sharedfile.Open(path)
 	if err != nil {
 		return sum, false
 	}
