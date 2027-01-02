@@ -7,6 +7,8 @@ It searches code and documents by words, typos, sound and meaning, with file and
 One install, no server, and no API key with the built-in model.
 
 [![CI](https://github.com/shramanb113/ZENITH/actions/workflows/ci.yml/badge.svg)](https://github.com/shramanb113/ZENITH/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/shramanb113/ZENITH/branch/main/graph/badge.svg)](https://codecov.io/gh/shramanb113/ZENITH)
+[![Go Reference](https://pkg.go.dev/badge/github.com/shramanb113/ZENITH.svg)](https://pkg.go.dev/github.com/shramanb113/ZENITH/pkg/zenith)
 [![npm](https://img.shields.io/npm/v/zenith-search)](https://www.npmjs.com/package/zenith-search)
 [![Release](https://img.shields.io/github/v/release/shramanb113/ZENITH)](https://github.com/shramanb113/ZENITH/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
