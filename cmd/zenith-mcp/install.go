@@ -350,9 +350,16 @@ func runInstall(args []string) int {
 	for _, d := range allow {
 		serverArgs = append(serverArgs, "--allow-dir", d)
 	}
-	if *allowRemote {
-		serverArgs = append(serverArgs, "--allow-remote")
-	}
+	// Left out, a reinstall keeps what is configured; =false turns it off.
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "allow-remote" {
+			arg := "--allow-remote"
+			if !*allowRemote {
+				arg += "=false"
+			}
+			serverArgs = append(serverArgs, arg)
+		}
+	})
 
 	exe, err := os.Executable()
 	if err != nil {

@@ -71,7 +71,7 @@ func lockCopy(ctx context.Context, dir string) (func(), error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		l, err := acquireLock(dir + ".zenith-copy")
+		l, err := acquireLock(dir + "+zenith-copy") // "+" is in no folder name of a copy
 		if err == nil {
 			return l.release, nil
 		}
