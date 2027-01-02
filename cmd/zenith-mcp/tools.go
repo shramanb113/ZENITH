@@ -25,7 +25,7 @@ type toolOptions struct {
 	// not offered.
 	AllowDirs []string
 }
-
+
 // filterHelp is what a model reads to write a filter, so it names every operator.
 const filterHelp = "Optional filter on document attrs. Operators: {\"op\":\"eq\",\"field\":\"tenant\",\"value\":\"acme\"}; in with \"values\":[...]; range with \"min\" and/or \"max\" (numbers); prefix and contains with a string \"value\"; exists with only \"field\"; and, or, not with \"args\":[filters]."
 
