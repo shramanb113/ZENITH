@@ -84,9 +84,10 @@ class RemoteModels(unittest.TestCase):
 
     def test_configure_takes_the_api_embedder_for_collections(self):
         self.addCleanup(zenith.configure)
-        # Collections stay open for the life of the process, so Windows keeps their files.
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        # Collections stay open until closed: close before the folder goes (cleanups run last first).
+        self.addCleanup(zenith.close)
         zenith.configure(dir=d, api_embedder={"url": self.url, "model": "m"})
         zenith.index(collection="c", documents=[{"id": "a", "text": "alpha"}])
         zenith.search(collection="c", query="alpha")
