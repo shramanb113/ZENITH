@@ -12,11 +12,16 @@
 - Go: `go get github.com/shramanb113/ZENITH/pkg/zenith`, (0.2.1 or later). For search by meaning pass an API key (`zenith.WithAPIEmbedder`) or Ollama (`zenith.WithOllama`); the offline alternative, the built-in model, needs a C compiler and, once per machine, `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest`. With neither, search is keyword-only
 - TypeScript and Python: `index`, `search`, `read`, `remove` on named collections ([guide](reference/SDK.md)). Node: `npm install zenith-search`. Python: `pip install zenith-search`.
 - Ollama or your own API key instead of the built-in model: [guide](reference/EMBEDDERS.md). The key is read from `ZENITH_EMBED_API_KEY`.
-- Any language: build `libzenith` (C ABI, two functions: `zenith_call`, `zenith_free`) or call the HTTP API.
+- Any language: build `libzenith` (C ABI, two functions: `zenith_call`, `zenith_free`) or call the HTTP API (`zenith serve`, [OpenAPI](reference/openapi.json)).
+
+## Change ZENITH's code
+- [AGENTS.md](AGENTS.md): layout, what to edit, how to test, invariants
+- [Contributing](CONTRIBUTING.md)
 
 ## Docs
 - [README](README.md)
 - [Agent guide](AGENTS.md)
+- [Reference](reference/REFERENCE.md)
 - [Building with ZENITH (skill)](skills/zenith/SKILL.md)
 - [JavaScript examples](examples/javascript/README.md)
 - [Glossary](GLOSSARY.md)

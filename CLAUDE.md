@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository. It describes the architecture; [AGENTS.md](AGENTS.md) has the full layout, a "to change X, edit here" table, the verify commands and the invariants.
 
 ## Commands
 
@@ -27,19 +27,24 @@ The gRPC server loads the index from `zenith.db` on startup and saves it on grac
 ## Repository layout
 
 ```
-cmd/        binaries: zenith (CLI+HTTP), server (gRPC), zenith-mcp, client
+cmd/        binaries: zenith (CLI+HTTP), server (gRPC), zenith-mcp, client, zenith-assets; libzenith (C library)
 pkg/zenith  the public Go library — the one supported way to open an index
 internal/
-  core/     search engine: index, segment, ann, analysis, ranking, querycache, retrieval, config
+  core/     search engine: index, segment, ann, analysis, ranking, relevance, querycache, retrieval, config, chunkid
   store/    persistence: storage (Pebble embedding cache + wal), legacyimport, fsx (fault injection)
-  ai/       models: embedding, localembedder (ONNX), modelspec, reranker
-  ingest/   file extraction: pdf, image, crawler, fileindex, watchlist
-  serve/    network surfaces: server (gRPC), sidecar (HTTP), collections, metrics, activitylog, autostart
-design/     long-form design docs: DECISIONS, FORMAT, QUERYCACHE
-bench/ demo/ scripts/ deploy/   tooling, kept out of the library import graph
+  ai/       models: embedding, localembedder (ONNX), modelspec, reranker, gpu, assetfetch
+  ingest/   file extraction: files, chunk, pdf, image, crawler, reconcile, fileindex, watchlist
+  serve/    network surfaces: server (gRPC), sidecar (HTTP), collections, boot, filterform, metrics, activitylog, autostart
+  capi/     the JSON API behind libzenith
+  proto/    gRPC schema (generated Go in gen/go)
+bindings/   python, node, mcp-npm, langchain, ai-sdk, mastra
+integrations/ skills/   setup files for AI coding tools
+reference/  user docs and openapi.json
+design/     long-form design docs: DECISIONS, FORMAT, EVAL, QUERYCACHE, HARD_PROBLEMS
+bench/      benchmarks, a separate Go module
+scripts/ examples/ demo/ deploy/ site/   tooling, examples and website
 ```
 
- 
 ## Architecture
 
 Every command and server opens the index through `pkg/zenith` (`internal/serve/boot.OpenDB`; `boot.OpenReadOnly` for commands that only read), which owns an index engine and a write-ahead log. There is one durability path.
@@ -94,12 +99,10 @@ There used to be a separate FastAPI/Python sidecar (`nerve/`) serving the same m
 
 ## Key Wiring
 
-`cmd/server/main.go` is the assembly point:
+`pkg/zenith.Open` (`pkg/zenith/zenith.go`) is the assembly point: it builds the analyzer, the ranker, the embedder and `index.NewEngine`, and owns the write-ahead log. Commands and servers pick options (embedder, caches) and call it, the servers and CLI through `internal/serve/boot`:
 
 ```
-StandardAnalyzer → localembedder (ONNX) or DeterministicEmbedder → CachingEmbedder
-RRFRanker
-index.NewEngine(config, embedder, scorer, analyzer) → gRPC server
+cmd/server: localembedder or remote → CachingEmbedder → boot.OpenDB → zenith.Open → server.ZenithServer (gRPC)
 ```
 
 Index persistence is the segment format, not Pebble. `engine.Save(path)` / `engine.Load(path)` use the segment format documented in `design/FORMAT.md`: `zenith.db` is a small manifest, segments live beside it as `zenith.db.seg-NNNNNN`. `Save` to the bound path is an _incremental flush_ (the delta becomes one new segment; cost ∝ the delta, not the index), `Save` to another path exports a merged copy, `Compact()` merges segments without holding the engine lock, and `Load` memory-maps the files. Commit = fsync the segment, then atomically rename the manifest; orphans are deleted on open. Old gob files (v4/v5) are refused with `*LegacyFormatError` (matches `ErrIncompatibleVersion`) until `zenith migrate` converts them; `Save` will not overwrite one.
