@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"net"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,8 @@ import (
 	"github.com/shramanb113/ZENITH/internal/serve/collections"
 	"github.com/shramanb113/ZENITH/internal/serve/metrics"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // Config holds sidecar limits and identity. Zero values take the defaults noted.
@@ -136,7 +139,28 @@ func New(cfg Config) *Server {
 }
 
 // Handler returns the HTTP routes.
-func (s *Server) Handler() http.Handler {
+func (s *Server) Handler() http.Handler { return recoverHTTP(s.handler()) }
+
+// recoverHTTP answers a panicking request with a 500. net/http would survive
+// it, but only by dropping the connection without an answer.
+func recoverHTTP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			v := recover()
+			if v == nil {
+				return
+			}
+			if v == http.ErrAbortHandler {
+				panic(v)
+			}
+			slog.Error("sidecar: request panicked", "path", r.URL.Path, "panic", v, "stack", string(debug.Stack()))
+			writeRouteErr(w, r, http.StatusInternalServerError, "internal", "internal error")
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	s.Register(mux)
 	if !s.cfg.LocalOnly && !s.cfg.NoWebPages {
@@ -340,7 +364,10 @@ func (s *Server) Run(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.Sweep()
+			func() {
+				defer panics.Recover("sidecar: namespace sweep", nil)
+				s.Sweep()
+			}()
 		}
 	}
 }

@@ -9,6 +9,8 @@ import (
 
 	lru "github.com/hashicorp/golang-lru/v2"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 type CachingEmbedder struct {
@@ -330,7 +332,9 @@ func (c *CachingEmbedder) flight(ctx context.Context, g *singleflight.Group, key
 		return v.([]float32), nil
 	}
 	for {
-		ch := g.DoChan(key, func() (any, error) {
+		ch := g.DoChan(key, func() (res any, err error) {
+			// DoChan runs this on its own goroutine and panics again there.
+			defer panics.Recover("embedding: request", func(perr error) { res, err = []float32(nil), perr })
 			vec, err := call()
 			if err != nil && ctx.Err() != nil {
 				err = cancelledCaller{err}

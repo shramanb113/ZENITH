@@ -68,6 +68,8 @@ import (
 	"github.com/shramanb113/ZENITH/internal/core/ranking"
 	"github.com/shramanb113/ZENITH/internal/core/relevance"
 	"github.com/shramanb113/ZENITH/internal/store/storage/wal"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 const maxIDBytes = 512
@@ -247,6 +249,7 @@ func Open(path string, opt ...Option) (*DB, error) {
 		calib:    make(chan struct{}, 1),
 	}
 	db.closing, db.stopRemotes = context.WithCancel(context.Background())
+	eng.OnPanic(func(err error) { _ = db.poisoned(err) })
 	if tc, ok := any(emb).(embedding.TokenCounter); ok && tc.TokenBudget() > 0 {
 		db.window = tc
 		if !o.chunking.Disabled {
@@ -928,6 +931,15 @@ func (db *DB) checkpointIfWALTooLarge() {
 // It periodically checkpoints, bounding WAL growth.
 // stop is passed in because Close clears db.ckptStop while the loop is still
 // shutting down.
+func (db *DB) checkpointTick() {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	defer panics.Recover("zenith: checkpoint", func(err error) { _ = db.poisoned(err) })
+	if !db.closed.Load() {
+		db.startCheckpointAsyncLocked()
+	}
+}
+
 func (db *DB) checkpointLoop(interval time.Duration, stop <-chan struct{}) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -936,11 +948,7 @@ func (db *DB) checkpointLoop(interval time.Duration, stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-ticker.C:
-			db.mu.Lock()
-			if !db.closed.Load() {
-				db.startCheckpointAsyncLocked()
-			}
-			db.mu.Unlock()
+			db.checkpointTick()
 		}
 	}
 }
@@ -978,7 +986,11 @@ func (db *DB) Close() (err error) {
 		// can be waited for here.
 		db.ckptWG.Wait()
 
-		if db.path != "" && !db.opts.readOnly {
+		// After a panic memory may be half changed: the log holds the writes, so
+		// the next open replays them instead.
+		sound := db.poison.Load() == nil
+
+		if db.path != "" && !db.opts.readOnly && sound {
 			if saveErr := db.checkpointSyncLocked(); saveErr != nil {
 				err = saveErr
 			}
@@ -995,8 +1007,10 @@ func (db *DB) Close() (err error) {
 		// releases address space everywhere).
 		if db.engine != nil && db.path != "" && !db.opts.readOnly {
 			db.engine.WaitANN() // a graph still being built is worth saving
-			if saveErr := db.engine.SaveANN(); saveErr != nil {
-				slog.Warn("zenith: could not save the ANN graph", "error", saveErr)
+			if sound {
+				if saveErr := db.engine.SaveANN(); saveErr != nil {
+					slog.Warn("zenith: could not save the ANN graph", "error", saveErr)
+				}
 			}
 		}
 		if db.engine != nil {

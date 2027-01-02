@@ -6,10 +6,13 @@
 package metrics
 
 import (
+	"math"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // latencyBuckets spans 1ms to ~8.2s (prometheus.ExponentialBuckets(0.001, 2, 14)).
@@ -152,7 +155,11 @@ func RegisterIndexDocuments(count func() float64) {
 	Registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "zenith_index_documents",
 		Help: "Live document count of the raw --db engine (gRPC mode only).",
-	}, count))
+	}, func() (n float64) {
+		// A scrape calls this on its own goroutine.
+		defer panics.Recover("metrics: document count", func(error) { n = math.NaN() })
+		return count()
+	}))
 }
 
 // ForgetCollection removes every series for a deleted collection's id label

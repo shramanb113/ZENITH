@@ -11,7 +11,11 @@ import (
 // a random kill to land there. With the variable unset it costs one map-free
 // string comparison.
 func failpoint(name string) {
-	if fp := os.Getenv("ZENITH_FAILPOINT"); fp != "" && fp == name {
+	switch fp := os.Getenv("ZENITH_FAILPOINT"); fp {
+	case "":
+	case name:
 		os.Exit(137)
+	case "panic:" + name: // for the recovery of background jobs
+		panic("failpoint " + name)
 	}
 }

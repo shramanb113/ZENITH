@@ -10,6 +10,8 @@ import (
 
 	"github.com/shramanb113/ZENITH/internal/core/ann"
 	"github.com/shramanb113/ZENITH/internal/store/fsx"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // The HNSW graph is persisted next to the manifest as "<manifest>.ann" so a
@@ -52,10 +54,22 @@ func (e *Engine) SaveANN() error {
 	e.annSaveMu.Lock()
 	defer e.annSaveMu.Unlock()
 
-	e.mu.RLock()
-	g, path, changes, saved := e.ann, e.dbPath, e.annChanges, e.annSaved
-	ident := e.annIdentity()
-	e.mu.RUnlock()
+	if err := e.writable(); err != nil {
+		return err
+	}
+	var (
+		g       *ann.Index
+		path    string
+		changes int64
+		saved   bool
+		ident   []byte
+	)
+	func() {
+		e.mu.RLock()
+		defer e.mu.RUnlock()
+		g, path, changes, saved = e.ann, e.dbPath, e.annChanges, e.annSaved
+		ident = e.annIdentity()
+	}()
 	if g == nil || path == "" || e.readOnly {
 		return nil
 	}
@@ -71,8 +85,26 @@ func (e *Engine) SaveANN() error {
 		return err
 	}
 	fail := func(err error) error { f.Close(); fsx.Remove(tmp); return err }
+	written := false
+	defer func() {
+		if !written { // a panic: the errors below have closed it already
+			f.Close()
+			fsx.Remove(tmp)
+		}
+	}()
+	// WriteTo releases without a defer: a panic inside must not keep writers out.
+	held := false
+	defer func() {
+		if held {
+			e.mu.RUnlock()
+		}
+	}()
 	n, err := g.WriteTo(f, ann.WriteOptions{
-		Lock: func() func() { e.mu.RLock(); return e.mu.RUnlock },
+		Lock: func() func() {
+			e.mu.RLock()
+			held = true
+			return func() { held = false; e.mu.RUnlock() }
+		},
 		Tag: func(id uint64) (uint64, bool) {
 			li, _, ok := e.locate(id)
 			if !ok {
@@ -82,6 +114,8 @@ func (e *Engine) SaveANN() error {
 		},
 		Identity: ident,
 	})
+	failpoint("ann-save")
+	written = true
 	if err != nil {
 		return fail(err)
 	}
@@ -125,6 +159,7 @@ func (e *Engine) maybeSaveANNAsyncLocked(force bool) {
 	go func() {
 		defer e.annWG.Done()
 		defer e.annSaving.Store(false)
+		defer panics.Recover("index: saving the ANN graph", e.fail)
 		if err := e.SaveANN(); err != nil {
 			slog.Warn("index: could not save the ANN graph", "error", err)
 		}

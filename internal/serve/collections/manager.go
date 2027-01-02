@@ -21,6 +21,8 @@ import (
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/serve/metrics"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // registeredRoots prevents two Managers in this process from managing the
@@ -958,15 +960,19 @@ func (m *Manager) SearchWithFacets(ctx context.Context, id, query string, facetF
 // outside that lock since it checkpoints to disk. An entry currently in use
 // (life.TryLock fails) is skipped and retried on the next sweep.
 func (m *Manager) evict(reason string, selector func() []*entry) {
-	m.mu.Lock()
-	victims := selector()
-	m.mu.Unlock()
+	var victims []*entry
+	func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		victims = selector()
+	}()
 
 	closed := 0
-	for _, e := range victims {
+	closeOne := func(e *entry) {
 		if !e.life.TryLock() {
-			continue
+			return
 		}
+		defer e.life.Unlock()
 		if e.db != nil {
 			if err := e.db.Close(); err != nil {
 				m.cfg.Log.Error("collections: close failed", "id", e.id, "error", err)
@@ -982,7 +988,9 @@ func (m *Manager) evict(reason string, selector func() []*entry) {
 			e.elem = nil
 		}
 		m.mu.Unlock()
-		e.life.Unlock()
+	}
+	for _, e := range victims {
+		closeOne(e)
 	}
 	if closed > 0 {
 		metrics.CollectionLifecycleTotal.WithLabelValues(reason).Add(float64(closed))
@@ -1029,6 +1037,7 @@ func (m *Manager) Sweep() {
 // enforceMaxOpen closes the least-recently-used open collections until the
 // open count is back at or below cfg.MaxOpen.
 func (m *Manager) enforceMaxOpen() {
+	defer panics.Recover("collections: closing over the limit", nil)
 	m.evict("closed_lru", func() []*entry {
 		over := m.openLRU.Len() - m.cfg.MaxOpen
 		if over <= 0 {
@@ -1051,7 +1060,10 @@ func (m *Manager) Run(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			m.Sweep()
+			func() {
+				defer panics.Recover("collections: idle sweep", nil)
+				m.Sweep()
+			}()
 		}
 	}
 }
@@ -1156,6 +1168,7 @@ func (m *Manager) AddDirSearchableFirst(ctx context.Context, id, dir string) (ze
 	m.bgWork.Add(1)
 	go func() {
 		defer m.bgWork.Done()
+		defer panics.Recover("collections: adding sentence vectors", nil)
 		if _, err := m.AddDir(m.bg, id, dir); err != nil && m.bg.Err() == nil {
 			m.cfg.Log.Warn("collections: sentence vectors not added", "collection", id, "folder", dir, "error", err)
 		}

@@ -12,6 +12,8 @@ import (
 	"sync"
 
 	"github.com/shramanb113/ZENITH/internal/ingest/chunk"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 type embedCall struct {
@@ -138,6 +140,16 @@ func (r *Remote) sendQueued() {
 
 func (r *Remote) fly(ctx context.Context, f *flight) {
 	defer f.cancel()
+	// settle ends the flight and fills the slot it leaves.
+	settle := func(vecs [][]float32, err error) {
+		r.q.mu.Lock()
+		defer r.q.mu.Unlock()
+		deliver(f.jobs, vecs, err)
+		delete(r.q.flights, f)
+		r.dropFinished()
+		r.sendQueued()
+	}
+	defer panics.Recover("embedding: request", func(err error) { settle(nil, err) })
 	vecs, status, err := r.request(ctx, texts(f.jobs))
 	// A refusal of the content is one text's fault: ask again caller by caller,
 	// so that it does not fail the files that shared the request.
@@ -145,19 +157,16 @@ func (r *Remote) fly(ctx context.Context, f *flight) {
 		if parts := byCall(f.jobs); len(parts) > 1 {
 			for _, part := range parts {
 				v, _, e := r.request(ctx, texts(part))
-				r.q.mu.Lock()
-				deliver(part, v, e)
-				r.q.mu.Unlock()
+				func() {
+					r.q.mu.Lock()
+					defer r.q.mu.Unlock()
+					deliver(part, v, e)
+				}()
 			}
 			vecs, err = nil, errors.New("delivered")
 		}
 	}
-	r.q.mu.Lock()
-	defer r.q.mu.Unlock()
-	deliver(f.jobs, vecs, err)
-	delete(r.q.flights, f)
-	r.dropFinished()
-	r.sendQueued()
+	settle(vecs, err)
 }
 
 // deliver hands each caller its vectors, or the error. A call already finished

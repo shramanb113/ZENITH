@@ -15,6 +15,8 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 const indexWorkers = 4 // concurrent workers for IndexDir
@@ -448,6 +450,8 @@ func (w *Watcher) removeFile(ctx context.Context, absPath, ext string) error {
 // indexFile indexes one file. indexed is false when it was skipped or failed;
 // a failure that was reported through onFileError returns no error.
 func (w *Watcher) indexFile(ctx context.Context, path string) (indexed bool, err error) {
+	// A parser or indexer that panics fails this file, not the watcher.
+	defer panics.Recover("crawler: indexing "+path, func(perr error) { indexed, err = false, perr })
 	absPath, err := filepath.Abs(path)
 	if err != nil {
 		absPath = path

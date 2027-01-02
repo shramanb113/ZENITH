@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"io"
 	"sync"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 const (
@@ -26,6 +28,7 @@ const (
 	codeInvalidRequest = -32600
 	codeMethodNotFound = -32601
 	codeInvalidParams  = -32602
+	codeInternalError  = -32603
 )
 
 type rpcRequest struct {
@@ -90,7 +93,7 @@ func (s *server) run(ctx context.Context, in io.Reader, out io.Writer) error {
 		searches = make(chan struct{}, 8)
 	)
 	answer := func(req rpcRequest) {
-		resp := s.dispatch(ctx, req)
+		resp := s.safeDispatch(ctx, req)
 		if resp == nil {
 			return
 		}
@@ -186,6 +189,16 @@ func (s *server) run(ctx context.Context, in io.Reader, out io.Writer) error {
 			return finish(err)
 		}
 	}
+}
+
+// safeDispatch is dispatch on a call's goroutine: a panic fails that call.
+func (s *server) safeDispatch(ctx context.Context, req rpcRequest) (resp *rpcResponse) {
+	defer panics.Recover("zenith-mcp "+req.Method, func(error) {
+		if req.ID != nil {
+			resp = errResp(req.ID, codeInternalError, "internal error")
+		}
+	})
+	return s.dispatch(ctx, req)
 }
 
 func toolName(params json.RawMessage) string {
