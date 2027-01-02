@@ -108,7 +108,8 @@ for (const s of evidence.sources) {
 Read around the first result:
 
 ```ts
-const hit = evidence.sources[0];
+const hit = evidence.sources[0]; // undefined when nothing matches
+if (!hit) process.exit(0);
 const around = await read({
   collection: 'engineering',
   file: hit.file!,
@@ -144,6 +145,8 @@ for s in evidence["sources"]:
 ```
 
 ```python
+if not evidence["sources"]:
+    raise SystemExit("nothing matched")
 hit = evidence["sources"][0]
 around = zenith.read(
     collection="engineering",
@@ -385,6 +388,8 @@ collections folder.
 | `db.remove_many(ids)`, `db.remove_prefix(prefix)` | Bulk removal |
 | `open(path, rerank=True, chunking={...}, read_only=True, recover_from_log=True, query_cache={...})` | Index options |
 | `compact(path)`, `migrate(path)`, `models()`, `pull_model(id)` | Maintenance and models |
+
+Runnable, with each call: Python [every `Database` method](../examples/python/6-database.py), [addresses](../examples/python/5-addresses.py), [dashboard](../examples/python/7-dashboard.py); Node [every `Database` method](../examples/javascript/9-database.mjs), [addresses](../examples/javascript/8-addresses.mjs), [dashboard](../examples/javascript/10-dashboard.mjs). The Go library and its HTTP client are in the [reference](REFERENCE.md#use-as-a-go-library).
 
 Not in the packages, because they belong to the command line or take Go code: `install`, `uninstall`, `update`,
 `doctor`, `watch`, `serve`, the raw-journal commands (`txn`, `storage`), custom embedders, token counters, cache

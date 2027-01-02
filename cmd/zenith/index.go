@@ -40,10 +40,12 @@ date, deletions included.
   https://ACCOUNT.blob.core.windows.net/CONTAINER   azcopy
 
 Supported formats:
-  .txt .md .log .csv .json .yaml .yml  — raw text
+  .txt .md .rst .log .csv .json .yaml .yml — raw text
   .go                                  — AST-extracted identifiers + comments
-  .py .ts .js .jsx .tsx .rs .java .c   — raw source
-  .html .htm                           — tag-stripped visible text`,
+  .py .ts .js .jsx .tsx .rs .java .c .cpp .h — raw source
+  .html .htm                           — tag-stripped visible text
+  .pdf .docx                           — document text
+  .jpg .png .gif .bmp .webp .tiff      — file name; text too in OCR builds`,
 
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {

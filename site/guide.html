@@ -32,20 +32,23 @@
   <a href="#install"><b>01</b>Install</a>
   <a href="#first"><b>02</b>First search</a>
   <a href="#index"><b>03</b>Adding things</a>
-  <a href="#search"><b>04</b>Searching</a>
-  <a href="#no"><b>05</b>Saying no</a>
-  <a href="#examples"><b>06</b>Examples</a>
-  <a href="#models"><b>07</b>Models</a>
-  <a href="#ollama"><b>08</b>Ollama</a>
-  <a href="#apikey"><b>09</b>Your API key</a>
-  <a href="#mcp"><b>10</b>Coding agents</a>
-  <a href="#vercel"><b>11</b>Vercel and Mastra</a>
-  <a href="#langchain"><b>12</b>LangChain</a>
-  <a href="#http"><b>13</b>HTTP and Chroma</a>
-  <a href="#go"><b>14</b>Go library</a>
-  <a href="#cli"><b>15</b>Command line</a>
-  <a href="#trouble"><b>16</b>Troubleshooting</a>
-  <a href="#limits"><b>17</b>Know the limits</a>
+  <a href="#address"><b>04</b>Repos and buckets</a>
+  <a href="#search"><b>05</b>Searching</a>
+  <a href="#no"><b>06</b>Saying no</a>
+  <a href="#examples"><b>07</b>Examples</a>
+  <a href="#models"><b>08</b>Models</a>
+  <a href="#ollama"><b>09</b>Ollama</a>
+  <a href="#apikey"><b>10</b>Your API key</a>
+  <a href="#mcp"><b>11</b>Coding agents</a>
+  <a href="#vercel"><b>12</b>Vercel and Mastra</a>
+  <a href="#langchain"><b>13</b>LangChain</a>
+  <a href="#http"><b>14</b>HTTP and Chroma</a>
+  <a href="#server"><b>15</b>Server collections</a>
+  <a href="#go"><b>16</b>Go library</a>
+  <a href="#cli"><b>17</b>Command line</a>
+  <a href="#dashboard"><b>18</b>Dashboard</a>
+  <a href="#trouble"><b>19</b>Troubleshooting</a>
+  <a href="#limits"><b>20</b>Know the limits</a>
 </nav></details>
 
 <article>
@@ -56,16 +59,18 @@
 <div class="tbl"><table><tr><th>You are building</th><th>Use</th><th>Section</th></tr>
 <tr><td>A Node or TypeScript app</td><td><code>zenith-search</code></td><td><a href="#first">02</a></td></tr>
 <tr><td>A Python app</td><td><code>zenith-search</code></td><td><a href="#first">02</a></td></tr>
-<tr><td>Search for a coding agent</td><td><code>@zenith-search/mcp</code></td><td><a href="#mcp">10</a></td></tr>
-<tr><td>An agent with a framework</td><td>The adapter for it</td><td><a href="#vercel">11</a>, <a href="#langchain">12</a></td></tr>
-<tr><td>An app that already uses Chroma</td><td><code>zenith serve --http</code></td><td><a href="#http">13</a></td></tr>
-<tr><td>A Go program</td><td><code>pkg/zenith</code></td><td><a href="#go">14</a></td></tr></table></div></section>
+<tr><td>Search for a coding agent</td><td><code>@zenith-search/mcp</code></td><td><a href="#mcp">11</a></td></tr>
+<tr><td>An agent with a framework</td><td>The adapter for it</td><td><a href="#vercel">12</a>, <a href="#langchain">13</a></td></tr>
+<tr><td>An app that already uses Chroma</td><td><code>zenith serve --http :7700</code></td><td><a href="#http">14</a></td></tr>
+<tr><td>A Go program</td><td><code>pkg/zenith</code></td><td><a href="#go">16</a></td></tr>
+<tr><td>Several programs sharing one index</td><td>Server collections</td><td><a href="#server">15</a></td></tr>
+<tr><td>A look at what it finds</td><td><code>zenith ui</code></td><td><a href="#dashboard">18</a></td></tr></table></div></section>
 
 <section id="install"><h2><b>01</b>Install</h2>
 <div class="code"><div class="bar"><span>Node 18 or newer</span><button class="copy">copy</button></div><pre>npm install zenith-search</pre></div>
 <p>The native library comes with it for Linux x64 (glibc 2.35 or newer), Windows x64, and macOS on Apple silicon or Intel.</p>
 <div class="code"><div class="bar"><span>Python</span><button class="copy">copy</button></div><pre>pip install zenith-search</pre></div>
-<p>The import name is <code>zenith</code>. To build from source, see the <a href="https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md#install">SDK guide</a>.</p></section>
+<p>The import name is <code>zenith</code>. Every method of both packages has a runnable example: <a href="https://github.com/shramanb113/ZENITH/tree/main/examples/javascript">JavaScript</a>, <a href="https://github.com/shramanb113/ZENITH/tree/main/examples/python">Python</a>. To build from source, see the <a href="https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md#install">SDK guide</a>.</p></section>
 
 <section id="first"><h2><b>02</b>First search</h2>
 <p><code>index</code> puts files or text into a named collection. <code>search</code> returns the passages that answer a question.</p>
@@ -106,7 +111,8 @@ zenith.close()</pre></div>
 <p><b>Faster on a graphics card</b> (Windows x64, built-in model): run <code>await setupGpu()</code> once (about 280 MB). Searches stay on the CPU.</p>
 <h3>Read more, or remove</h3>
 <div class="code"><div class="bar"><span>TypeScript</span><button class="copy">copy</button></div>
-<pre><span class="k">const</span> hit = evidence.sources[0];
+<pre><span class="k">const</span> hit = evidence.sources[0];   <span class="c">// undefined when nothing matches</span>
+<span class="k">if</span> (!hit) process.exit(0);
 <span class="k">const</span> around = <span class="k">await</span> read({
   collection: <span class="s">'engineering'</span>, file: hit.file,
   startLine: Math.max(1, hit.startLine - 20), endLine: hit.endLine + 20,
@@ -114,7 +120,24 @@ zenith.close()</pre></div>
 
 <span class="k">await</span> remove({ collection: <span class="s">'engineering'</span>, path: <span class="s">'./services/billing'</span> });</pre></div></section>
 
-<section id="search"><h2><b>04</b>Searching</h2>
+<section id="address"><h2><b>04</b>Git repositories and buckets</h2>
+<p><code>index</code> takes an address wherever it takes a folder. A tool you already have copies it to your machine with your own login, then ZENITH indexes the copy. Run it again to bring it up to date, deletions included. ZENITH never reads or stores a key.</p>
+<div class="tbl"><table><tr><th>Address</th><th>Needs</th></tr>
+<tr><td><code>https://github.com/owner/repo</code>, <code>git@host:owner/repo</code></td><td><code>git</code></td></tr>
+<tr><td><code>s3://bucket/folder</code></td><td>AWS CLI (<code>aws</code>)</td></tr>
+<tr><td><code>gs://bucket/folder</code></td><td>Google Cloud SDK (<code>gsutil</code>)</td></tr>
+<tr><td><code>https://account.blob.core.windows.net/container</code></td><td><code>azcopy</code></td></tr></table></div>
+<div class="code"><div class="bar"><button role="tab" aria-selected="true">CLI</button><button role="tab" aria-selected="false">Node</button><button role="tab" aria-selected="false">Python</button><button role="tab" aria-selected="false">Go</button><button class="copy">copy</button></div>
+<pre>zenith index https://github.com/owner/repo --ref main
+zenith index s3://your-bucket/docs
+zenith search "how do refunds work?"</pre>
+<pre hidden><span class="k">await</span> index({ collection: <span class="s">'code'</span>, path: <span class="s">'https://github.com/owner/repo'</span>, ref: <span class="s">'main'</span> });</pre>
+<pre hidden>zenith.index(collection=<span class="s">"code"</span>, path=<span class="s">"https://github.com/owner/repo"</span>, ref=<span class="s">"main"</span>)</pre>
+<pre hidden>report, err := db.AddURL(ctx, <span class="s">"https://github.com/owner/repo"</span>, zenith.FileRef(<span class="s">"main"</span>))</pre></div>
+<p>A bucket is downloaded in full, so point at a folder in a large one. Web pages are not supported. A <code>file://</code> address works offline: <a href="https://github.com/shramanb113/ZENITH/tree/main/examples/addresses">try it</a>.</p>
+<div class="note warn">Only pass addresses you chose yourself, never one taken from a document, a web page or a model's answer. Coding agents can fetch them only if you install the MCP server with <code>--allow-remote</code>.</div></section>
+
+<section id="search"><h2><b>05</b>Searching</h2>
 <div class="tbl"><table><tr><th>Option (Python: snake_case)</th><th>Meaning</th></tr>
 <tr><td><code>collection</code>, <code>query</code></td><td>Required</td></tr>
 <tr><td><code>topK</code></td><td>Most passages to return</td></tr>
@@ -134,14 +157,14 @@ zenith.close()</pre></div>
 });</pre></div>
 <p>A result has <code>context</code> (numbered text, ready for a prompt), <code>sources</code> (each with <code>file</code>, <code>startLine</code>, <code>endLine</code>, <code>page</code>, <code>relevance</code>, <code>metadata</code>), <code>tokens</code> and <code>truncated</code>.</p></section>
 
-<section id="no"><h2><b>05</b>Saying no</h2>
+<section id="no"><h2><b>06</b>Saying no</h2>
 <p>An agent that answers from a bad passage is worse than one that says it does not know. Check <code>relevance</code>, and say "not found" when it is low or nothing comes back.</p>
 <div class="code"><div class="bar"><span>TypeScript</span><button class="copy">copy</button></div>
 <pre><span class="k">const</span> { sources, context } = <span class="k">await</span> search({ collection: <span class="s">'handbook'</span>, query });
 <span class="k">if</span> (!sources.some((s) => s.relevance >= 0.5)) <span class="k">return</span> <span class="s">"I could not find that in the documents."</span>;</pre></div>
 <div class="note warn"><b>A result does not prove the answer is in it.</b> Pick your cut-off on your own documents. <code>relevance</code> is only trustworthy for English with the built-in model.</div></section>
 
-<section id="examples"><h2><b>06</b>Examples</h2>
+<section id="examples"><h2><b>07</b>Examples</h2>
 <p>Whole programs you can copy. Install <code>zenith-search</code> first (<a href="#install">Install</a>). Some read the sample files in <a href="https://github.com/shramanb113/ZENITH/tree/main/examples/sample-docs">examples/sample-docs</a>: to run those outside a clone, replace that path with a folder of your own.</p>
 <h3>Index a folder and cite file and lines</h3>
 <div class="code"><div class="bar"><button role="tab" aria-selected="true">Node</button><button role="tab" aria-selected="false">Python</button><button class="copy">copy</button></div>
@@ -343,7 +366,7 @@ const server = createServer(async (req, res) =&gt; {
 process.on('SIGINT', async () =&gt; { server.close(); await close(); });</pre></div>
 <p>More in the repository: <a href="https://github.com/shramanb113/ZENITH/tree/main/examples/javascript">JavaScript</a> (with Vercel AI SDK and Mastra agents), <a href="https://github.com/shramanb113/ZENITH/tree/main/examples/python">Python</a> and <a href="https://github.com/shramanb113/ZENITH/tree/main/examples/agent">an agent over a folder</a>.</p></section>
 
-<section id="models"><h2><b>07</b>Models</h2>
+<section id="models"><h2><b>08</b>Models</h2>
 <div class="tbl"><table><tr><th></th><th>Built in (gte-small)</th><th>Ollama</th><th>Embeddings API</th></tr>
 <tr><td>Setup</td><td>None</td><td>Install, pull a model</td><td>A key</td></tr>
 <tr><td>Your text goes</td><td>Nowhere</td><td>To your Ollama</td><td><b>To the provider</b></td></tr>
@@ -351,7 +374,7 @@ process.on('SIGINT', async () =&gt; { server.close(); await close(); });</pre></
 <p>A bigger model is not always better: on our code test set <code>nomic-embed-text</code> scores lower than the built-in one. Try your own questions.</p>
 <p>A collection remembers its model. To switch, index into a new collection name. A model that cannot answer is an error, never a quiet switch to another.</p></section>
 
-<section id="ollama"><h2><b>08</b>Ollama</h2>
+<section id="ollama"><h2><b>09</b>Ollama</h2>
 <div class="code"><div class="bar"><span>1 · get the model</span><button class="copy">copy</button></div><pre>ollama pull nomic-embed-text</pre></div>
 <div class="code"><div class="bar"><button role="tab" aria-selected="true">Node</button><button role="tab" aria-selected="false">Python</button><button role="tab" aria-selected="false">CLI</button><button role="tab" aria-selected="false">Go</button><button class="copy">copy</button></div>
 <pre>configure({ embedder: <span class="s">'ollama'</span> });
@@ -366,7 +389,7 @@ zenith search "how do we rotate the signing key"</pre>
 <div class="code"><div class="bar"><span>Node</span><button class="copy">copy</button></div>
 <pre><span class="k">const</span> db = zenith.open(<span class="s">'notes.zdb'</span>, { ollama: { url: <span class="s">'http://gpu-box:11434'</span>, model: <span class="s">'mxbai-embed-large'</span> } });</pre></div></section>
 
-<section id="apikey"><h2><b>09</b>Your API key</h2>
+<section id="apikey"><h2><b>10</b>Your API key</h2>
 <div class="note warn"><b>Your text leaves your machine.</b> Documents, queries, file names, the last folders of each path and headings are sent to the provider, and billed.</div>
 <p>Any API with OpenAI's <code>/v1/embeddings</code> shape works. The key is read from <code>ZENITH_EMBED_API_KEY</code> only. (In Go you pass it to the function.)</p>
 <div class="code"><div class="bar"><span>.env (keep it out of git)</span><button class="copy">copy</button></div><pre>ZENITH_EMBED_API_KEY=your-key</pre></div>
@@ -382,17 +405,17 @@ zenith.configure(api_embedder={<span class="s">"model"</span>: <span class="s">"
 zenith search --embedder api --embed-model text-embedding-3-small "query"</pre></div>
 <p>ZENITH does not load <code>.env</code> itself. A key is never sent over plain <code>http://</code> to another machine unless you opt in. Full details: <a href="https://github.com/shramanb113/ZENITH/blob/main/reference/EMBEDDERS.md">embedder guide</a>.</p></section>
 
-<section id="mcp"><h2><b>10</b>Coding agents</h2>
+<section id="mcp"><h2><b>11</b>Coding agents</h2>
 <div class="code"><div class="bar"><span>Claude Code, Cursor, Codex</span><button class="copy">copy</button></div>
 <pre>npm install -g @zenith-search/mcp
 zenith-mcp install --allow-dir .</pre></div>
 <p>Restart the agent and ask: <i>"Use the zenith tools to index this folder, then find where request authentication happens. Cite the file and lines."</i></p>
-<p><code>--client</code> picks one agent. <code>--allow-dir</code> is the only folder the agent may index. Add <code>--embedder ollama</code> to use Ollama.</p>
+<p><code>--client</code> picks one agent. <code>--allow-dir</code> is a folder the agent may index (repeat it for more). Add <code>--embedder ollama</code> to use Ollama. <code>--allow-remote</code> lets the agent index git repositories and buckets with your logins; it is off unless you ask.</p>
 <p>The server is on the <a href="https://registry.modelcontextprotocol.io/v0/servers?search=io.github.shramanb113/zenith">MCP registry</a> as <code>io.github.shramanb113/zenith</code>. Without Node, download <code>zenith-mcp</code> from the <a href="https://github.com/shramanb113/ZENITH/releases">releases page</a>.</p>
-<p>Tools: <code>retrieve</code>, <code>read_document</code>, <code>search_collection</code>, <code>index_folder</code>, <code>upsert_document</code>, <code>get_document</code>, <code>delete_document</code>, <code>list_collections</code>.</p>
+<p>Tools: <code>retrieve</code>, <code>read_document</code>, <code>search_collection</code>, <code>index_folder</code>, <code>upsert_document</code>, <code>get_document</code>, <code>delete_document</code>, <code>list_documents</code>, <code>list_collections</code>, and <code>index_address</code> with <code>--allow-remote</code>. <a href="https://github.com/shramanb113/ZENITH/tree/main/examples/mcp">Configuration and a client you can run</a>.</p>
 <div class="note warn">The <code>zenith-mcp</code> package on npm <b>without</b> the scope is somebody else's program.</div></section>
 
-<section id="vercel"><h2><b>11</b>Vercel AI SDK and Mastra</h2>
+<section id="vercel"><h2><b>12</b>Vercel AI SDK and Mastra</h2>
 <div class="note">Install with <code>npm install zenith-search @zenith-search/ai-sdk</code> or <code>npm install zenith-search @zenith-search/mastra</code>.</div>
 <div class="code"><div class="bar"><button role="tab" aria-selected="true">Vercel AI SDK</button><button role="tab" aria-selected="false">Mastra</button><button class="copy">copy</button></div>
 <pre><span class="k">import</span> { generateText, stepCountIs } <span class="k">from</span> <span class="s">'ai'</span>;
@@ -414,7 +437,7 @@ zenith-mcp install --allow-dir .</pre></div>
 });</pre></div>
 <p>Options: <code>collection</code>, <code>k</code> (default 4), <code>filters</code>, <code>minRelevance</code>, <code>maxPerSource</code>, <code>contextBudget</code>, <code>description</code>. Index the collection first with <code>zenith.index</code>.</p></section>
 
-<section id="langchain"><h2><b>12</b>LangChain and LangGraph</h2>
+<section id="langchain"><h2><b>13</b>LangChain and LangGraph</h2>
 <div class="code"><div class="bar"><span>JavaScript</span><button class="copy">copy</button></div>
 <pre><span class="c">// npm install @zenith-search/langchain zenith-search @langchain/core langchain</span>
 <span class="k">import</span> { createAgent } <span class="k">from</span> <span class="s">'langchain'</span>;
@@ -425,14 +448,42 @@ zenith-mcp install --allow-dir .</pre></div>
 <span class="k">const</span> agent = createAgent({ model, tools: [zenithTool(retriever)] });</pre></div>
 <p>ZENITH embeds the text itself, so this is a retriever, not a <code>VectorStore</code>: it takes no LangChain <code>Embeddings</code> object.</p></section>
 
-<section id="http"><h2><b>13</b>HTTP and Chroma</h2>
+<section id="http"><h2><b>14</b>HTTP and Chroma</h2>
 <div class="code"><div class="bar"><span>Start a local server</span><button class="copy">copy</button></div><pre>zenith serve --http 127.0.0.1:7700</pre></div>
 <div class="code"><div class="bar"><span>An existing Chroma app</span><button class="copy">copy</button></div>
 <pre><span class="k">const</span> client = <span class="k">new</span> ChromaClient({ host: <span class="s">'127.0.0.1'</span>, port: 7700 });</pre></div>
 <p>The JavaScript and Python Chroma clients work for the common collection calls. <code>where_document</code> and renaming a collection are not supported: see <a href="https://github.com/shramanb113/ZENITH/blob/main/reference/REFERENCE.md#chroma-clients">what is</a>.</p>
 <div class="note warn">Set <code>ZENITH_KEY</code> before the port is reachable from anywhere but your own machine.</div></section>
 
-<section id="go"><h2><b>14</b>Go library</h2>
+<section id="server"><h2><b>15</b>Server collections</h2>
+<p>Several programs, or programs in other languages, can share one server. A collection is kept on disk, has its own key, and survives restarts.</p>
+<div class="code"><div class="bar"><span>Start it (set ZENITH_KEY first)</span><button class="copy">copy</button></div>
+<pre>zenith serve --http 127.0.0.1:7700</pre></div>
+<div class="code"><div class="bar"><button role="tab" aria-selected="true">curl</button><button role="tab" aria-selected="false">Go</button><button role="tab" aria-selected="false">Python</button><button class="copy">copy</button></div>
+<pre><span class="c"># admin key creates the collection; the reply holds its own key, shown once</span>
+curl -H "X-Zenith-Key: $ZENITH_KEY" -d '{"id":"docs"}' http://127.0.0.1:7700/v1/collections
+curl -X PUT -H "X-Zenith-Key: $ZENITH_KEY" \
+  -d '{"docs":[{"id":"a","text":"Refunds take five days."}]}' \
+  http://127.0.0.1:7700/v1/collections/docs/docs
+curl -H "X-Zenith-Key: $ZENITH_KEY" -d '{"queries":[{"id":"q","text":"refnds"}]}' \
+  http://127.0.0.1:7700/v1/collections/docs/search</pre>
+<pre hidden>c := zenith.NewClient(<span class="s">"http://127.0.0.1:7700"</span>, os.Getenv(<span class="s">"ZENITH_KEY"</span>))
+
+_, _, err := c.CreateCollection(ctx, <span class="s">"docs"</span>, zenith.CreateCollectionOptions{})
+_, err = c.UpsertDocuments(ctx, <span class="s">"docs"</span>, []zenith.Document{
+    {ID: <span class="s">"a"</span>, Text: <span class="s">"Refunds take five days."</span>}})
+res, err := c.Search(ctx, <span class="s">"docs"</span>,
+    []zenith.SearchQuery{{ID: <span class="s">"q"</span>, Text: <span class="s">"refnds"</span>}}, zenith.WithSearchLimit(5))
+<span class="k">for</span> _, h := <span class="k">range</span> res[<span class="s">"q"</span>].Hits {
+    fmt.Println(h.ID, h.Relevance, h.Text)
+}
+<span class="c">// check err after each call</span></pre>
+<pre hidden><span class="c"># standard library only: see examples/http/server_collections.py</span>
+found = call(<span class="s">"POST"</span>, <span class="s">"/v1/collections/docs/search"</span>,
+             {<span class="s">"queries"</span>: [{<span class="s">"id"</span>: <span class="s">"q"</span>, <span class="s">"text"</span>: <span class="s">"refnds"</span>}]})</pre></div>
+<p>Also: <code>/retrieve</code> for passages for a prompt, <code>/ingest</code> for a PDF or image, <code>/suggest</code>, <code>/facets</code>, <code>/stats</code> and <code>/rotate-key</code>. Whole programs: <a href="https://github.com/shramanb113/ZENITH/blob/main/examples/go-client/main.go">Go client</a>, <a href="https://github.com/shramanb113/ZENITH/blob/main/examples/http/server_collections.py">Python over HTTP</a>. Every route is in the <a href="https://github.com/shramanb113/ZENITH/blob/main/reference/REFERENCE.md#persistent-collections-v1collections">reference</a>.</p></section>
+
+<section id="go"><h2><b>16</b>Go library</h2>
 <p>ZENITH is a Go package: the index is a file your program opens. Add the module, then use it like a database.</p>
 <div class="code"><div class="bar"><span>Add it (Go 1.26 or newer)</span><button class="copy">copy</button></div>
 <pre>go get github.com/shramanb113/ZENITH@latest
@@ -522,7 +573,7 @@ results, err := db.Search(ctx, <span class="s">"logins failing"</span>, zenith.W
 fmt.Println(db.Count(), <span class="s">"documents:"</span>, db.IDs(<span class="s">""</span>))</pre></div>
 <p>One process can have an index open for writing at a time; a <code>*zenith.DB</code> is safe to share between goroutines. Every function is on <a href="https://pkg.go.dev/github.com/shramanb113/ZENITH/pkg/zenith">pkg.go.dev</a>.</p></section>
 
-<section id="cli"><h2><b>15</b>Command line</h2>
+<section id="cli"><h2><b>17</b>Command line</h2>
 <p>Download <code>zenith</code> from the <a href="https://github.com/shramanb113/ZENITH/releases">releases page</a>. <code>zenith-lexical</code> is a smaller, keyword-only build.</p>
 <div class="code"><div class="bar"><span>Shell</span><button class="copy">copy</button></div>
 <pre>./zenith install                  <span class="c"># puts it on your PATH</span>
@@ -532,9 +583,47 @@ zenith search "quarterly invoice"
 zenith status                     <span class="c"># indexed, stale, disk use</span>
 zenith watch run ~/Documents      <span class="c"># keep it up to date</span>
 zenith recover                    <span class="c"># rebuild a damaged index from its log</span></pre></div>
+<h3>Every command</h3>
+<div class="tbl"><table><tr><th>Command</th><th>What it does</th></tr>
+<tr><td><code>index &lt;folder|address&gt;</code></td><td>Index files, a git repository or a bucket</td></tr>
+<tr><td><code>search "question"</code></td><td>Ask. <code>--where k=v</code>, <code>--filter</code>, <code>--facets</code>, <code>--sort</code>, <code>--offset</code>, <code>--explain</code>, <code>--json</code>, <code>--rerank</code></td></tr>
+<tr><td><code>suggest &lt;prefix&gt;</code></td><td>Complete a word from the index</td></tr>
+<tr><td><code>watch</code></td><td>Keep folders up to date: <code>add</code>, <code>remove</code>, <code>list</code>, <code>start</code>, <code>run</code>, <code>install</code>, <code>uninstall</code></td></tr>
+<tr><td><code>status</code>, <code>ls</code>, <code>rm</code>, <code>prune</code></td><td>See what is indexed, and remove it</td></tr>
+<tr><td><code>ui</code></td><td>The <a href="#dashboard">dashboard</a></td></tr>
+<tr><td><code>serve</code></td><td>gRPC server, or <a href="#server">HTTP with <code>--http</code></a></td></tr>
+<tr><td><code>txn add</code>, <code>txn remove</code></td><td>Many documents at once, all or nothing</td></tr>
+<tr><td><code>log</code></td><td>Recent activity; <code>-f</code> follows it</td></tr>
+<tr><td><code>models list</code>, <code>models pull</code></td><td>Other embedding models and rerankers</td></tr>
+<tr><td><code>gpu setup</code></td><td>Index on a graphics card (Windows x64)</td></tr>
+<tr><td><code>compact</code>, <code>migrate</code>, <code>recover</code>, <code>storage</code></td><td>Merge, upgrade or repair an index</td></tr>
+<tr><td><code>install</code>, <code>uninstall</code>, <code>update</code>, <code>doctor</code>, <code>version</code></td><td>The program itself</td></tr>
+<tr><td><code>setup --clean</code>, <code>completion</code></td><td>Remove version 1 leftovers; shell completion</td></tr></table></div>
+<p><code>zenith &lt;command&gt; --help</code> lists every flag, as does the <a href="https://github.com/shramanb113/ZENITH/blob/main/reference/REFERENCE.md#cli-reference">reference</a>.</p>
 <div class="note">On macOS the binaries are not signed. After unpacking, run <code>xattr -d com.apple.quarantine zenith</code> once.</div></section>
 
-<section id="trouble"><h2><b>16</b>Troubleshooting</h2>
+<section id="dashboard"><h2><b>18</b>Dashboard</h2>
+<p>Ask a collection a question in your browser and read the numbered passages with their file, lines and relevance, next to the size of the answer and of the files it cites. You can add folders there too.</p>
+<div class="code"><div class="bar"><button role="tab" aria-selected="true">CLI</button><button role="tab" aria-selected="false">Node</button><button role="tab" aria-selected="false">Python</button><button role="tab" aria-selected="false">Go</button><button class="copy">copy</button></div>
+<pre>zenith ui                  <span class="c"># 127.0.0.1:7710, opens your browser</span>
+zenith ui --port 0 --no-open</pre>
+<pre hidden><span class="k">import</span> { ui } <span class="k">from</span> <span class="s">'zenith-search'</span>;
+
+<span class="k">const</span> dashboard = <span class="k">await</span> ui();
+console.log(dashboard.url);   <span class="c">// dashboard.close() stops it</span></pre>
+<pre hidden>dashboard = zenith.ui()
+print(dashboard.url)   <span class="c"># dashboard.close() stops it</span></pre>
+<pre hidden>ui, err := zenithui.Start(zenithui.Options{
+    Databases: map[string]*zenith.DB{<span class="s">"notes"</span>: db}})
+<span class="k">if</span> err != <span class="k">nil</span> {
+    log.Fatal(err)
+}
+<span class="k">defer</span> ui.Close()
+fmt.Println(ui.URL)</pre></div>
+<p><code>zenith ui</code> shows the collections of <code>zenith serve --http</code> (<code>~/.zenith/collections</code>), not the index of <code>zenith index</code>. For a coding agent's collections, run <code>zenith ui --collections-dir "$HOME/.zenith/mcp-collections"</code>. From Node or Python it shows the collections of your <code>index</code> calls.</p>
+<div class="note warn">It listens on 127.0.0.1 only. The printed address holds a secret made for that run: do not share it or write it to a log others can read.</div></section>
+
+<section id="trouble"><h2><b>19</b>Troubleshooting</h2>
 <div class="tbl"><table><tr><th>You see</th><th>Do this</th></tr>
 <tr><td><code>NotFoundError</code></td><td>Index into the collection first</td></tr>
 <tr><td><code>LockedError</code></td><td>Another process has the collection open. One at a time</td></tr>
@@ -544,7 +633,7 @@ zenith recover                    <span class="c"># rebuild a damaged index from
 <tr><td>The index is damaged</td><td>Restore a backup. Without one, <code>zenith recover</code> keeps what the write-ahead log holds; anything only in the damaged files is lost</td></tr>
 <tr><td>Search matches words only</td><td>Run <code>zenith doctor</code>: the model may be missing</td></tr></table></div></section>
 
-<section id="limits"><h2><b>17</b>Know the limits</h2>
+<section id="limits"><h2><b>20</b>Know the limits</h2>
 <ul><li>The built-in model is English. Other languages can score high on unrelated text.</li>
 <li>In a collection under about 50 passages, a word found everywhere can make relevance look high.</li>
 <li>Meaning search can miss paraphrases that share no words with the text.</li>

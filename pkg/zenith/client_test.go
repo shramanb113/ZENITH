@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shramanb113/ZENITH/internal/serve/collections"
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
+	"github.com/shramanb113/ZENITH/internal/serve/collections"
 	"github.com/shramanb113/ZENITH/internal/serve/sidecar"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
@@ -125,6 +125,9 @@ func TestClient_DocumentLifecycleAndSearch(t *testing.T) {
 	qr, ok := results["q1"]
 	if !ok || len(qr.Hits) != 1 || qr.Hits[0].ID != "d1" {
 		t.Fatalf("Search: want 1 hit d1 (filtered to lang=en), got %+v", results)
+	}
+	if h := qr.Hits[0]; h.Text == "" || h.Relevance <= 0 || h.Attrs["lang"] != "en" {
+		t.Fatalf("Search: hit lacks text, relevance or attrs: %+v", h)
 	}
 
 	if err := c.DeleteDocument(ctx, "docs", "d1"); err != nil {

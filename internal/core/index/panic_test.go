@@ -146,8 +146,9 @@ func TestAPanicBuildingTheGraphStopsWrites(t *testing.T) {
 	e := newTestEngine()
 	var told atomic.Bool // set on the job's goroutine
 	e.OnPanic(func(error) { told.Store(true) })
+	t.Setenv("ZENITH_FAILPOINT", "panic:ann-build")
 	e.annWG.Add(1)
-	go e.buildANN(nil, []annItem{{id: 1}}) // a nil build panics at once
+	go e.buildANN(&annBuild{}, nil)
 	e.annWG.Wait()
 	wantStopped(t, e, &told, filepath.Join(t.TempDir(), "z.db"))
 }

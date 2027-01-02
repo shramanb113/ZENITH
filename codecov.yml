@@ -1,0 +1,4 @@
+# Programs under examples/ are documentation and no test runs them, so they are
+# left out of the coverage figure. CI builds and vets the Go ones.
+ignore:
+  - "examples/**"

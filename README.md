@@ -233,7 +233,11 @@ Download `zenith` for your system from the [releases page](https://github.com/sh
 zenith index ~/Documents
 zenith search "quarterly invoice"
 zenith status                       # what's indexed, what's stale, what it costs on disk
+zenith ui                           # dashboard over its own collections (add folders there)
+zenith serve --http 127.0.0.1:7700  # HTTP collections for other programs
 ```
+
+[Every command and flag](reference/REFERENCE.md#cli-reference).
 
 To build from source with the model you need Go 1.26 or newer, a C compiler (gcc or MinGW) and a clone:
 
@@ -267,6 +271,10 @@ A tool you already have copies it into `~/.zenith/sources` with your own login, 
 | `https://account.blob.core.windows.net/container` | `azcopy`, signed in or with a SAS token |
 
 A bucket is downloaded in full, so point at a folder in a large one. Web pages are not supported. From Go it is `db.AddURL`; the Python and Node packages take the address as `path`.
+
+## Server and HTTP collections
+
+`zenith serve --http 127.0.0.1:7700 --key "$ZENITH_KEY"` serves persistent collections over HTTP, each with its own key and its own files on disk. Call it from any language ([Python example](examples/http/server_collections.py)) or with the Go client, `zenith.NewClient` ([example](examples/go-client/main.go)). The [endpoints](reference/REFERENCE.md#persistent-collections-v1collections) include Chroma-compatible ones.
 
 ## Faster indexing on a graphics card
 

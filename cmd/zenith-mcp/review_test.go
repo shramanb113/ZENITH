@@ -29,7 +29,7 @@ func TestSearchPastTheEndKeepsFacets(t *testing.T) {
 		}
 		return text
 	}
-	if got := search(map[string]any{"offset": 2, "facets": []string{"team"}}); !strings.Contains(got, "team: x (2)") {
+	if got := search(map[string]any{"offset": 2, "facets": []string{"team"}}); !strings.HasPrefix(got, "0 result(s):") || !strings.Contains(got, "team: x (2)") {
 		t.Errorf("past the end: %q", got)
 	}
 	if got := search(map[string]any{"offset": 1, "limit": math.MaxInt}); !strings.Contains(got, "1 result(s)") {

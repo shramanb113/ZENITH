@@ -318,10 +318,43 @@ db.close();
 - One open handle per file; opening the same file twice throws `LockedError`.
 - `ZENITH_LIB` points at a library you built yourself.
 
-## More
+## Every call
 
-Folders, addresses, explain, paging, facets, reading lines, index options, model downloads and the
-dashboard (`await ui()`) are listed in the [SDK reference](https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md#the-rest-of-the-library).
+Collections (`~/.zenith/sdk` unless you `configure` another folder):
+
+```js
+import { configure, index, search, read, remove, status, ui, close } from 'zenith-search';
+
+configure({ dir: './collections' });                      // optional, before the first call
+await index({ collection: 'docs', path: './docs' });      // a file, a folder, an address, or documents: [...]
+const found = await search({ collection: 'docs', query: 'can I get my money back?' });
+const first = found.sources[0];                          // none when nothing matches
+if (first) console.log((await read({ collection: 'docs', file: first.file, startLine: 1, endLine: 5 })).text);
+console.log((await status({ collection: 'docs' })).count);
+await remove({ collection: 'docs', path: './docs' });     // or id: '...'
+const dashboard = await ui();                             // 127.0.0.1 only; the URL holds a per-run secret
+console.log(dashboard.url);
+dashboard.close();
+await close();
+```
+
+A `Database` (`open(path)`, or `open()` for one in memory):
+
+| To | Call |
+|---|---|
+| store | `add(id, text, attrs)`, `addMany(docs)`, `addFile(path, { id })`, `addDir(path)`, `addUrl(address, { ref })` |
+| search | `search(query, { filter, sort, explain })`, `retrieve(query, { maxTokens })`, `searchFacets(query, fields)`, `facets(fields)`, `suggest(prefix)` |
+| look | `ids()`, `size`, `get(id)`, `read(id, { startLine })`, `passages(id)`, `indexedRoot(id)`, `status()`, `semantic`, `closed` |
+| remove | `delete(id)`, `removeMany(ids)`, `removePrefix(prefix)`, `close()` |
+
+`addManyAsync`, `addFileAsync`, `addDirAsync`, `addUrl`, `searchAsync` and `retrieveAsync` run off the event loop.
+Functions for files and models: `compact(path)`, `migrate(path)`, `models()`, `pullModel(id)`, `libraryInfo()`,
+`setupGpu()`.
+
+Runnable examples that use each of them: [a folder](https://github.com/shramanb113/ZENITH/blob/main/examples/javascript/2-folder.mjs),
+[addresses](https://github.com/shramanb113/ZENITH/blob/main/examples/javascript/8-addresses.mjs), [every `Database` method](https://github.com/shramanb113/ZENITH/blob/main/examples/javascript/9-database.mjs),
+[the dashboard](https://github.com/shramanb113/ZENITH/blob/main/examples/javascript/10-dashboard.mjs). All options are in the
+[SDK reference](https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md#the-rest-of-the-library).
 
 ## Links
 

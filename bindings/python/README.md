@@ -85,10 +85,41 @@ embedded of the documents or the file at hand) and `cancel_event` (a `threading.
 it raises `CancelledError`: a batch of documents is then not stored at all; files of a folder
 already finished stay.
 
-## More
+## Every call
 
-Folders, addresses, explain, paging, facets, reading lines, index options, model downloads and the
-dashboard (`zenith.ui()`) are listed in the [SDK reference](https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md#the-rest-of-the-library).
+Collections (`~/.zenith/sdk` unless you `configure` another folder):
+
+```python
+import zenith
+
+zenith.configure(dir="./collections")                     # optional, before the first call
+zenith.index(collection="docs", path="./docs")            # a file, a folder, an address, or documents=[...]
+found = zenith.search(collection="docs", query="can I get my money back?")
+for first in found["sources"][:1]:                        # none when nothing matches
+    print(zenith.read(collection="docs", file=first["file"], start_line=1, end_line=5)["text"])
+print(zenith.status(collection="docs")["count"])
+zenith.remove(collection="docs", path="./docs")           # or id="..."
+with zenith.ui() as dashboard:                            # 127.0.0.1 only; the URL holds a per-run secret
+    print(dashboard.url)
+zenith.close()
+```
+
+A `zenith.Database` (`zenith.open(path)`, or `zenith.open()` for one in memory):
+
+| To | Call |
+|---|---|
+| store | `add(id, text, **attrs)`, `add_many(docs)`, `add_file(path, id=...)`, `add_dir(path)`, `add_url(address, ref=...)` |
+| search | `search(query, filter=..., sort=..., explain=True)`, `retrieve(query, max_tokens=...)`, `search_facets(query, fields)`, `facets(fields)`, `suggest(prefix)` |
+| look | `ids()`, `len(db)`, `get(id)`, `read(id, start_line=...)`, `passages(id)`, `indexed_root(id)`, `status()`, `semantic`, `closed` |
+| remove | `delete(id)`, `remove_many(ids)`, `remove_prefix(prefix)`, `close()` |
+
+Module functions for files and models: `compact(path)`, `migrate(path)`, `models()`, `pull_model(id)`,
+`library_info()`, `setup_gpu()`.
+
+Runnable examples that use each of them: [collections and folders](https://github.com/shramanb113/ZENITH/blob/main/examples/python/2-folder.py),
+[addresses](https://github.com/shramanb113/ZENITH/blob/main/examples/python/5-addresses.py), [every `Database` method](https://github.com/shramanb113/ZENITH/blob/main/examples/python/6-database.py),
+[the dashboard](https://github.com/shramanb113/ZENITH/blob/main/examples/python/7-dashboard.py). All options are in the
+[SDK reference](https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md#the-rest-of-the-library).
 
 ## Your own embedding model
 

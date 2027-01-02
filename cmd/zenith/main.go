@@ -19,7 +19,7 @@ Engine architecture:
   (fsnotify)   (FST fuzzy)  (ONNX/local) (segments, crash-safe)
 
 Hybrid ranking:
-  Lexical  BM25 + TF-IDF + Porter stemming + edge n-grams
+  Lexical  BM25 + Porter stemming + edge n-grams
   Fuzzy    Levenshtein automaton over an FST, plus phonetic matching
   Semantic vector cosine via embedded ONNX model
   Fusion   Reciprocal Rank Fusion (RRF)`,

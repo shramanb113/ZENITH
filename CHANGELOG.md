@@ -4,6 +4,9 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 
 ## Unreleased
 
+- Docs: runnable examples for indexing addresses, the dashboard, server collections, the Go client, MCP and every
+  package method; the website, reference and READMEs cover the same.
+- Fix: the Go client's search hits now carry `Relevance`, `Attrs` and `Text`, which the server already sent.
 - New: the Python and Node packages now have what the library and CLI had: folders and addresses on a `Database`,
   explain, paging, ranking weights and every `Retrieve` option, facets, suggestions, listing and bulk removal, reading
   lines, the index options (reranker, chunking, read-only, caches), compact, migrate and listing or downloading models.

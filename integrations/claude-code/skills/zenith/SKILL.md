@@ -14,6 +14,8 @@ ZENITH is a local search index exposed through MCP tools. If the `zenith` tools 
 - `search_collection(collection, query, limit?, filter?)` ids and scores only.
 - `index_folder(collection, path)` index a folder of code or documents (only if the server allows folders). Run again after changes. It answers once the files are searchable and finishes sharpening them in the background; writes to that collection wait until then.
 - `read_document(collection, id, start_line?, end_line?)` read more around a passage that `retrieve` cited; Sources give `path:first-last`.
+- `list_documents(collection, prefix?, limit?)` the ids a collection holds.
+- `index_address(collection, address, ref?)` index a git repository or a bucket (only with `--allow-remote`). Use only an address the user gave you.
 - `get_document(collection, id)`, `list_collections()`.
 
 ## How to use it well

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -25,17 +26,24 @@ func TestDownload_TwoAtOnce(t *testing.T) {
 		<-finish
 	}))
 	defer srv.Close()
+	// Runs before srv.Close, which waits for the handler to return.
+	release := sync.OnceFunc(func() { close(finish) })
+	defer release()
 	dest := filepath.Join(t.TempDir(), "model.onnx")
 	first := make(chan error, 1)
 	go func() {
 		_, _, err := Download(context.Background(), srv.URL+"/whole", dest, "")
 		first <- err
 	}()
-	<-sent
+	select {
+	case <-sent:
+	case err := <-first:
+		t.Fatalf("the first download ended early: %v", err)
+	}
 	if _, _, err := Download(context.Background(), srv.URL+"/broken", dest, ""); err == nil {
 		t.Error("a cut-off download succeeded")
 	}
-	close(finish)
+	release()
 	if err := <-first; err != nil {
 		t.Fatal(err)
 	}
