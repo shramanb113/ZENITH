@@ -10,6 +10,8 @@ import (
 	"sync"
 
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // errCLIPClosed is returned by every Embed* method once Close has been
@@ -146,6 +148,7 @@ func (c *CLIPEmbedder) EmbedImageBatch(_ context.Context, imgs []image.Image) ([
 		wg.Add(1)
 		go func(i int, img image.Image) {
 			defer wg.Done()
+			defer panics.Recover("localembedder: image", func(err error) { errs[i] = err })
 			flat := clipPreprocess(img, size, c.spec.ImageMean, c.spec.ImageStd)
 			embeds, err := c.pool.embedBatch(flat, 1, size)
 			if err != nil {

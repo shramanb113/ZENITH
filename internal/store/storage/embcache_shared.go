@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // DefaultEmbeddingCacheDir is the per-user vector cache that the CLI, the
@@ -65,6 +67,8 @@ func (c *SharedEmbeddingCache) held() *EmbeddingCache {
 func (c *SharedEmbeddingCache) closeIfIdle() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// A cache only saves work: if closing it fails this badly, do without it.
+	defer panics.Recover("embedding cache: idle close", func(error) { c.cache, c.closed = nil, true })
 	if c.cache == nil {
 		return
 	}

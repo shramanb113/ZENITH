@@ -19,6 +19,8 @@ import (
 	"github.com/shramanb113/ZENITH/internal/core/ann"
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/ranking"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // / SearchWithFilter is Search restricted to documents whose attributes satisfy
@@ -62,6 +64,8 @@ func recoverSearch(err *error) {
 type queryEmbedding struct {
 	vec []float32
 	err error
+	// panicked is set when the embedder panicked on its goroutine.
+	panicked error
 }
 
 // lexicalPhase is everything a search does before it needs the query vector:
@@ -332,7 +336,9 @@ func (e *Engine) SearchFilteredWeighted(ctx context.Context, query string, f *Fi
 	// releases the key, and the computation looks there first: a caller that
 	// missed above and reaches the group only after the flight it could have
 	// joined has ended then takes its result instead of computing it again.
-	ch := e.searchSF.DoChan(key, func() (any, error) {
+	ch := e.searchSF.DoChan(key, func() (res any, err error) {
+		// DoChan runs this on its own goroutine and panics again there.
+		defer panics.Recover("index: search", func(perr error) { res, err = cacheResult{}, perr })
 		shared := context.WithoutCancel(ctx)
 		if entry, ok := e.cache.GetL1(shared, key); ok {
 			return entry, nil
@@ -371,8 +377,11 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 	defer recoverSearch(&retErr)
 	embedded := make(chan queryEmbedding, 1)
 	go func() {
+		defer panics.Recover("index: embedding a query", func(err error) {
+			embedded <- queryEmbedding{panicked: err}
+		})
 		v, err := embedding.EmbedQuery(ctx, e.embedder, query)
-		embedded <- queryEmbedding{v, err}
+		embedded <- queryEmbedding{vec: v, err: err}
 	}()
 	var early *queryEmbedding
 	if e.serialEmbed { // test hook: embed first, as searches did before the overlap
@@ -425,6 +434,9 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 				}
 			}
 		}
+	}
+	if qe.panicked != nil {
+		return cacheResult{}, qe.panicked
 	}
 	if qe.err != nil {
 		if embedding.IsRemote(e.embedder) {

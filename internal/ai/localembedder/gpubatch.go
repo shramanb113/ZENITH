@@ -12,6 +12,8 @@ import (
 	"sync"
 
 	"github.com/shramanb113/ZENITH/internal/ai/modelspec"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // gpuModelID is the model the GPU folder holds a copy of.
@@ -77,6 +79,12 @@ func (b *textBatcher) embed(ctx context.Context, texts []string) ([][]float32, e
 	}
 }
 
+// guardedRun is run, with a panic answered to the callers of this batch.
+func (b *textBatcher) guardedRun(texts []string) (vecs [][]float32, err error) {
+	defer panics.Recover("localembedder: GPU batch", func(perr error) { err = perr })
+	return b.run(texts)
+}
+
 // work runs batches until the queue is empty. It takes a few batches' worth at
 // once and orders them by length, so that short texts are not padded to the
 // length of long ones.
@@ -106,7 +114,7 @@ func (b *textBatcher) work() {
 			for i, j := range part {
 				texts[i] = j.text
 			}
-			vecs, err := b.run(texts)
+			vecs, err := b.guardedRun(texts)
 			for i, j := range part {
 				// Only this goroutine writes a call, so it needs no lock.
 				c := j.call

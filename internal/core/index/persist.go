@@ -64,6 +64,9 @@ func (e *Engine) Save(path string) error {
 	e.saveMu.Lock()
 	defer e.saveMu.Unlock()
 
+	if err := e.writable(); err != nil {
+		return err
+	}
 	path = pathutil.Clean(path)
 	start := time.Now()
 	e.mu.RLock()
@@ -97,6 +100,9 @@ func (e *Engine) Save(path string) error {
 // same critical section as BeginCheckpoint, so that exactly the journalled
 // mutations before the freeze are covered by what FinishCheckpoint writes.
 func (e *Engine) BeginCheckpoint(path string) (froze, pending bool, err error) {
+	if err := e.writable(); err != nil {
+		return false, false, err
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if _, err := e.bindLocked(pathutil.Clean(path)); err != nil {
@@ -250,6 +256,9 @@ func (e *Engine) flushAll(path string) error {
 // engine lock is not held while the segment is written, synced or mapped.
 // saveMu held. On failure the frozen layer stays for the next attempt.
 func (e *Engine) flushFrozen(path string) error {
+	if err := e.writable(); err != nil {
+		return err
+	}
 	e.mu.Lock()
 	f := e.frozen
 	if f == nil {

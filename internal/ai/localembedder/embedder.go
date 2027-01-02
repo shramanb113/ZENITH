@@ -23,6 +23,8 @@ import (
 
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/ai/modelspec"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // modelIDBytes names the registry entry the bundled model.onnx corresponds to.
@@ -287,9 +289,7 @@ func (e *Embedder) EmbedBatch(ctx context.Context, texts []string) ([][]float32,
 					first.CompareAndSwap(nil, &err)
 					return
 				}
-				e.model.slots <- struct{}{}
-				vec, err := e.embed(e.spec.DocPrefix+texts[i], infer)
-				<-e.model.slots
+				vec, err := e.embedSlot(e.spec.DocPrefix+texts[i], infer)
 				if err != nil {
 					first.CompareAndSwap(nil, &err)
 					return
@@ -303,6 +303,14 @@ func (e *Embedder) EmbedBatch(ctx context.Context, texts []string) ([][]float32,
 		return nil, *err
 	}
 	return result, nil
+}
+
+// embedSlot is embed holding one of the model's slots, on a batch's goroutine.
+func (e *Embedder) embedSlot(text string, infer inferFunc) (vec []float32, err error) {
+	e.model.slots <- struct{}{}
+	defer func() { <-e.model.slots }()
+	defer panics.Recover("localembedder: embedding", func(perr error) { err = perr })
+	return e.embed(text, infer)
 }
 
 // Dimensions returns the model's output size.

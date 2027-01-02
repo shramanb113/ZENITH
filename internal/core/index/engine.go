@@ -23,6 +23,8 @@ import (
 	"github.com/shramanb113/ZENITH/internal/core/querycache"
 	"github.com/shramanb113/ZENITH/internal/core/ranking"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // SearchResponse holds a single search result.
@@ -110,6 +112,9 @@ type Engine struct {
 	// otherwise each pay the full lexical+vector+fusion pipeline
 	// independently. Mirrors embedding.CachingEmbedder's embedSF/querySF.
 	searchSF singleflight.Group
+
+	failed  atomic.Pointer[error] // see failure.go
+	onPanic func(error)
 	// cacheObserver receives query-cache hit/miss events; defaults to a
 	// no-op so instrumentation is opt-in (see SetCacheObserver).
 	cacheObserver CacheObserver
@@ -527,6 +532,7 @@ func (e *Engine) AddBatch(ctx context.Context, docs []BatchDoc) error {
 	type embChunk struct {
 		start, end int
 		vecs       [][]float32
+		err        error // the producer panicked
 	}
 	done := make(chan struct{})
 	defer close(done)
@@ -535,6 +541,12 @@ func (e *Engine) AddBatch(ctx context.Context, docs []BatchDoc) error {
 	// index mutation stays on this goroutine, which holds Engine.mu.
 	go func() {
 		defer close(ch)
+		defer panics.Recover("index: embedding a batch", func(err error) {
+			select {
+			case ch <- embChunk{err: err}:
+			case <-done:
+			}
+		})
 		for start := 0; start < len(docs); start += chunkN {
 			end := min(start+chunkN, len(docs))
 			c := embChunk{start: start, end: end, vecs: e.embedDocs(ctx, docs[start:end])}
@@ -546,7 +558,15 @@ func (e *Engine) AddBatch(ctx context.Context, docs []BatchDoc) error {
 		}
 	}()
 
+	applied := false
 	for c := range ch {
+		if c.err != nil {
+			if applied { // part of the batch is in, the rest never will be
+				e.fail(c.err)
+			}
+			return c.err
+		}
+		applied = true
 		for i := c.start; i < c.end; i++ {
 			docVec := c.vecs[i-c.start]
 			if docVec == nil {
@@ -727,6 +747,9 @@ func (e *Engine) Remove(ctx context.Context, originalID string) error {
 // removeInternal applies one document's removal to the in-memory delta. Caller
 // must hold Engine.mu.
 func (e *Engine) removeInternal(ctx context.Context, originalID string) error {
+	if err := e.writable(); err != nil {
+		return err
+	}
 	h := fnv.New64a()
 	h.Write([]byte(originalID))
 	internalID := h.Sum64()
@@ -873,6 +896,9 @@ func (e *Engine) CacheEnabled() bool {
 // addInternal applies one document to the in-memory delta. Used by Add,
 // AddWithVectorAttrs, AddBatch. Caller must hold Engine.mu.
 func (e *Engine) addInternal(ctx context.Context, d BatchDoc) error {
+	if err := e.writable(); err != nil {
+		return err
+	}
 	originalID, fullText, preVec, attrs := d.ID, d.Text, d.Vector, d.Attrs
 
 	tokens := e.analyzer.Analyze(fullText)

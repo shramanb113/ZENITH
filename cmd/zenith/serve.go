@@ -153,8 +153,8 @@ any crash-safe system.`,
 
 		// Metrics first, so a call KeyAuth rejects is still counted.
 		grpcServer := grpc.NewServer(
-			grpc.ChainUnaryInterceptor(metrics.UnaryServerInterceptor(), server.KeyAuthUnary(serveFlags.key)),
-			grpc.ChainStreamInterceptor(metrics.StreamServerInterceptor(), server.KeyAuthStream(serveFlags.key)),
+			grpc.ChainUnaryInterceptor(metrics.UnaryServerInterceptor(), server.RecoverUnary(), server.KeyAuthUnary(serveFlags.key)),
+			grpc.ChainStreamInterceptor(metrics.StreamServerInterceptor(), server.RecoverStream(), server.KeyAuthStream(serveFlags.key)),
 		)
 		srv := &server.ZenithServer{DB: db, PDFIndexer: pdfIndexer, Logger: alog}
 		zenithproto.RegisterSearchServiceServer(grpcServer, srv)
