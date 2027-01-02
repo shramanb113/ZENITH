@@ -562,6 +562,21 @@ All take `--db` and the embedder flags.
 
 ---
 
+### `zenith ui`
+
+```bash
+zenith ui                        # serve the dashboard on 127.0.0.1:7710 and open it
+zenith ui --port 0 --no-open     # a free port, printed; no browser
+```
+
+One screen: pick a collection, ask a question, read the numbered passages with their file and lines (or page) and relevance. Beside them are the size of the answer and the size of the cited files read in full, both estimated at four characters a token, and the search time. "Add folder" takes the path of a folder on this computer.
+
+It searches the collections under `--collections-dir` (default `~/.zenith/collections`), the ones `zenith-mcp` and `zenith serve --http` use, not the `--db` index of `zenith index`. It takes the same embedder flags as `zenith serve`.
+
+It listens on 127.0.0.1 only and has no accounts: any program or user on the same computer can reach it while it runs. It refuses requests addressed to another name and calls from other web pages.
+
+---
+
 ### `zenith log`
 
 ```bash

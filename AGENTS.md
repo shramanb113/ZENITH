@@ -18,7 +18,7 @@ Also read: [CLAUDE.md](CLAUDE.md) (architecture), [GLOSSARY.md](GLOSSARY.md) (vo
 | `internal/ai` | `embedding` (remote models, cache), `localembedder` (ONNX), `modelspec`, `reranker`, `gpu`, `assetfetch` |
 | `internal/ingest` | `files`, `chunk`, `pdf`, `image`, `crawler`, `reconcile`, `fileindex`, `watchlist` |
 | `internal/store` | `storage/wal` (write-ahead log), `storage` (embedding cache), `legacyimport`, `fsx` (fault injection) |
-| `internal/serve` | `server` (gRPC), `sidecar` (HTTP), `collections`, `boot`, `filterform`, `metrics`, `activitylog`, `autostart` |
+| `internal/serve` | `server` (gRPC), `sidecar` (HTTP), `collections`, `webui` (dashboard), `boot`, `filterform`, `metrics`, `activitylog`, `autostart` |
 | `internal/capi` | the JSON API behind the C library |
 | `internal/thirdparty/pdf` | vendored PDF reader |
 | `cmd/zenith`, `zenith-mcp`, `server`, `client` | CLI (includes `serve`: HTTP and gRPC), MCP server, gRPC server, example client |
@@ -86,6 +86,7 @@ protoc -I internal/proto --go_out=gen/go/zenithproto --go_opt=paths=source_relat
 | ...CLI flag | `cmd/zenith/search.go`, `flags.go` | `go test ./cmd/zenith` |
 | ...MCP argument or tool | `cmd/zenith-mcp/tools.go`, `folder.go`; agent wording in `instructions.go` | `go test ./cmd/zenith-mcp` |
 | ...HTTP field or route | `internal/serve/sidecar` (`search_opts.go`, `sidecar.go`, `collections_http.go`) and `reference/openapi.json` | `go test ./internal/serve/sidecar` |
+| The `zenith ui` dashboard | `internal/serve/webui` (server), `webui/app` (model and view; after editing run `go generate ./internal/serve/webui/app` and commit the `*_gothic.*` files) | `go test ./internal/serve/webui/... ./cmd/zenith` |
 | ...gRPC field | `internal/proto/document.proto`, regenerate, `internal/serve/server/server.go` | `go test ./internal/serve/server` |
 | ...C library and SDKs | `internal/capi`, then `bindings/python/zenith/__init__.py`, `bindings/node/index.js` and `index.d.ts` | `go test ./internal/capi`, binding tests |
 | Ranking | `internal/core/ranking`, `internal/core/index/search.go`, `pkg/zenith/relevance.go` | gates above, `design/EVAL.md` |
