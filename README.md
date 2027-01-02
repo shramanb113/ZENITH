@@ -209,6 +209,14 @@ flowchart LR
 - **Saying no.** Ask about pizza in a folder of database notes and the best match scores about 0.1. `score` only
   orders results; `relevance` says how likely a result answers the question.
 
+## Dashboard
+
+```bash
+zenith ui      # opens http://127.0.0.1:7710 in your browser
+```
+
+Ask a question, read the passages it found with their file and lines, and add folders. See [`zenith ui`](reference/REFERENCE.md#zenith-ui).
+
 ## Command line
 
 Download `zenith` for your system from the [releases page](https://github.com/shramanb113/ZENITH/releases): `zenith_...` includes the built-in model, `zenith-lexical_...` is a smaller keyword-only build. Unpack it, then:

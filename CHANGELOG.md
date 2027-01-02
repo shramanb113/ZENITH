@@ -4,6 +4,9 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 
 ## Unreleased
 
+- New: `zenith ui` opens a dashboard in your browser: ask a question of a collection, read the numbered
+  passages with their file and lines, see the size of the answer beside the size of the cited files, and add
+  folders. It listens on 127.0.0.1 only. Built with [Gothic](https://github.com/metruzanca/gothic).
 - Fix: a pasted error message or bug report with double quotes in it often found nothing. Quoted words are
   now a required phrase only in a one-line search with at most eight words outside the quotes; in a longer
   or multi-line query they are ordinary words.
