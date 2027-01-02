@@ -88,7 +88,11 @@ type Reader struct {
 	trailerptr objptr
 	key        []byte
 	useAES     bool
+	depth      int // object streams entered to reach this copy of the Reader
 }
+
+// maxObjStmDepth bounds how often reading one object stream may need another.
+const maxObjStmDepth = 32
 
 type xref struct {
 	ptr      objptr
@@ -237,11 +241,16 @@ func readXrefStream(r *Reader, b *buffer) ([]xref, objptr, dict, error) {
 		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: %v", err)
 	}
 
+	seen := map[int64]bool{}
 	for prevoff := strm.hdr["Prev"]; prevoff != nil; {
 		off, ok := prevoff.(int64)
 		if !ok {
 			return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref Prev is not integer: %v", prevoff)
 		}
+		if seen[off] {
+			return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref Prev loops back to offset %d", off)
+		}
+		seen[off] = true
 		b := newBuffer(io.NewSectionReader(r.f, off, r.end-off), off)
 		obj1 := b.readObject()
 		obj, ok := obj1.(objdef)
@@ -301,6 +310,10 @@ func readXrefStreamData(r *Reader, strm stream, table []xref, size int64) ([]xre
 	wtotal := 0
 	for _, wid := range w {
 		wtotal += wid
+	}
+	if wtotal <= 0 {
+		// Entries of no width would be read from no data, as many as Index claims.
+		return nil, fmt.Errorf("invalid W array %v", objfmt(ww))
 	}
 	buf := make([]byte, wtotal)
 	data := v.Reader()
@@ -367,11 +380,16 @@ func readXrefTable(r *Reader, b *buffer) ([]xref, objptr, dict, error) {
 		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref table not followed by trailer dictionary")
 	}
 
+	seen := map[int64]bool{}
 	for prevoff := trailer["Prev"]; prevoff != nil; {
 		off, ok := prevoff.(int64)
 		if !ok {
 			return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref Prev is not integer: %v", prevoff)
 		}
+		if seen[off] {
+			return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref Prev loops back to offset %d", off)
+		}
+		seen[off] = true
 		b := newBuffer(io.NewSectionReader(r.f, off, r.end-off), off)
 		tok := b.readToken()
 		if tok != keyword("xref") {
@@ -727,11 +745,24 @@ func (r *Reader) resolve(parent objptr, x interface{}) Value {
 		}
 		var obj object
 		if xref.inStream {
-			strm := r.resolve(parent, xref.stream)
+			// The stream, or a value in its header, may itself claim to be
+			// compressed, in this stream or another: count how deep that goes.
+			if r.depth >= maxObjStmDepth {
+				panic(fmt.Errorf("loading %v: object streams refer to each other", ptr))
+			}
+			nested := *r
+			nested.depth++
+			strm := nested.resolve(parent, xref.stream)
+			seen := map[int64]bool{}
 		Search:
 			for {
 				if strm.Kind() != Stream {
 					panic("not a stream")
+				}
+				if off := strm.data.(stream).offset; seen[off] {
+					panic("object stream Extends loops")
+				} else {
+					seen[off] = true
 				}
 				if strm.Key("Type").Name() != "ObjStm" {
 					panic("not an object stream")
@@ -744,7 +775,11 @@ func (r *Reader) resolve(parent objptr, x interface{}) Value {
 				b := newBuffer(strm.Reader(), 0)
 				b.allowEOF = true
 				for i := 0; i < n; i++ {
-					id, _ := b.readToken().(int64)
+					tok := b.readToken()
+					if tok == io.EOF {
+						break // N claims more objects than the stream lists
+					}
+					id, _ := tok.(int64)
 					off, _ := b.readToken().(int64)
 					if uint32(id) == ptr.id {
 						b.seekForward(first + off)
@@ -1063,7 +1098,7 @@ func cryptKey(key []byte, useAES bool, ptr objptr) []byte {
 	if useAES {
 		h.Write([]byte("sAlT"))
 	}
-	return h.Sum(nil)
+	return h.Sum(nil)[:min(len(key)+5, 16)]
 }
 
 func decryptString(key []byte, useAES bool, ptr objptr, x string) string {

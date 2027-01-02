@@ -353,7 +353,8 @@ func contentWords(c lpdf.Content) []contentWord {
 // root and inherited by every leaf page rather than repeated per page.
 // Returns 0 if no usable MediaBox is found.
 func mediaBoxHeight(v lpdf.Value) float64 {
-	for ; !v.IsNull(); v = v.Key("Parent") {
+	// The depth limit stops a Parent chain that loops.
+	for depth := 0; !v.IsNull() && depth < 1000; v, depth = v.Key("Parent"), depth+1 {
 		mb := v.Key("MediaBox")
 		if mb.IsNull() || mb.Len() != 4 {
 			continue
