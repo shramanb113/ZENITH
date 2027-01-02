@@ -10,6 +10,14 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 - Fix: a pasted error message or bug report with double quotes in it often found nothing. Quoted words are
   now a required phrase only in a one-line search with at most eight words outside the quotes; in a longer
   or multi-line query they are ordinary words.
+- Fix: some malformed PDF files could hang or crash indexing. They are now refused or end with an error.
+- Fix: 40-bit encrypted PDFs were read as noise, and pages using the `"` text operator lost their text.
+- Fix: an empty filter condition (`{"year": {}}`) is now an error. It used to match every document with a
+  number in that field. In JavaScript, `{ year: { gte: undefined } }` is such a condition. So is a range
+  whose bounds are all `null`.
+- Fix: a search with `Explain()` left out results that matched only by the beginning or sound of a word.
+- Fix (Windows): while a file was being indexed, deleting or renaming it could fail with "used by another
+  process". A program that saves by moving a new file over the old one can still be refused for that moment.
 
 ## 0.3.2
 

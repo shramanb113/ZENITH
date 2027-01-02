@@ -15,6 +15,12 @@
 > (2026-10-09) — re-check upstream before re-syncing a newer pinned version,
 > and re-apply this same patch if it hasn't landed there.
 >
+> Further patches, each covered by `bugfix_test.go`: limits on `/Prev`,
+> page-tree, outline, object-stream and nesting loops that a crafted file
+> could otherwise spin in forever; errors for arrays and hex strings cut off
+> at the end of a stream; the object key cut to min(n+5, 16) bytes; the `"`
+> operator; and errors returned by `GetTextByRow` and `GetTextByColumn`.
+>
 > To re-sync with a newer upstream release: diff this directory against the
 > new `github.com/ledongthuc/pdf@<newer-version>` module cache contents,
 > re-apply the `applyFilter` patch above and update the version noted here.

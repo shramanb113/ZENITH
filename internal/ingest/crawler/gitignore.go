@@ -1,7 +1,7 @@
 package crawler
 
 import (
-	"os"
+	"github.com/shramanb113/ZENITH/internal/ingest/sharedfile"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -79,7 +79,7 @@ func (g *Ignorer) load(dir string) []ignoreRule {
 		return rules
 	}
 	var rules []ignoreRule
-	data, _ := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	data, _ := sharedfile.ReadFile(filepath.Join(dir, ".gitignore"))
 	for _, line := range strings.Split(string(data), "\n") {
 		if r, ok := parseIgnoreLine(line); ok {
 			rules = append(rules, r)

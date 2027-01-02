@@ -45,6 +45,7 @@ type buffer struct {
 	key         []byte
 	useAES      bool
 	objptr      objptr
+	depth       int // readObject calls in progress
 }
 
 // newBuffer returns a new buffer reading from r at the given offset.
@@ -189,11 +190,17 @@ func (b *buffer) readHexString() token {
 		if c == '>' {
 			break
 		}
+		if b.eof {
+			b.errorf("malformed PDF: hex string not closed")
+		}
 		if isSpace(c) {
 			goto Loop
 		}
 	Loop2:
 		c2 := b.readByte()
+		if b.eof {
+			b.errorf("malformed PDF: hex string not closed")
+		}
 		if isSpace(c2) {
 			goto Loop2
 		}
@@ -408,7 +415,16 @@ type objdef struct {
 	obj object
 }
 
+// maxNesting bounds how deeply arrays, dictionaries and definitions nest;
+// parsing them recurses, and running out of stack cannot be recovered from.
+const maxNesting = 500
+
 func (b *buffer) readObject() object {
+	if b.depth >= maxNesting {
+		b.errorf("malformed PDF: objects nested more than %d deep", maxNesting)
+	}
+	b.depth++
+	defer func() { b.depth-- }()
 	tok := b.readToken()
 	if kw, ok := tok.(keyword); ok {
 		switch kw {
@@ -468,6 +484,9 @@ func (b *buffer) readArray() object {
 		tok := b.readToken()
 		if tok == nil || tok == keyword("]") {
 			break
+		}
+		if tok == io.EOF {
+			b.errorf("malformed PDF: array not closed")
 		}
 		b.unreadToken(tok)
 		x = append(x, b.readObject())

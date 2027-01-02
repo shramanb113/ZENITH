@@ -4,7 +4,7 @@
 
 // Package pdf implements reading of PDF files.
 //
-// Overview
+// # Overview
 //
 // PDF is Adobe's Portable Document Format, ubiquitous on the internet.
 // A PDF document is a complex data format built on a fairly simple structure.
@@ -43,7 +43,6 @@
 // they are implemented only in terms of the Value API and could be moved outside
 // the package. Equally important, traversal of other PDF data structures can be implemented
 // in other packages as needed.
-//
 package pdf
 
 // BUG(rsc): The package is incomplete, although it has been used successfully on some
@@ -88,6 +87,17 @@ type Reader struct {
 	trailerptr objptr
 	key        []byte
 	useAES     bool
+	depth      int // object streams entered to reach this copy of the Reader
+}
+
+// maxObjStmDepth bounds how often reading one object stream may need another.
+const maxObjStmDepth = 32
+
+// maxObject bounds the object numbers a file may use, so that a few bytes
+// cannot make the reader reserve a huge table. 1<<23 is the PDF
+// specification's own limit; the file's size is a far tighter one for small files.
+func (r *Reader) maxObject() int {
+	return int(min(1<<23, 1<<16+r.end))
 }
 
 type xref struct {
@@ -227,21 +237,26 @@ func readXrefStream(r *Reader, b *buffer) ([]xref, objptr, dict, error) {
 		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref stream does not have type XRef")
 	}
 	size, ok := strm.hdr["Size"].(int64)
-	if !ok {
+	if !ok || size < 0 {
 		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref stream missing Size")
 	}
-	table := make([]xref, size)
 
-	table, err := readXrefStreamData(r, strm, table, size)
+	// The table grows as entries are read: Size is only the file's word.
+	table, err := readXrefStreamData(r, strm, nil, size)
 	if err != nil {
 		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: %v", err)
 	}
 
+	seen := map[int64]bool{}
 	for prevoff := strm.hdr["Prev"]; prevoff != nil; {
 		off, ok := prevoff.(int64)
 		if !ok {
 			return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref Prev is not integer: %v", prevoff)
 		}
+		if seen[off] {
+			return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref Prev loops back to offset %d", off)
+		}
+		seen[off] = true
 		b := newBuffer(io.NewSectionReader(r.f, off, r.end-off), off)
 		obj1 := b.readObject()
 		obj, ok := obj1.(objdef)
@@ -288,7 +303,7 @@ func readXrefStreamData(r *Reader, strm stream, table []xref, size int64) ([]xre
 	var w []int
 	for _, x := range ww {
 		i, ok := x.(int64)
-		if !ok || int64(int(i)) != i {
+		if !ok || i < 0 || i > 8 { // a field is an int: at most 8 bytes
 			return nil, fmt.Errorf("invalid W array %v", objfmt(ww))
 		}
 		w = append(w, int(i))
@@ -301,6 +316,10 @@ func readXrefStreamData(r *Reader, strm stream, table []xref, size int64) ([]xre
 	wtotal := 0
 	for _, wid := range w {
 		wtotal += wid
+	}
+	if wtotal <= 0 {
+		// Entries of no width would be read from no data, as many as Index claims.
+		return nil, fmt.Errorf("invalid W array %v", objfmt(ww))
 	}
 	buf := make([]byte, wtotal)
 	data := v.Reader()
@@ -323,8 +342,11 @@ func readXrefStreamData(r *Reader, strm stream, table []xref, size int64) ([]xre
 			v2 := decodeInt(buf[w[0] : w[0]+w[1]])
 			v3 := decodeInt(buf[w[0]+w[1] : w[0]+w[1]+w[2]])
 			x := int(start) + i
-			for cap(table) <= x {
-				table = append(table[:cap(table)], xref{})
+			if x < 0 || x >= r.maxObject() {
+				return nil, fmt.Errorf("object number %d out of range", x)
+			}
+			for len(table) <= x {
+				table = append(table, xref{})
 			}
 			if table[x].ptr != (objptr{}) {
 				continue
@@ -357,7 +379,7 @@ func decodeInt(b []byte) int {
 func readXrefTable(r *Reader, b *buffer) ([]xref, objptr, dict, error) {
 	var table []xref
 
-	table, err := readXrefTableData(b, table)
+	table, err := readXrefTableData(b, table, r.maxObject())
 	if err != nil {
 		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: %v", err)
 	}
@@ -367,17 +389,22 @@ func readXrefTable(r *Reader, b *buffer) ([]xref, objptr, dict, error) {
 		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref table not followed by trailer dictionary")
 	}
 
+	seen := map[int64]bool{}
 	for prevoff := trailer["Prev"]; prevoff != nil; {
 		off, ok := prevoff.(int64)
 		if !ok {
 			return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref Prev is not integer: %v", prevoff)
 		}
+		if seen[off] {
+			return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref Prev loops back to offset %d", off)
+		}
+		seen[off] = true
 		b := newBuffer(io.NewSectionReader(r.f, off, r.end-off), off)
 		tok := b.readToken()
 		if tok != keyword("xref") {
 			return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref Prev does not point to xref")
 		}
-		table, err = readXrefTableData(b, table)
+		table, err = readXrefTableData(b, table, r.maxObject())
 		if err != nil {
 			return nil, objptr{}, nil, fmt.Errorf("malformed PDF: %v", err)
 		}
@@ -390,7 +417,7 @@ func readXrefTable(r *Reader, b *buffer) ([]xref, objptr, dict, error) {
 	}
 
 	size, ok := trailer[name("Size")].(int64)
-	if !ok {
+	if !ok || size < 0 {
 		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: trailer missing /Size entry")
 	}
 
@@ -401,7 +428,7 @@ func readXrefTable(r *Reader, b *buffer) ([]xref, objptr, dict, error) {
 	return table, objptr{}, trailer, nil
 }
 
-func readXrefTableData(b *buffer, table []xref) ([]xref, error) {
+func readXrefTableData(b *buffer, table []xref, maxObject int) ([]xref, error) {
 	for {
 		tok := b.readToken()
 		if tok == keyword("trailer") {
@@ -420,6 +447,9 @@ func readXrefTableData(b *buffer, table []xref) ([]xref, error) {
 				return nil, fmt.Errorf("malformed xref table")
 			}
 			x := int(start) + i
+			if x < 0 || x >= maxObject {
+				return nil, fmt.Errorf("object number %d out of range", x)
+			}
 			for cap(table) <= x {
 				table = append(table[:cap(table)], xref{})
 			}
@@ -611,7 +641,7 @@ func (v Value) RawString() string {
 	return x
 }
 
-// Text returns v's string value interpreted as a ``text string'' (defined in the PDF spec)
+// Text returns v's string value interpreted as a “text string” (defined in the PDF spec)
 // and converted to UTF-8.
 // If v.Kind() != String, Text returns the empty string.
 func (v Value) Text() string {
@@ -727,11 +757,24 @@ func (r *Reader) resolve(parent objptr, x interface{}) Value {
 		}
 		var obj object
 		if xref.inStream {
-			strm := r.resolve(parent, xref.stream)
+			// The stream, or a value in its header, may itself claim to be
+			// compressed, in this stream or another: count how deep that goes.
+			if r.depth >= maxObjStmDepth {
+				panic(fmt.Errorf("loading %v: object streams refer to each other", ptr))
+			}
+			nested := *r
+			nested.depth++
+			strm := nested.resolve(parent, xref.stream)
+			seen := map[int64]bool{}
 		Search:
 			for {
 				if strm.Kind() != Stream {
 					panic("not a stream")
+				}
+				if off := strm.data.(stream).offset; seen[off] {
+					panic("object stream Extends loops")
+				} else {
+					seen[off] = true
 				}
 				if strm.Key("Type").Name() != "ObjStm" {
 					panic("not an object stream")
@@ -744,7 +787,11 @@ func (r *Reader) resolve(parent objptr, x interface{}) Value {
 				b := newBuffer(strm.Reader(), 0)
 				b.allowEOF = true
 				for i := 0; i < n; i++ {
-					id, _ := b.readToken().(int64)
+					tok := b.readToken()
+					if tok == io.EOF {
+						break // N claims more objects than the stream lists
+					}
+					id, _ := tok.(int64)
 					off, _ := b.readToken().(int64)
 					if uint32(id) == ptr.id {
 						b.seekForward(first + off)
@@ -800,7 +847,7 @@ func (e *errorReadCloser) Close() error {
 
 // Reader returns the data contained in the stream v.
 // If v.Kind() != Stream, Reader returns a ReadCloser that
-// responds to all reads with a ``stream not present'' error.
+// responds to all reads with a “stream not present” error.
 func (v Value) Reader() io.ReadCloser {
 	x, ok := v.data.(stream)
 	if !ok {
@@ -857,6 +904,9 @@ func applyFilter(rd io.Reader, name string, param Value) io.Reader {
 			return zr
 		}
 		columns := param.Key("Columns").Int64()
+		if columns < 0 || columns > 1<<20 {
+			panic(fmt.Errorf("unsupported predictor row of %d columns", columns))
+		}
 		switch pred.Int64() {
 		default:
 			if DebugOn {
@@ -1063,7 +1113,7 @@ func cryptKey(key []byte, useAES bool, ptr objptr) []byte {
 	if useAES {
 		h.Write([]byte("sAlT"))
 	}
-	return h.Sum(nil)
+	return h.Sum(nil)[:min(len(key)+5, 16)]
 }
 
 func decryptString(key []byte, useAES bool, ptr objptr, x string) string {
