@@ -4,9 +4,31 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 
 ## Unreleased
 
+- New: the Python and Node packages now have what the library and CLI had: folders and addresses on a `Database`,
+  explain, paging, ranking weights and every `Retrieve` option, facets, suggestions, listing and bulk removal, reading
+  lines, the index options (reranker, chunking, read-only, caches), compact, migrate and listing or downloading models.
+- New: the dashboard starts from code: `zenithui.Start` (Go), `zenith.ui()` (Python and Node). 127.0.0.1 only, and only with the link it returns.
+- New in the MCP server: `list_documents`; `offset`, `sort` and `facets` on `search_collection`; and `index_address`,
+  offered only with `--allow-remote`.
+- New: index a git repository or a bucket by address: `zenith index https://github.com/owner/repo`
+  (`--ref` picks a branch or tag), `s3://`, `gs://` or Azure blob storage. In Go it is `db.AddURL`; the Python and
+  Node packages take the address as `path`. Your own git, aws, gsutil or azcopy copies it with your login; ZENITH
+  never reads or stores a key. The MCP server fetches addresses only when started with
+  `--allow-remote` (`zenith-mcp install --allow-remote` writes it into the client's settings).
+- Fix: two downloads of the same model at once could spoil each other's file.
+- Faster: `Retrieve` runs the model less, keyword and vector search do less work, and folders are embedded several
+  files at once with the built-in model. The MCP server, `zenith serve` and the Python and Node packages now use the
+  same on-disk vector cache as the CLI.
+- Behaviour change: when a context is full, `Retrieve` now cuts passages after the third to 60 words, so more sources
+  fit in the same budget. In Go, a negative `TailWords` turns it off. Code files also keep the passage the search
+  ranked. An experimental `FileTerms` option (Go, off by default) ranks files by the rare words of a query.
+- Fix: a crash on a background goroutine or in a server request is now returned as an error instead of ending the
+  process.
+- Fix: `zenith search` failed while an old journal was waiting to be imported.
 - New: `zenith ui` opens a dashboard in your browser: ask a question of a collection, read the numbered
   passages with their file and lines, see the size of the answer beside the size of the cited files, and add
-  folders. It listens on 127.0.0.1 only. Built with [Gothic](https://github.com/metruzanca/gothic).
+  folders. It listens on 127.0.0.1 only, and only the link it prints, holding a secret made for that run,
+  lets a browser in. Built with [Gothic](https://github.com/metruzanca/gothic).
 - Fix: a pasted error message or bug report with double quotes in it often found nothing. Quoted words are
   now a required phrase only in a one-line search with at most eight words outside the quotes; in a longer
   or multi-line query they are ordinary words.
@@ -18,6 +40,8 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 - Fix: a search with `Explain()` left out results that matched only by the beginning or sound of a word.
 - Fix (Windows): while a file was being indexed, deleting or renaming it could fail with "used by another
   process". A program that saves by moving a new file over the old one can still be refused for that moment.
+- Fixed: on Windows, two programs sharing an index (two agents, or an agent beside the dashboard) could fail a
+  call with "Access is denied" while the other was closing it or saving a collection's details. They now wait.
 
 ## 0.3.2
 

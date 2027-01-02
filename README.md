@@ -101,7 +101,8 @@ This registers ZENITH with Claude Code, Cursor and Codex (`--client` picks one).
 > Use the zenith tools to index this folder, then find where request authentication happens. Cite the file and lines.
 
 Tools: `retrieve`, `read_document`, `search_collection`, `index_folder` (only with `--allow-dir`), `upsert_document`,
-`get_document`, `delete_document`, `list_collections`. More in [AGENTS.md](AGENTS.md). The `zenith-mcp` package on
+`get_document`, `delete_document`, `list_documents`, `list_collections`, and `index_address` (only with
+`--allow-remote`). More in [AGENTS.md](AGENTS.md). The `zenith-mcp` package on
 npm **without** the scope is somebody else's program.
 
 [![Zenith MCP server](https://mcprush.com/badge/shramanb113-zenith-mcp/card.svg)](https://mcprush.com/to/shramanb113-zenith-mcp?ref=badge)
@@ -216,8 +217,10 @@ flowchart LR
 ## Dashboard
 
 ```bash
-zenith ui      # opens http://127.0.0.1:7710 in your browser
+zenith ui      # opens the dashboard in your browser, at 127.0.0.1:7710
 ```
+
+Only the link it prints, which holds a secret made for that run, lets a browser in.
 
 Ask a question, read the passages it found with their file and lines, and add folders. See [`zenith ui`](reference/REFERENCE.md#zenith-ui).
 
@@ -245,6 +248,25 @@ CGO_ENABLED=1 go build ./cmd/zenith
 On macOS the downloaded binaries are not signed, so a browser download is blocked at first: run `xattr -d com.apple.quarantine zenith` once after unpacking.
 
 The index follows your files. Delete one and `zenith index` (or `zenith prune`) drops its documents; `zenith prune --dry-run` shows what would go first. Only files that are certainly gone are dropped, and `zenith search` hides their results meanwhile. Run the dry run first on Linux and macOS: files on a drive or share that is not mounted look deleted there. `zenith watch run ~/Documents` keeps it up to date as you work (`zenith watch add` and `zenith watch start` for a saved list), and `zenith search` in another terminal can read it meanwhile.
+
+### Index a git repository or a bucket
+
+```bash
+zenith index https://github.com/owner/repo
+zenith index git@github.com:owner/repo.git --ref v1.2.0
+zenith index s3://your-bucket/docs
+```
+
+A tool you already have copies it into `~/.zenith/sources` with your own login, then ZENITH indexes the copy, and results cite the files there. Run the command again to bring it up to date, deletions included. ZENITH never reads or stores a password or key, and nothing it copies is run.
+
+| Address | Needs |
+|---|---|
+| `https://...`, `ssh://...`, `user@host:path` (git) | `git` |
+| `s3://bucket/folder` | AWS CLI (`aws`), signed in |
+| `gs://bucket/folder` | Google Cloud SDK (`gsutil`), signed in |
+| `https://account.blob.core.windows.net/container` | `azcopy`, signed in or with a SAS token |
+
+A bucket is downloaded in full, so point at a folder in a large one. Web pages are not supported. From Go it is `db.AddURL`; the Python and Node packages take the address as `path`.
 
 ## Faster indexing on a graphics card
 

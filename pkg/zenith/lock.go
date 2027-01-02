@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/shramanb113/ZENITH/internal/store/fsx"
 )
 
 // inProcReg prevents two Open calls in the same process from targeting the
@@ -48,7 +51,8 @@ func acquireLock(absPath string) (*fileLock, error) {
 
 func lockFile(absPath string) (*fileLock, error) {
 	lockPath := absPath + ".lock"
-	for range 5 { // a releasing holder can remove the file under our feet
+	wait := time.Millisecond
+	for tries := 0; tries < 5; tries++ { // a releasing holder can remove the file under our feet
 		created := true
 		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 		if os.IsExist(err) {
@@ -57,6 +61,12 @@ func lockFile(absPath string) (*fileLock, error) {
 			if os.IsNotExist(err) {
 				continue
 			}
+		}
+		if fsx.HeldByOther(err) && wait < time.Second {
+			time.Sleep(wait)
+			wait *= 2
+			tries--
+			continue
 		}
 		if err != nil {
 			return nil, fmt.Errorf("zenith: lock file: %w", err)

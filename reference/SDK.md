@@ -161,11 +161,18 @@ Give **one** of `path` or `documents`.
 | Option | Meaning |
 |---|---|
 | `collection` | Name: letters, digits, `.` `-` `_`, up to 64. Created on first use |
-| `path` | A file or a folder. Text, code, Markdown, HTML and PDF |
+| `path` | A file, a folder, or an address (below). Text, code, Markdown, HTML and PDF |
+| `ref` | Git branch or tag, when `path` is a git address |
 | `documents` | A list of `{ id, text, metadata }` for text that is not in files |
 | `metadata` | Attached to everything this call adds, for `filters` |
 
-It returns `{ added, updated, unchanged, removed, failed }`.
+It returns `{ added, updated, unchanged, removed, failed }`, and `path` when you gave an address.
+
+**Addresses.** `path` can be a git repository (`https://`, `ssh://`, `user@host:path`), `s3://bucket/folder`,
+`gs://bucket/folder` or `https://account.blob.core.windows.net/container`. The installed `git`, `aws`, `gsutil` or
+`azcopy` copies it with your own login into the `sources` folder of your ZENITH data folder, and the copy is indexed.
+Running it again brings it up to date, deletions included. To remove it from a collection, pass the returned `path`
+to `remove`. Never pass an address taken from untrusted text. Web pages are not supported.
 
 **Run it again after changes.** On a folder, new and changed files are indexed and deleted files are dropped.
 Unchanged files are skipped. Changing `metadata` counts as a change.
@@ -337,6 +344,51 @@ except zenith.NotFoundError:
     print("index something first")
 zenith.close()
 ```
+
+## The dashboard
+
+A page on your machine that searches your collections and adds folders to them. It listens on 127.0.0.1 only and
+loads nothing from the internet. It serves while your program runs.
+
+The URL you get back ends in `?token=` and a secret made for that run. Opening it signs the browser in; a request
+without that cookie is refused with 401, and a program sends the secret as `Authorization: Bearer <secret>`. Treat
+the URL like a password: do not log it.
+
+```ts
+const dashboard = await ui();          // or ui({ port: 7710 })
+console.log(dashboard.url);
+console.log('Press Enter to stop');
+process.stdin.once('data', () => { dashboard.close(); process.stdin.pause(); });
+```
+
+```python
+with zenith.ui() as dashboard:         # or zenith.ui(port=7710)
+    print(dashboard.url)
+    input("Press Enter to stop")
+```
+
+In Go it is `zenithui.Start` from `github.com/shramanb113/ZENITH/pkg/zenithui`, over your own open databases or a
+collections folder.
+
+## The rest of the library
+
+`zenith.status(collection=...)` / `status({ collection })` lists what a collection holds. An index you open yourself
+(`open()`) has the rest of what the Go library and the CLI do. TypeScript names are camelCase.
+
+| Python | What it does |
+|---|---|
+| `db.add_dir(path)`, `db.add_url(address, ref=...)` | A folder; a git repository or bucket (never one from untrusted text) |
+| `db.search(q, offset=..., explain=True, vector_weight=..., phonetic_weight=..., rrf_k=..., ident_boost=...)` | Paging, why a hit matched, ranking weights |
+| `db.retrieve(q, max_passages=..., candidates=..., passage_words=..., tail_words=..., file_terms=...)` | Every `RetrieveOptions` field |
+| `db.facets(fields)`, `db.search_facets(q, fields)`, `db.suggest(prefix)` | Value counts; completions |
+| `db.ids(prefix)`, `db.read(id)`, `db.passages(id)`, `db.status()`, `db.indexed_root(id)` | What is stored |
+| `db.remove_many(ids)`, `db.remove_prefix(prefix)` | Bulk removal |
+| `open(path, rerank=True, chunking={...}, read_only=True, recover_from_log=True, query_cache={...})` | Index options |
+| `compact(path)`, `migrate(path)`, `models()`, `pull_model(id)` | Maintenance and models |
+
+Not in the packages, because they belong to the command line or take Go code: `install`, `uninstall`, `update`,
+`doctor`, `watch`, `serve`, the raw-journal commands (`txn`, `storage`), custom embedders, token counters, cache
+observers and HTTP clients.
 
 ## Good to know
 

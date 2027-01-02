@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -24,6 +25,8 @@ type toolOptions struct {
 	// AllowDirs are the folders index_folder may read. With none the tool is
 	// not offered.
 	AllowDirs []string
+	// AllowRemote offers index_address.
+	AllowRemote bool
 }
 
 // filterHelp is what a model reads to write a filter, so it names every operator.
@@ -55,6 +58,10 @@ func buildToolsWith(mgr *collections.Manager, o toolOptions) ([]toolDef, map[str
 					"query":         map[string]any{"type": "string", "description": "Natural-language search query."},
 					"limit":         map[string]any{"type": "integer", "description": "Maximum number of hits to return (default 10)."},
 					"min_relevance": map[string]any{"type": "number", "description": "0-1: hide hits less likely than this to truly answer the query (0.5 is a good bar). Each hit shows its relevance."},
+					"offset":        map[string]any{"type": "integer", "description": "Skip this many of the best hits, to page through results."},
+					"sort":          map[string]any{"type": "string", "description": "Order the hits by this attribute instead of by score."},
+					"desc":          map[string]any{"type": "boolean", "description": "With sort: largest first."},
+					"facets":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Attributes whose values to count over the matching documents."},
 					"filter": map[string]any{
 						"type":        "object",
 						"description": filterHelp,
@@ -143,8 +150,13 @@ func buildToolsWith(mgr *collections.Manager, o toolOptions) ([]toolDef, map[str
 		"delete_document":   handleDeleteDocument(mgr),
 		"get_document":      handleGetDocument(mgr),
 	}
-	tools = append(tools, readDocumentTool)
+	tools = append(tools, readDocumentTool, listDocumentsTool)
 	handlers["read_document"] = handleReadDocument(mgr)
+	handlers["list_documents"] = handleListDocuments(mgr)
+	if o.AllowRemote {
+		tools = append(tools, indexAddressTool)
+		handlers["index_address"] = handleIndexAddress(mgr)
+	}
 	if len(o.AllowDirs) > 0 {
 		tools = append(tools, indexFolderTool)
 		handlers["index_folder"] = handleIndexFolder(mgr, o.AllowDirs)
@@ -204,6 +216,10 @@ func handleSearchCollection(mgr *collections.Manager) toolHandler {
 			Limit      int             `json:"limit"`
 			MinRel     float64         `json:"min_relevance"`
 			Filter     json.RawMessage `json:"filter"`
+			Offset     int             `json:"offset"`
+			Sort       string          `json:"sort"`
+			Desc       bool            `json:"desc"`
+			Facets     []string        `json:"facets"`
 		}
 		if err := decodeArgs(args, &req); err != nil {
 			return "invalid arguments: " + err.Error(), true
@@ -215,7 +231,11 @@ func handleSearchCollection(mgr *collections.Manager) toolHandler {
 		if limit <= 0 {
 			limit = 10
 		}
-		opts := []zenith.SearchOption{zenith.Limit(limit)}
+		offset := max(req.Offset, 0)
+		opts := []zenith.SearchOption{zenith.Limit(addCapped(offset, limit))}
+		if req.Sort != "" {
+			opts = append(opts, zenith.SortBy(req.Sort, req.Desc))
+		}
 		if req.MinRel > 0 {
 			opts = append(opts, zenith.MinRelevance(req.MinRel))
 		}
@@ -226,25 +246,53 @@ func handleSearchCollection(mgr *collections.Manager) toolHandler {
 			}
 			opts = append(opts, zenith.WithFilter(f))
 		}
-		results, err := mgr.Search(ctx, req.Collection, req.Query, opts...)
+		var results []zenith.Result
+		var facets zenith.Facets
+		var err error
+		if len(req.Facets) > 0 {
+			results, facets, err = mgr.SearchWithFacets(ctx, req.Collection, req.Query, req.Facets, 0, opts...)
+		} else {
+			results, err = mgr.Search(ctx, req.Collection, req.Query, opts...)
+		}
 		if err != nil {
 			return describeErr(err), true
 		}
 		note := keywordNote(ctx, mgr, req.Collection)
-		if len(results) == 0 {
+		results = results[min(offset, len(results)):]
+		// Facets count every match, so they are shown for a page past the end too.
+		counted := false
+		for _, field := range req.Facets {
+			counted = counted || len(facets[field]) > 0
+		}
+		if len(results) == 0 && !counted {
 			return "No matches." + note, false
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "%d result(s):\n", len(results))
 		for i, r := range results {
-			fmt.Fprintf(&b, "%d. %s (relevance=%.2f, score=%.4f)", i+1, r.ID, r.Relevance, r.Score)
+			fmt.Fprintf(&b, "%d. %s (relevance=%.2f, score=%.4f)", offset+i+1, r.ID, r.Relevance, r.Score)
 			if at := zenith.Location(r.Attrs); at != "" {
 				fmt.Fprintf(&b, " %s", at)
 			}
 			b.WriteByte('\n')
 		}
+		for _, field := range req.Facets {
+			counts := make([]string, len(facets[field]))
+			for i, c := range facets[field] {
+				counts[i] = fmt.Sprintf("%v (%d)", c.Value, c.Count)
+			}
+			fmt.Fprintf(&b, "%s: %s\n", field, strings.Join(counts, ", "))
+		}
 		return b.String() + note, false
 	}
+}
+
+// addCapped is offset+limit for two non-negative numbers, without wrapping.
+func addCapped(offset, limit int) int {
+	if sum := offset + limit; sum >= 0 {
+		return sum
+	}
+	return math.MaxInt
 }
 
 // keywordNote tells the model reading a result that it was not searched by

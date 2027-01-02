@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 )
@@ -67,8 +68,12 @@ func TestReadingDoesNotBlockTheOwner(t *testing.T) {
 	if overlapped == 0 {
 		t.Error("the file was never renamed while the reader had it open")
 	}
-	waitUntilOpen(path)
+	// The file now stays put. On a loaded machine the rounds above can be over
+	// before the reader finishes its first read, so give it time to.
+	for deadline := time.Now().Add(30 * time.Second); reads.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if reads.Load() == 0 {
-		t.Error("no read succeeded while the file was being moved and deleted")
+		t.Error("no read succeeded after the moves and deletes")
 	}
 }

@@ -28,7 +28,16 @@ func newTest(t *testing.T) (http.Handler, *collections.Manager) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { mgr.Wait(); _ = mgr.CloseAll() })
-	return New(Config{Manager: mgr, Log: quiet}).Handler("7710"), mgr
+	return signedIn(New(Config{Manager: mgr, Log: quiet})), mgr
+}
+
+// signedIn serves s as to a browser that has opened its link.
+func signedIn(s *Server) http.Handler {
+	h := s.Handler("7710")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+s.secret)
+		h.ServeHTTP(w, r)
+	})
 }
 
 func folder(t *testing.T, files map[string]string) string {
@@ -359,7 +368,7 @@ func TestAddFolderErrors(t *testing.T) {
 
 func TestPanicAnswers500(t *testing.T) {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h := New(Config{Log: quiet}).Handler("7710") // no manager: every call panics
+	h := signedIn(New(Config{Log: quiet})) // no manager: every call panics
 	for _, w := range []*httptest.ResponseRecorder{get(h, "/"), post(h, "Search", app.SearchArgs{Collection: "a", Query: "b"})} {
 		if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "goroutine") {
 			t.Errorf("status %d: %s", w.Code, w.Body)

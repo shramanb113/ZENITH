@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"github.com/shramanb113/ZENITH/internal/store/fsx"
 )
 
 const metaFileName = "collection.json"
@@ -62,7 +64,7 @@ func writeMeta(dir string, m Meta) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, final); err != nil {
+	if err := fsx.Rename(tmp, final); err != nil {
 		return err
 	}
 	if runtime.GOOS == "windows" {

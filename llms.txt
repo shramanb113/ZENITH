@@ -24,8 +24,14 @@ An agent gets the few passages that answer its question, each with its source, i
 - your text is not English and you rely on the built-in model
 - you are on Alpine or ARM Linux: the npm and Python packages do not support them yet
 
+## Index a git repository or a bucket
+- `zenith index <address>`: git (`https://`, `git@host:owner/repo`, optional `--ref <branch or tag>`), `s3://`, `gs://` or Azure blob storage
+- it is copied by the installed git, aws, gsutil or azcopy with the user's own login, then indexed; run it again to update
+- Go: `db.AddURL`; Python and Node: pass the address as `path` to `index`
+- web pages are not supported; the MCP server fetches addresses only when started with `--allow-remote` (off by default)
+
 ## Use it from an AI agent (MCP)
-- Tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve`, `read_document`, `get_document`, `list_collections`, and `index_folder` when installed with `--allow-dir <folder>`.
+- Tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve`, `read_document`, `get_document`, `list_collections`, `index_folder` when installed with `--allow-dir <folder>`, and `index_address` with `--allow-remote`.
 - Prefer `retrieve` when you need text to answer from; cite its [n] numbers. A result does not prove the answer is in it.
 - Faster indexing on a graphics card (Windows x64): `zenith-mcp gpu-setup` once.
 

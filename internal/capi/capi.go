@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -20,9 +21,11 @@ import (
 )
 
 var (
-	mu     sync.RWMutex
-	dbs    = map[int64]*zenith.DB{}
-	nextID int64
+	mu  sync.RWMutex
+	dbs = map[int64]*zenith.DB{}
+	// pageSizes are the "limit" each handle was opened with; 0 is the default.
+	pageSizes = map[int64]int{}
+	nextID    int64
 )
 
 func lookup(h int64) (*zenith.DB, error) {
@@ -43,6 +46,7 @@ type openOpts struct {
 	// Ollama or APIEmbedder selects a remote model (see remote.go).
 	Ollama      *remoteOpts `json:"ollama"`
 	APIEmbedder *apiOpts    `json:"api_embedder"`
+	tuningOpts
 }
 
 // Open opens (or creates) the index at path (":memory:" for a temporary one)
@@ -71,6 +75,7 @@ func Open(path, optsJSON string) (int64, error) {
 	if o.Model != "" {
 		opts = append(opts, zenith.WithModel(o.Model))
 	}
+	opts = append(opts, o.tuningOpts.options()...)
 	remote, err := remoteOptions(o.Ollama, o.APIEmbedder)
 	if err != nil {
 		return 0, err
@@ -84,6 +89,7 @@ func Open(path, optsJSON string) (int64, error) {
 	defer mu.Unlock()
 	nextID++
 	dbs[nextID] = db
+	pageSizes[nextID] = o.Limit
 	return nextID, nil
 }
 
@@ -93,6 +99,7 @@ func Close(h int64) error {
 	mu.Lock()
 	db, ok := dbs[h]
 	delete(dbs, h)
+	delete(pageSizes, h)
 	mu.Unlock()
 	if !ok {
 		return fmt.Errorf("zenith: %w %d", errClosed, h)
@@ -205,12 +212,67 @@ type searchOpts struct {
 	Desc   bool            `json:"desc"`
 	// MinRelevance hides results less relevant than this (0 keeps all).
 	MinRelevance float64 `json:"min_relevance"`
+	// Offset skips that many of the best results.
+	Offset           int  `json:"offset"`
+	Explain          bool `json:"explain"`
+	WithoutRelevance bool `json:"without_relevance"`
+	// A zero weight keeps the default.
+	VectorWeight   float64  `json:"vector_weight"`
+	PhoneticWeight float64  `json:"phonetic_weight"`
+	RRFK           float64  `json:"rrf_k"`
+	IdentBoost     *float64 `json:"ident_boost"`
+	// FuseByDocument is "best" or "sum"; GroupFiles and MinMaxAlpha are the
+	// library's experimental options of those names.
+	FuseByDocument string   `json:"fuse_by_document"`
+	GroupFiles     bool     `json:"group_files"`
+	MinMaxAlpha    *float64 `json:"min_max_alpha"`
 }
 
 func (s searchOpts) options() ([]zenith.SearchOption, error) {
 	var opts []zenith.SearchOption
-	if s.Limit > 0 {
+	if s.Offset < 0 {
+		return nil, badArg("offset must not be negative")
+	}
+	switch {
+	case s.Offset > 0:
+		limit := s.Limit
+		if limit <= 0 {
+			limit = 10
+		}
+		sum := s.Offset + limit
+		if sum < 0 { // wrapped
+			sum = math.MaxInt
+		}
+		opts = append(opts, zenith.Limit(sum))
+	case s.Limit > 0:
 		opts = append(opts, zenith.Limit(s.Limit))
+	}
+	if s.Explain {
+		opts = append(opts, zenith.Explain())
+	}
+	if s.WithoutRelevance {
+		opts = append(opts, zenith.WithoutRelevance())
+	}
+	if s.VectorWeight != 0 || s.PhoneticWeight != 0 || s.RRFK != 0 {
+		opts = append(opts, zenith.WithWeights(s.VectorWeight, s.PhoneticWeight, s.RRFK))
+	}
+	if s.IdentBoost != nil {
+		opts = append(opts, zenith.WithIdentBoost(*s.IdentBoost))
+	}
+	switch s.FuseByDocument {
+	case "":
+	case "best":
+		opts = append(opts, zenith.FuseByDocument(zenith.KeywordBest))
+	case "sum":
+		opts = append(opts, zenith.FuseByDocument(zenith.KeywordSum))
+	default:
+		return nil, badArg("fuse_by_document %q: use \"best\" or \"sum\"", s.FuseByDocument)
+	}
+	if s.GroupFiles {
+		opts = append(opts, zenith.GroupFiles())
+	}
+	if s.MinMaxAlpha != nil {
+		opts = append(opts, zenith.WithMinMaxFusion(*s.MinMaxAlpha))
 	}
 	if s.MinRelevance != 0 {
 		opts = append(opts, zenith.MinRelevance(s.MinRelevance))
@@ -228,6 +290,16 @@ func (s searchOpts) options() ([]zenith.SearchOption, error) {
 	return opts, nil
 }
 
+// usePageSize gives a page further down the size the database was opened with.
+func (s *searchOpts) usePageSize(h int64) {
+	if s.Offset <= 0 || s.Limit > 0 {
+		return
+	}
+	mu.RLock()
+	defer mu.RUnlock()
+	s.Limit = pageSizes[h]
+}
+
 // Search returns a JSON array of {"id","score","text","attrs"}, best first.
 func Search(h int64, query, optsJSON string) (string, error) {
 	db, err := lookup(h)
@@ -238,6 +310,7 @@ func Search(h int64, query, optsJSON string) (string, error) {
 	if err := decode(optsJSON, &so); err != nil {
 		return "", err
 	}
+	so.usePageSize(h)
 	opts, err := so.options()
 	if err != nil {
 		return "", err
@@ -246,12 +319,7 @@ func Search(h int64, query, optsJSON string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out := make([]map[string]any, len(res))
-	for i, r := range res {
-		text, _, _ := db.Get(r.ID)
-		out[i] = map[string]any{"id": r.ID, "score": r.Score, "relevance": r.Relevance, "text": text, "attrs": r.Attrs}
-	}
-	return marshal(out)
+	return marshal(resultsOf(db, so.page(res)))
 }
 
 // Retrieve returns {"context","citations","tokens","truncated"}: prompt-ready,
@@ -263,9 +331,21 @@ func Retrieve(h int64, query, optsJSON string) (string, error) {
 	}
 	var ro struct {
 		searchOpts
-		MaxTokens int     `json:"max_tokens"`
-		Diversity float64 `json:"diversity"`
-		PerSource int     `json:"max_per_source"`
+		MaxTokens          int     `json:"max_tokens"`
+		Diversity          float64 `json:"diversity"`
+		PerSource          int     `json:"max_per_source"`
+		MaxPassages        int     `json:"max_passages"`
+		Candidates         int     `json:"candidates"`
+		DuplicateThreshold float64 `json:"duplicate_threshold"`
+		PassageWords       int     `json:"passage_words"`
+		RelativeFloor      float64 `json:"relative_floor"`
+		EmptyBelow         float64 `json:"empty_below"`
+		FloorFrom          float64 `json:"floor_from"`
+		SentenceTrim       int     `json:"sentence_trim"`
+		SentenceRank       int     `json:"sentence_rank"`
+		MaxSentences       int     `json:"max_sentences"`
+		FileTerms          float64 `json:"file_terms"`
+		TailWords          int     `json:"tail_words"`
 	}
 	if err := decode(optsJSON, &ro); err != nil {
 		return "", err
@@ -282,7 +362,11 @@ func Retrieve(h int64, query, optsJSON string) (string, error) {
 		return "", err
 	}
 	pc, err := db.Retrieve(context.Background(), query,
-		zenith.RetrieveOptions{MaxTokens: ro.MaxTokens, Diversity: ro.Diversity, MinRelevance: minRel, MaxPerSource: ro.PerSource}, opts...)
+		zenith.RetrieveOptions{MaxTokens: ro.MaxTokens, Diversity: ro.Diversity, MinRelevance: minRel, MaxPerSource: ro.PerSource,
+			MaxPassages: ro.MaxPassages, Candidates: ro.Candidates, DuplicateThreshold: ro.DuplicateThreshold,
+			PassageWords: ro.PassageWords, RelativeFloor: ro.RelativeFloor, EmptyBelow: ro.EmptyBelow, FloorFrom: ro.FloorFrom,
+			SentenceTrim: ro.SentenceTrim, SentenceRank: ro.SentenceRank, MaxSentences: ro.MaxSentences,
+			FileTerms: ro.FileTerms, TailWords: ro.TailWords}, opts...)
 	if err != nil {
 		return "", err
 	}
@@ -317,10 +401,10 @@ func marshal(v any) (string, error) {
 // at once. id names the file in the index (default: its absolute path). It
 // returns how many passages were stored.
 func AddFile(h int64, path, id, attrsJSON string) (int, error) {
-	return addFile(context.Background(), h, path, id, attrsJSON)
+	return addFile(context.Background(), h, path, id, attrsJSON, "")
 }
 
-func addFile(ctx context.Context, h int64, path, id, attrsJSON string) (int, error) {
+func addFile(ctx context.Context, h int64, path, id, attrsJSON, optsJSON string) (int, error) {
 	db, err := lookup(h)
 	if err != nil {
 		return 0, err
@@ -332,7 +416,28 @@ func addFile(ctx context.Context, h int64, path, id, attrsJSON string) (int, err
 	if err := decode(attrsJSON, &attrs); err != nil {
 		return 0, err
 	}
+	var o struct {
+		Source          string `json:"source"`
+		Root            string `json:"root"`
+		ReplaceDocument bool   `json:"replace_document"`
+		MaxNew          *int   `json:"max_new"`
+	}
+	if err := decode(optsJSON, &o); err != nil {
+		return 0, err
+	}
 	opts := []zenith.FileOption{zenith.FileAttrs(attrs)}
+	if o.Source != "" {
+		opts = append(opts, zenith.FileSource(o.Source))
+	}
+	if o.Root != "" {
+		opts = append(opts, zenith.FileRoot(o.Root))
+	}
+	if o.ReplaceDocument {
+		opts = append(opts, zenith.FileReplacesDocument())
+	}
+	if o.MaxNew != nil {
+		opts = append(opts, zenith.FileMaxNew(*o.MaxNew))
+	}
 	if id != "" {
 		opts = append(opts, zenith.FileID(id))
 	}

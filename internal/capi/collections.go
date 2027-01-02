@@ -30,7 +30,8 @@ type collectionArgs struct {
 	RequireSemantic bool `json:"require_semantic"`
 
 	// index, remove
-	Path      string               `json:"path"`
+	Path      string               `json:"path"` // a file, a folder, or an address for AddURL
+	Ref       string               `json:"ref"`  // index: git branch or tag of an address
 	Documents []collectionDocument `json:"documents"`
 	Metadata  zenith.Attrs         `json:"metadata"`
 	ID        string               `json:"id"`
@@ -68,8 +69,8 @@ type openCollection struct {
 }
 
 var (
-	collectionsMu sync.Mutex                     // guards the map only
-	collections   = map[string]*openCollection{} // by file path
+	collectionsMu   sync.Mutex                     // guards the map only
+	openCollections = map[string]*openCollection{} // by file path
 
 	collectionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
@@ -83,7 +84,7 @@ func callCollection(ctx context.Context, method, optsJSON string) (any, error) {
 		return nil, err
 	}
 	switch method {
-	case "collection_index", "collection_search", "collection_read", "collection_remove":
+	case "collection_index", "collection_search", "collection_read", "collection_remove", "collection_status":
 	default:
 		return nil, badArg("unknown method %q", method)
 	}
@@ -92,7 +93,11 @@ func callCollection(ctx context.Context, method, optsJSON string) (any, error) {
 		if (a.Path == "") == (a.Documents == nil) {
 			return nil, badArg("give either path or documents")
 		}
-		if a.Path != "" {
+		isURL := a.Path != "" && zenith.IsURL(a.Path)
+		if a.Ref != "" && !isURL {
+			return nil, badArg("ref applies to a git address")
+		}
+		if a.Path != "" && !isURL {
 			if _, err := os.Stat(a.Path); errors.Is(err, os.ErrNotExist) {
 				return nil, fmt.Errorf("%w: %s", errNotFound, a.Path)
 			}
@@ -117,6 +122,8 @@ func (a *collectionArgs) run(ctx context.Context, method string, c *openCollecti
 		return a.search(c.db)
 	case "collection_read":
 		return a.read(c.db)
+	case "collection_status":
+		return a.status(c.db), nil
 	}
 	c.write.Lock()
 	defer c.write.Unlock()
@@ -136,15 +143,21 @@ func dropEmpty(path string, c *openCollection) {
 		return
 	}
 	c.dead = true
-	delete(collections, path)
+	delete(openCollections, path)
 	if c.db.Close() != nil {
 		return
 	}
 	files, _ := filepath.Glob(path + "*")
 	for _, f := range files {
-		_ = os.Remove(f)
+		// A name may hold dots, so "a.zdb-copy.zdb" shares the prefix of "a.zdb".
+		if sidecar.MatchString(strings.TrimPrefix(f, path)) {
+			_ = os.Remove(f)
+		}
 	}
 }
+
+// sidecar matches what follows an index's path in the names of its own files.
+var sidecar = regexp.MustCompile(`^(\.(wal(\.old-\d+|\.damaged-\d+|\.repair)?|lock|ann(\.tmp)?|tmp|fst|seg-\d+(\.tmp)?|export-tmp\d+))?$`)
 
 // model names the choice of model, to tell when an open collection has to be
 // reopened. The API key is not part of it.
@@ -163,10 +176,10 @@ func (a *collectionArgs) acquire(create bool) (c *openCollection, path string, c
 	model := a.model()
 	for {
 		collectionsMu.Lock()
-		c = collections[path]
+		c = openCollections[path]
 		if c == nil {
 			c = &openCollection{}
-			collections[path] = c
+			openCollections[path] = c
 		}
 		collectionsMu.Unlock()
 
@@ -288,11 +301,13 @@ func indexExists(path string) bool {
 }
 
 func closeCollections() error {
+	// A dashboard left running would open the collections again.
+	stopUIs()
 	defer vectorCache().Release()
 	collectionsMu.Lock()
 	defer collectionsMu.Unlock()
 	var errs []error
-	for path, c := range collections {
+	for path, c := range openCollections {
 		c.life.Lock()
 		if c.db != nil {
 			errs = append(errs, c.db.Close())
@@ -300,7 +315,7 @@ func closeCollections() error {
 		}
 		c.dead = true
 		c.life.Unlock()
-		delete(collections, path)
+		delete(openCollections, path)
 	}
 	return errors.Join(errs...)
 }
@@ -344,6 +359,19 @@ func (a *collectionArgs) index(ctx context.Context, db *zenith.DB) (any, error) 
 		return out, nil
 	}
 
+	if zenith.IsURL(a.Path) {
+		opts := []zenith.FileOption{zenith.FileAttrs(a.Metadata), zenith.FileRef(a.Ref)}
+		if cache := a.sourcesDir(); cache != "" {
+			opts = append(opts, zenith.FileCacheDir(cache))
+		}
+		rep, err := db.AddURL(ctx, a.Path, opts...)
+		if err != nil {
+			return nil, err
+		}
+		dirCounts(out, rep)
+		out["path"] = rep.Dir
+		return out, nil
+	}
 	info, err := os.Stat(a.Path)
 	if err != nil {
 		return nil, fmt.Errorf("zenith: %w", err)
@@ -353,10 +381,7 @@ func (a *collectionArgs) index(ctx context.Context, db *zenith.DB) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		out["added"], out["updated"], out["unchanged"], out["removed"] = rep.Added, rep.Updated, rep.Unchanged, rep.Removed
-		if len(rep.Failed) > 0 {
-			out["failed"] = rep.Failed
-		}
+		dirCounts(out, rep)
 		return out, nil
 	}
 	abs, err := filepath.Abs(a.Path)
@@ -373,6 +398,35 @@ func (a *collectionArgs) index(ctx context.Context, db *zenith.DB) (any, error) 
 		out["added"] = 1
 	}
 	return out, nil
+}
+
+// sourcesDir is where copies of addresses go for a folder of collections of the
+// caller's own; "" leaves ~/.zenith/sources, also when Dir names the default.
+func (a *collectionArgs) sourcesDir() string {
+	if a.Dir == "" {
+		return ""
+	}
+	dir, err := filepath.Abs(a.Dir)
+	if err != nil {
+		dir = a.Dir
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		def := filepath.Join(home, ".zenith", "sdk")
+		given, e1 := os.Stat(dir)
+		standard, e2 := os.Stat(def)
+		if dir == def || (e1 == nil && e2 == nil && os.SameFile(given, standard)) {
+			return ""
+		}
+	}
+	return filepath.Join(dir, "sources")
+}
+
+// dirCounts puts a folder's report into an index reply.
+func dirCounts(out map[string]any, rep zenith.DirReport) {
+	out["added"], out["updated"], out["unchanged"], out["removed"] = rep.Added, rep.Updated, rep.Unchanged, rep.Removed
+	if len(rep.Failed) > 0 {
+		out["failed"] = rep.Failed
+	}
 }
 
 // filterSpec turns the simple filter form into a ZENITH filter; see

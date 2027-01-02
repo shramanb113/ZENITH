@@ -31,7 +31,8 @@ Install the package globally: `install` writes the program's location into those
 | `retrieve` | Passages with their file and lines, trimmed to a token budget |
 | `read_document` | Reads more around a passage |
 | `search_collection` | Ranked search |
-| `upsert_document`, `get_document`, `delete_document`, `list_collections` | Store and manage notes of its own |
+| `upsert_document`, `get_document`, `delete_document`, `list_documents`, `list_collections` | Store and manage notes of its own |
+| `index_address` | Indexes a git repository or bucket with your saved logins. Only with `--allow-remote`, which is off by default |
 
 `index_folder` answers as soon as the files can be searched. The sentence vectors that sharpen
 `retrieve` are added in the background, and writes to that collection wait until they are done.

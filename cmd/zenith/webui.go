@@ -39,8 +39,9 @@ question of a collection, see the passages with their file and lines, and add
 folders. It searches the same collections as zenith-mcp and zenith serve --http
 (--collections-dir).
 
-It listens on 127.0.0.1 only and has no accounts: other programs and other users
-of this machine can reach it while it runs. Stop it with Ctrl-C.`,
+It listens on 127.0.0.1 only, and only the link it prints lets a browser in: the
+link holds a secret made for this run, so do not pass it on. Stop it with
+Ctrl-C.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		setupLogger()
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
@@ -95,9 +96,10 @@ func runUI(ctx context.Context, o uiOptions) error {
 		return fmt.Errorf("collections: %w", err)
 	}
 
+	dashboard := webui.New(webui.Config{Manager: mgr, Keyword: emb == nil || cliFlags.embedder == "deterministic"})
 	// No write timeout: indexing a large folder answers when it is done.
 	hs := &http.Server{
-		Handler:           webui.New(webui.Config{Manager: mgr, Keyword: emb == nil || cliFlags.embedder == "deterministic"}).Handler(port),
+		Handler:           dashboard.Handler(port),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       time.Minute,
@@ -111,10 +113,10 @@ func runUI(ctx context.Context, o uiOptions) error {
 		served <- hs.Serve(lis)
 	}()
 
-	url := "http://127.0.0.1:" + port + "/"
-	fmt.Fprintf(o.out, "ZENITH dashboard: %s\nPress Ctrl-C to stop.\n", url)
+	// Printed, never logged: the link is the way in.
+	fmt.Fprintf(o.out, "ZENITH dashboard: %s\nPress Ctrl-C to stop.\n", dashboard.Link(port))
 	if !o.noOpen {
-		if err := o.open(url); err != nil {
+		if err := o.open(dashboard.LaunchLink(port)); err != nil {
 			slog.Warn("could not open a browser; open the address yourself", "error", err)
 		}
 	}

@@ -76,7 +76,7 @@ type server struct {
 
 // writeTools change a collection. They run one at a time, in the order they
 // arrived; everything else is answered without waiting for them.
-var writeTools = map[string]bool{"upsert_document": true, "delete_document": true, "index_folder": true}
+var writeTools = map[string]bool{"upsert_document": true, "delete_document": true, "index_folder": true, "index_address": true}
 
 // run reads newline-delimited JSON-RPC requests from in and writes
 // responses to out until in is exhausted or ctx is done. It returns nil on

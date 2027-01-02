@@ -237,7 +237,7 @@ func mergeArgs(old, add []string) []string {
 	// --name=value come out as they went in.
 	type flagValue struct {
 		name, value string
-		words	   []string
+		words       []string
 	}
 	split := func(args []string) (out []flagValue) {
 		for i := 0; i < len(args); i++ {
@@ -328,7 +328,7 @@ func embedderArgs(embedder, url, model string) ([]string, error) {
 
 // runInstall is `zenith-mcp install [--client NAME|all] [--global]
 // [--embedder NAME] [--embed-url URL] [--embed-model M] [--allow-dir DIR]...
-// [--no-instructions]`.
+// [--allow-remote] [--no-instructions]`.
 func runInstall(args []string) int {
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
 	client := fs.String("client", "all", "claude-code, cursor, codex, or all")
@@ -339,6 +339,7 @@ func runInstall(args []string) int {
 	noInstructions := fs.Bool("no-instructions", false, "do not add usage notes to CLAUDE.md or AGENTS.md")
 	var allow dirList
 	fs.Var(&allow, "allow-dir", "folder index_folder may read (repeatable)")
+	allowRemote := fs.Bool("allow-remote", false, "offer index_address (git repositories and buckets)")
 	_ = fs.Parse(args)
 
 	serverArgs, err := embedderArgs(*embedder, *embedURL, *embedModel)
@@ -349,6 +350,16 @@ func runInstall(args []string) int {
 	for _, d := range allow {
 		serverArgs = append(serverArgs, "--allow-dir", d)
 	}
+	// Left out, a reinstall keeps what is configured; =false turns it off.
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "allow-remote" {
+			arg := "--allow-remote"
+			if !*allowRemote {
+				arg += "=false"
+			}
+			serverArgs = append(serverArgs, arg)
+		}
+	})
 
 	exe, err := os.Executable()
 	if err != nil {

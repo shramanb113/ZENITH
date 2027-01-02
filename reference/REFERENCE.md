@@ -573,7 +573,9 @@ One screen: pick a collection, ask a question, read the numbered passages with t
 
 It searches the collections under `--collections-dir` (default `~/.zenith/collections`), the ones `zenith-mcp` and `zenith serve --http` use, not the `--db` index of `zenith index`. It takes the same embedder flags as `zenith serve`.
 
-It listens on 127.0.0.1 only and has no accounts: any program or user on the same computer can reach it while it runs. It refuses requests addressed to another name and calls from other web pages.
+It listens on 127.0.0.1 only. The printed link ends in `?token=` and a secret made for this run; opening it sets a cookie, and every request without the cookie (or `Authorization: Bearer <secret>`) is refused with 401. The browser that `zenith ui` starts itself gets a link that works once, because other users of a computer may be able to read a program's arguments. It also refuses requests addressed to another name and calls from other web pages.
+
+Keep the printed link to yourself: it works until the dashboard stops. The secret does not protect against an administrator or programs running as you, which can read what you can. Browsers send a cookie for 127.0.0.1 to every port of it, so another local web server you open in the same browser receives the session cookie.
 
 ---
 
@@ -1028,11 +1030,12 @@ zenith-mcp install            # registers ZENITH with Claude Code, Cursor and Co
 
 Several agents may run at once on the same `--collections-dir`: each lets a collection go about a second after using it, and a call that finds it held waits up to 30 seconds.
 
-`zenith-mcp install --client cursor --global` targets one client or the user-wide config. Install also adds a short marked note on when to use ZENITH to `CLAUDE.md` (Claude Code) or `AGENTS.md` (Cursor, Codex); `--no-instructions` skips it, and deleting the block removes it. Your agent then has `upsert_document`, `delete_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `read_document`, `get_document`, `list_collections` and, with `--allow-dir`, `index_folder`.
+`zenith-mcp install --client cursor --global` targets one client or the user-wide config. Install also adds a short marked note on when to use ZENITH to `CLAUDE.md` (Claude Code) or `AGENTS.md` (Cursor, Codex); `--no-instructions` skips it, and deleting the block removes it. Your agent then has `upsert_document`, `delete_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `read_document`, `get_document`, `list_collections` `list_documents`, with `--allow-dir`, `index_folder`, and with `--allow-remote`, `index_address`.
 
 | Flag (`zenith-mcp` and `zenith-mcp install`) | Meaning |
 |---|---|
 | `--allow-dir DIR` (repeatable) | Folders `index_folder` may read. Without it the tool is not offered. Links below a folder are refused |
+| `--allow-remote` | Offers `index_address`: git repositories and buckets, copied with your own saved logins. Off by default, because whatever the model reads can then ask it to fetch an address |
 | `--embedder ollama\|local\|bm25` | Which model reads the text. Left out: the built-in model |
 
 - `index_folder(collection, path)` indexes the text files and PDFs under `path`; run again, it updates changed files and drops deleted ones. Hidden files, dependency folders and links are skipped.

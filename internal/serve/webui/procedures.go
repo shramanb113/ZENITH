@@ -41,7 +41,7 @@ func (s *Server) Search(ctx context.Context, args app.SearchArgs) (app.SearchRes
 	if len(query) > maxQuery {
 		return app.SearchResult{}, gothic.BadRequest(fmt.Sprintf("the question is longer than %d characters", maxQuery))
 	}
-	if !collections.ValidID(args.Collection) {
+	if !s.cfg.Store.ValidID(args.Collection) {
 		return app.SearchResult{}, s.describe(collections.ErrInvalidID, args.Collection)
 	}
 	var (
@@ -50,7 +50,7 @@ func (s *Server) Search(ctx context.Context, args app.SearchArgs) (app.SearchRes
 		full    int
 		cited   = map[string]bool{}
 	)
-	err := s.cfg.Manager.With(ctx, args.Collection, func(db *zenith.DB) error {
+	err := s.cfg.Store.With(ctx, args.Collection, func(db *zenith.DB) error {
 		start := time.Now()
 		var err error
 		if pc, err = db.Retrieve(ctx, query, zenith.RetrieveOptions{}); err != nil {
@@ -129,17 +129,17 @@ type tally struct {
 
 func (s *Server) overview(ctx context.Context, want string) (app.Overview, error) {
 	o := app.Overview{Collections: []string{}, Indexed: "0 files indexed", Empty: true}
-	for _, info := range s.cfg.Manager.List() {
-		o.Collections = append(o.Collections, info.ID)
-		if info.ID == want || o.Collection == "" {
-			o.Collection = info.ID
+	for _, name := range s.cfg.Store.Names() {
+		o.Collections = append(o.Collections, name)
+		if name == want || o.Collection == "" {
+			o.Collection = name
 		}
 	}
 	if o.Collection == "" {
 		return o, nil
 	}
 	var t tally
-	err := s.cfg.Manager.With(ctx, o.Collection, func(db *zenith.DB) error {
+	err := s.cfg.Store.With(ctx, o.Collection, func(db *zenith.DB) error {
 		t = s.tally(o.Collection, db)
 		return nil
 	})
@@ -212,22 +212,21 @@ func (s *Server) AddFolder(ctx context.Context, args app.AddArgs) (app.AddResult
 	if id == "" {
 		id = collectionName(dir)
 	}
-	if !collections.ValidID(id) {
+	if !s.cfg.Store.ValidID(id) {
 		return app.AddResult{}, gothic.BadRequest("a collection name has lower-case letters, digits, - and _, up to 63")
 	}
-	_, _, createErr := s.cfg.Manager.Create(id, collections.CreateOptions{})
-	if createErr != nil && !errors.Is(createErr, collections.ErrExists) {
+	created, createErr := s.cfg.Store.Create(id)
+	if createErr != nil {
 		return app.AddResult{}, s.describe(createErr, id)
 	}
-	created := createErr == nil
-	rep, err := s.cfg.Manager.AddDirSearchableFirst(ctx, id, dir)
+	rep, err := s.cfg.Store.AddDir(ctx, id, dir)
 	s.mu.Lock()
 	delete(s.files, id) // an update can leave the document count as it was
 	s.mu.Unlock()
 	held := rep.Added + rep.Updated + rep.Unchanged
 	// A collection made for a folder that gave nothing is not kept.
 	if created && held == 0 {
-		if derr := s.cfg.Manager.Delete(id); derr != nil {
+		if derr := s.cfg.Store.Delete(id); derr != nil {
 			s.cfg.Log.Warn("ui: removing an empty collection", "collection", id, "error", derr)
 		}
 	}

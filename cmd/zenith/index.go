@@ -14,20 +14,30 @@ import (
 	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/fileindex"
+	"github.com/shramanb113/ZENITH/internal/ingest/remote"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 	"github.com/spf13/cobra"
 )
 
 var indexFlags struct {
 	attrs []string
+	ref   string
 }
 
 var indexCmd = &cobra.Command{
-	Use:   "index <directory>",
-	Short: "Bulk-index all supported files in a directory",
+	Use:   "index <directory | URL>",
+	Short: "Bulk-index all supported files in a directory, git repository or bucket",
 	Long: `Recursively walks <directory>, extracts text from each supported file,
 and adds it to the local index (zenith.db). Running index twice on the same
 directory is safe — documents are re-indexed idempotently.
+
+An address is first copied into ~/.zenith/sources by your own tool, with your
+own login, and then indexed the same way. Running it again brings the copy up to
+date, deletions included.
+  https://, ssh://, user@host:path       git (--ref picks a branch or tag)
+  s3://bucket/folder                     aws
+  gs://bucket/folder                     gsutil
+  https://ACCOUNT.blob.core.windows.net/CONTAINER   azcopy
 
 Supported formats:
   .txt .md .log .csv .json .yaml .yml  — raw text
@@ -40,8 +50,21 @@ Supported formats:
 		setupLogger()
 		dir := args[0]
 
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-			return fmt.Errorf("not a directory: %s", dir)
+		isURL := remote.IsURL(dir)
+		shown := dir
+		if isURL {
+			// Checked before anything is printed: an address may hold a password.
+			if err := remote.Check(dir); err != nil {
+				return fmt.Errorf("index: %w", err)
+			}
+			shown = remote.Redact(dir)
+		} else {
+			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+				return fmt.Errorf("not a directory: %s", dir)
+			}
+			if indexFlags.ref != "" {
+				return errors.New("--ref only applies to a git URL")
+			}
 		}
 
 		attrs, err := parseAttrs(indexFlags.attrs)
@@ -49,11 +72,28 @@ Supported formats:
 			return err
 		}
 
-		printHeader("index", dir)
+		printHeader("index", shown)
 
 		followOllamaIndex(cliFlags.dbPath)
 		if err := preflightEmbedder(context.Background()); err != nil {
 			return err
+		}
+
+		// Fetched before the index is opened, so it is not held locked while
+		// the network is waited for.
+		if isURL {
+			fctx, fstop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			fmt.Println("  fetching…")
+			// The copy is held until it is indexed, so that another run cannot
+			// check out another branch under this one.
+			held, release, err := remote.FetchHeld(fctx, dir, remote.Options{Root: zenithDataPath("sources"), Ref: indexFlags.ref})
+			fstop()
+			if err != nil {
+				return fmt.Errorf("index: %w", err)
+			}
+			defer release()
+			dir = held
+			fmt.Printf("  files are in %s\n", dir)
 		}
 
 		db, alog, teardown, err := buildDB()
@@ -96,6 +136,7 @@ Supported formats:
 
 func init() {
 	addEngineFlags(indexCmd)
+	indexCmd.Flags().StringVar(&indexFlags.ref, "ref", "", "Branch or tag to index when the argument is a git URL (default: the repository's default branch)")
 	indexCmd.Flags().StringArrayVar(&indexFlags.attrs, "attr", nil,
 		"Attach metadata to every indexed document: key=value or key=[a,b,c] for an array (repeatable), e.g. --attr tenant=acme --attr year=2024 --attr tags=[go,search]. Search with --where / --filter")
 }

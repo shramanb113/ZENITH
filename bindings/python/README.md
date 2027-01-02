@@ -23,6 +23,20 @@ for s in evidence["sources"]:
 zenith.close()
 ```
 
+```python
+zenith.index(collection="engineering", path="https://github.com/owner/repo", ref="main")
+zenith.index(collection="engineering", path="s3://your-bucket/docs")
+```
+
+`path` can also be an address. It is copied to your machine by a tool you already have, with your own login, and then indexed; running it again brings it up to date, deletions included.
+
+| Address | Needs |
+|---|---|
+| `https://github.com/owner/repo`, `git@host:owner/repo` | `git` |
+| `s3://bucket/folder` | AWS CLI (`aws`) |
+| `gs://bucket/folder` | Google Cloud SDK (`gsutil`) |
+| `https://account.blob.core.windows.net/container` | `azcopy` |
+
 The [full guide](https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md) covers filters, reading more of a result, removing and errors.
 
 ## LangChain retriever
@@ -70,6 +84,11 @@ turn it off.
 embedded of the documents or the file at hand) and `cancel_event` (a `threading.Event`). Setting
 it raises `CancelledError`: a batch of documents is then not stored at all; files of a folder
 already finished stay.
+
+## More
+
+Folders, addresses, explain, paging, facets, reading lines, index options, model downloads and the
+dashboard (`zenith.ui()`) are listed in the [SDK reference](https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md#the-rest-of-the-library).
 
 ## Your own embedding model
 
