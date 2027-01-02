@@ -1,0 +1,4 @@
+# Programs under examples/ are documentation: CI builds and vets them, and no
+# test runs them, so they are left out of the coverage figure.
+ignore:
+  - "examples/**"

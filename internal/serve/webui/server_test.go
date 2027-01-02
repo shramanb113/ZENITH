@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/shramanb113/ZENITH/internal/serve/collections"
 	"github.com/shramanb113/ZENITH/internal/serve/webui/app"
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
 const testHost = "127.0.0.1:7710"
@@ -366,9 +368,20 @@ func TestAddFolderErrors(t *testing.T) {
 	}
 }
 
+// brokenStore panics in every call. A nil manager would do that too, but through
+// a real fault, and recovering one can crash Go on some Windows CPUs
+// (golang/go#81238).
+type brokenStore struct{ Store }
+
+func (brokenStore) Names() []string     { panic("broken store") }
+func (brokenStore) ValidID(string) bool { return true }
+func (brokenStore) With(context.Context, string, func(*zenith.DB) error) error {
+	panic("broken store")
+}
+
 func TestPanicAnswers500(t *testing.T) {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h := signedIn(New(Config{Log: quiet})) // no manager: every call panics
+	h := signedIn(New(Config{Log: quiet, Store: brokenStore{}}))
 	for _, w := range []*httptest.ResponseRecorder{get(h, "/"), post(h, "Search", app.SearchArgs{Collection: "a", Query: "b"})} {
 		if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "goroutine") {
 			t.Errorf("status %d: %s", w.Code, w.Body)

@@ -71,6 +71,7 @@ func (e *Engine) buildANN(b *annBuild, items []annItem) {
 		e.mu.Unlock()
 		e.fail(err)
 	})
+	failpoint("ann-build")
 	g := ann.New(annM, annEFConstruction)
 	apply := func(changes []annItem) {
 		for _, c := range changes {
