@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "zenith-search"
 version = "0.3.2"
-description = "Local search for AI agents with file and line citations. No server, no API key."
+description = "AI-native search library you drop into your code, for agents and apps. Code and documents, with citations."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"

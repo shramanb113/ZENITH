@@ -52,6 +52,30 @@ func Answers(changed []string) []string {
 	return out
 }
 
+// PythonAnswers keeps the non-test Python files among the changed paths.
+func PythonAnswers(changed []string) []string {
+	var out []string
+	for _, p := range changed {
+		base := path.Base(p)
+		dirs := "/" + path.Dir(p) + "/"
+		switch {
+		case !strings.HasSuffix(base, ".py"),
+			strings.HasPrefix(base, "test_"),
+			strings.HasSuffix(base, "_test.py"),
+			base == "conftest.py",
+			strings.Contains(dirs, "/tests/"),
+			strings.Contains(dirs, "/test/"),
+			strings.Contains(dirs, "/vendor/"),
+			strings.Contains(dirs, "/node_modules/"),
+			strings.Contains(dirs, "/docs/"),
+			strings.Contains(dirs, "/examples/"):
+		default:
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // Assign picks the newest snapshot (snaps is oldest first) that is an ancestor
 // of the fix's first parent, so no snapshot contains the fix it is asked about.
 func Assign(fixParent string, snaps []string, isAncestor func(a, b string) bool) (string, bool) {

@@ -12,6 +12,8 @@ import (
 
 	"github.com/shramanb113/ZENITH/internal/store/fsx"
 	"github.com/shramanb113/ZENITH/internal/core/segment"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // mergeInput is one segment plus the set of its rows that must not be copied.
@@ -328,22 +330,38 @@ func (e *Engine) Compact() error {
 	defer e.compactMu.Unlock()
 
 	// 1. Snapshot.
-	e.mu.Lock()
-	if e.dbPath == "" || len(e.segs) == 0 || (len(e.segs) == 1 && e.segs[0].nDead == 0) {
-		e.mu.Unlock()
+	if err := e.writable(); err != nil {
+		return err
+	}
+	var (
+		snap     []*segLayer
+		snapDead [][]uint64
+		inputs   []mergeInput
+		path     string
+		gen      uint64
+		name     string
+		dims     int
+	)
+	func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.dbPath == "" || len(e.segs) == 0 || (len(e.segs) == 1 && e.segs[0].nDead == 0) {
+			return
+		}
+		snap = append([]*segLayer(nil), e.segs...)
+		snapDead = make([][]uint64, len(snap))
+		inputs = make([]mergeInput, len(snap))
+		for i, l := range snap {
+			snapDead[i] = l.cloneDead()
+			inputs[i] = mergeInput{seg: l.seg, dead: snapDead[i]}
+		}
+		path = e.dbPath
+		gen = e.nextGenLocked()
+		name, dims = e.embedderIdentity() // the caller's code
+	}()
+	if snap == nil {
 		return nil
 	}
-	snap := append([]*segLayer(nil), e.segs...)
-	snapDead := make([][]uint64, len(snap))
-	inputs := make([]mergeInput, len(snap))
-	for i, l := range snap {
-		snapDead[i] = l.cloneDead()
-		inputs[i] = mergeInput{seg: l.seg, dead: snapDead[i]}
-	}
-	path := e.dbPath
-	gen := e.nextGenLocked()
-	name, dims := e.embedderIdentity()
-	e.mu.Unlock()
 
 	start := time.Now()
 	file := segmentFileName(path, gen)
@@ -436,6 +454,7 @@ func (e *Engine) maybeCompactLocked() {
 	}
 	go func() {
 		defer e.compacting.Store(false)
+		defer panics.Recover("index: background compaction", e.fail)
 		if err := e.Compact(); err != nil {
 			slog.Warn("index: background compaction failed", "error", err)
 		}

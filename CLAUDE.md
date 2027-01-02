@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository. It describes the architecture; [AGENTS.md](AGENTS.md) has the full layout, a "to change X, edit here" table, the verify commands and the invariants.
 
 ## Commands
 
@@ -27,19 +27,24 @@ The gRPC server loads the index from `zenith.db` on startup and saves it on grac
 ## Repository layout
 
 ```
-cmd/        binaries: zenith (CLI+HTTP), server (gRPC), zenith-mcp, client
+cmd/        binaries: zenith (CLI+HTTP), server (gRPC), zenith-mcp, client, zenith-assets; libzenith (C library)
 pkg/zenith  the public Go library — the one supported way to open an index
 internal/
-  core/     search engine: index, segment, ann, analysis, ranking, querycache, retrieval, config
+  core/     search engine: index, segment, ann, analysis, ranking, relevance, querycache, retrieval, config, chunkid
   store/    persistence: storage (Pebble embedding cache + wal), legacyimport, fsx (fault injection)
-  ai/       models: embedding, localembedder (ONNX), modelspec, reranker
-  ingest/   file extraction: pdf, image, crawler, fileindex, watchlist
-  serve/    network surfaces: server (gRPC), sidecar (HTTP), collections, metrics, activitylog, autostart
-design/     long-form design docs: DECISIONS, FORMAT, QUERYCACHE
-bench/ demo/ scripts/ deploy/   tooling, kept out of the library import graph
+  ai/       models: embedding, localembedder (ONNX), modelspec, reranker, gpu, assetfetch
+  ingest/   file extraction: files, chunk, pdf, image, crawler, reconcile, fileindex, watchlist
+  serve/    network surfaces: server (gRPC), sidecar (HTTP), collections, boot, filterform, metrics, activitylog, autostart
+  capi/     the JSON API behind libzenith
+  proto/    gRPC schema (generated Go in gen/go)
+bindings/   python, node, mcp-npm, langchain, ai-sdk, mastra
+integrations/ skills/   setup files for AI coding tools
+reference/  user docs and openapi.json
+design/     long-form design docs: DECISIONS, FORMAT, EVAL, QUERYCACHE, HARD_PROBLEMS
+bench/      benchmarks, a separate Go module
+scripts/ examples/ demo/ deploy/ site/   tooling, examples and website
 ```
 
- 
 ## Architecture
 
 Every command and server opens the index through `pkg/zenith` (`internal/serve/boot.OpenDB`; `boot.OpenReadOnly` for commands that only read), which owns an index engine and a write-ahead log. There is one durability path.
@@ -49,6 +54,7 @@ Every command and server opens the index through `pkg/zenith` (`internal/serve/b
 - **`storage/wal`** — the write-ahead log `pkg/zenith` writes before it applies a mutation. It is the only thing that makes documents durable between checkpoints. A transaction (`AddTransaction`/`RemoveBatch`, `zenith txn add/remove`) is one log record, so all of it applies or none does.
 - **`storage.EmbeddingCache`** — a [Pebble](https://github.com/cockroachdb/pebble) store of key → vector, keyed by `embedderIdentity + domain('D'|'Q') + sha256(text)[:16]`. It is never the source of truth, so writes use `pebble.NoSync`. Wired as an optional second tier beneath `internal/ai/embedding.CachingEmbedder`'s LRU (`SetPersistentCache`, duck-typed; `internal/ai/embedding` never imports `internal/store/storage`).
 - **`legacyimport`** — reads, read-only, the Pebble document journal that development builds before 0.2 wrote (`--storage-dir`, default `<db>.pebble`; `./data/pebble` for `cmd/server`), applies it to the DB once and renames it to `*.imported`. An import that fails part way leaves the journal for the next open. A command that only reads imports first, or warns and reads what is saved while another process holds the index. The value format is decoded by `internal/core/index/journal.go`; nothing writes it.
+- **Who shares it** — the CLI, `zenith serve`, `zenith-mcp` and the SDKs' C library all use `storage.DefaultEmbeddingCacheDir()` through `storage.SharedEmbeddingCache`, which opens on first use and closes after 2 s idle; while another process holds it, lookups miss and writes are dropped. Sentence and sentence-group vectors go there too (`CachingEmbedder.EmbedScratch`, its own in-memory LRU). `pkg/zenith` takes a cache with `WithEmbeddingCache`.
 
 `index.Engine` owns its own FST (`internal/core/analysis/fst.go`, persisted via `SetFSTPath`).
 
@@ -93,12 +99,10 @@ There used to be a separate FastAPI/Python sidecar (`nerve/`) serving the same m
 
 ## Key Wiring
 
-`cmd/server/main.go` is the assembly point:
+`pkg/zenith.Open` (`pkg/zenith/zenith.go`) is the assembly point: it builds the analyzer, the ranker, the embedder and `index.NewEngine`, and owns the write-ahead log. Commands and servers pick options (embedder, caches) and call it, the servers and CLI through `internal/serve/boot`:
 
 ```
-StandardAnalyzer → localembedder (ONNX) or DeterministicEmbedder → CachingEmbedder
-RRFRanker
-index.NewEngine(config, embedder, scorer, analyzer) → gRPC server
+cmd/server: localembedder or remote → CachingEmbedder → boot.OpenDB → zenith.Open → server.ZenithServer (gRPC)
 ```
 
 Index persistence is the segment format, not Pebble. `engine.Save(path)` / `engine.Load(path)` use the segment format documented in `design/FORMAT.md`: `zenith.db` is a small manifest, segments live beside it as `zenith.db.seg-NNNNNN`. `Save` to the bound path is an _incremental flush_ (the delta becomes one new segment; cost ∝ the delta, not the index), `Save` to another path exports a merged copy, `Compact()` merges segments without holding the engine lock, and `Load` memory-maps the files. Commit = fsync the segment, then atomically rename the manifest; orphans are deleted on open. Old gob files (v4/v5) are refused with `*LegacyFormatError` (matches `ErrIncompatibleVersion`) until `zenith migrate` converts them; `Save` will not overwrite one.
@@ -125,7 +129,7 @@ All tuneable parameters live in `internal/core/config/config.go` (`DefaultConfig
 
 `DB.Retrieve` (`pkg/zenith/retrieve.go`): the first `Candidates` (30) search hits, then the relevance floor, then each passage cut to 150 words (`PassageWords`) around its closest sentence (`SentenceTrim`, 10 sources) or the query's words, then `MaxPerSource`, near-duplicate removal (`DuplicateThreshold` 0.8), MMR (`Diversity` 0.5) and packing into `MaxTokens` (2000). `Search` shares only the ranking, and not the group rescoring below.
 
-- **Sentence groups** (on by default, `WithoutSentenceVectors()` off): a passage of two or more groups of about 40 words stores a vector per group, and `Retrieve` rescores the top 300 vector candidates by the best one. `SentenceRank` is off. `SentenceTrim` still embeds sentences at search time, so a call takes hundreds of ms to seconds. Indexes built earlier need re-indexing (`zenith index` does it; `DB.StaleLayout`, `DB.LacksSentenceVectors`). An older release replaying a new WAL after a crash loses attributes (`design/FORMAT.md`).
+- **Sentence groups** (on by default, `WithoutSentenceVectors()` off): a passage of two or more groups of about 40 words stores a vector per group, and `Retrieve` rescores the top 300 vector candidates by the best one. `SentenceRank` is off. `SentenceTrim` reuses the stored group vectors where they suffice and embeds sentences at search time where they do not, so a call that has to embed takes longer. Indexes built earlier need re-indexing (`zenith index` does it; `DB.StaleLayout`, `DB.LacksSentenceVectors`). An older release replaying a new WAL after a crash loses attributes (`design/FORMAT.md`).
 - **Primary embedder:** Ollama (`nomic-embed-text`, `zenith.WithOllama`); the bundled gte-small is the fallback and still what runs when nothing is chosen. Judge ranking changes on Ollama first, then gte-small, on both text and code. Results and limits: `design/EVAL.md`, "Long facts: sentence-group vectors".
 
 - **Floor:** relative by default. A passage stays when its `Relevance` is at least `RelativeFloor` (0.3) of the best candidate's, and nothing is returned when the best is below `EmptyBelow` (0.05). Setting `MinRelevance` replaces this with that absolute bar. Negative values switch a limit off: `RelativeFloor` (which leaves the absolute 0.3 bar), `EmptyBelow`, `MinRelevance` (keeps every candidate) and `MaxPerSource`.

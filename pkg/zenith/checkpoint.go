@@ -10,6 +10,8 @@ import (
 
 	"github.com/shramanb113/ZENITH/internal/store/fsx"
 	"github.com/shramanb113/ZENITH/internal/store/storage/wal"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // Checkpoints do not stall searches or writes.
@@ -161,6 +163,7 @@ func (db *DB) startCheckpointAsyncLocked() {
 	go func() {
 		defer db.ckptWG.Done()
 		defer db.ckptBusy.Store(false)
+		defer panics.Recover("zenith: background checkpoint", func(err error) { _ = db.poisoned(err) })
 		if err := db.finishCheckpoint(job); err != nil {
 			slog.Warn("zenith: background checkpoint failed", "error", err)
 		}

@@ -94,8 +94,8 @@ func main() {
 	}
 
 	grpcServer := grpc.NewServer(
-		grpc.ChainUnaryInterceptor(server.KeyAuthUnary(key)),
-		grpc.ChainStreamInterceptor(server.KeyAuthStream(key)),
+		grpc.ChainUnaryInterceptor(server.RecoverUnary(), server.KeyAuthUnary(key)),
+		grpc.ChainStreamInterceptor(server.RecoverStream(), server.KeyAuthStream(key)),
 	)
 	zenithproto.RegisterSearchServiceServer(grpcServer, &server.ZenithServer{DB: db, PDFIndexer: pdfIndexer, Logger: alog})
 

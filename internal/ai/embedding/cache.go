@@ -9,6 +9,8 @@ import (
 
 	lru "github.com/hashicorp/golang-lru/v2"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 type CachingEmbedder struct {
@@ -20,6 +22,10 @@ type CachingEmbedder struct {
 	// Embed(text) and EmbedQuery(text) different model input for the same
 	// raw text, so the two must never share a cache keyed on that text.
 	queryCache *lru.Cache[string, []float32]
+
+	// scratchCache holds the vectors of EmbedScratch, apart from cache so that
+	// a query's sentences never evict a document's vector.
+	scratchCache *lru.Cache[string, []float32]
 
 	// embedSF/querySF de-duplicate concurrent misses for the same text: N
 	// goroutines racing on the same uncached text would otherwise each pay
@@ -66,6 +72,10 @@ func (c *CachingEmbedder) persistentKey(domain byte, text string) []byte {
 	if i, ok := c.base.(interface{ CacheIdentity() string }); ok {
 		name = i.CacheIdentity()
 	}
+	// A model whose vector for some texts depends on how it is set up says so.
+	if i, ok := c.base.(interface{ CacheIdentityFor(string) string }); ok {
+		name = i.CacheIdentityFor(text)
+	}
 	key := make([]byte, 0, len(name)+1+1+16)
 	key = append(key, []byte(name)...)
 	key = append(key, 0)
@@ -83,10 +93,15 @@ func NewCachingEmbedder(base Embedder, maxSize int) (*CachingEmbedder, error) {
 	if err != nil {
 		return nil, err
 	}
+	sc, err := lru.New[string, []float32](maxSize)
+	if err != nil {
+		return nil, err
+	}
 	return &CachingEmbedder{
-		base:       base,
-		cache:      c,
-		queryCache: qc,
+		base:         base,
+		cache:        c,
+		queryCache:   qc,
+		scratchCache: sc,
 	}, nil
 }
 
@@ -142,19 +157,30 @@ func (c *CachingEmbedder) Embed(ctx context.Context, text string) ([]float32, er
 // bottleneck — concurrent identical *queries*, via EmbedQuery above — does
 // not exercise; revisit only if ingestion-side measurement shows it matters.
 func (c *CachingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([][]float32, error) {
+	return c.embedBatch(ctx, c.cache, texts)
+}
+
+// EmbedScratch is EmbedBatch for pieces of documents, such as the sentence
+// groups of a passage: they have an in-memory cache of their own and share the
+// persistent one, since the base embedder makes the same vector for them.
+func (c *CachingEmbedder) EmbedScratch(ctx context.Context, texts []string) ([][]float32, error) {
+	return c.embedBatch(ctx, c.scratchCache, texts)
+}
+
+func (c *CachingEmbedder) embedBatch(ctx context.Context, memory *lru.Cache[string, []float32], texts []string) ([][]float32, error) {
 	results := make([][]float32, len(texts))
 	var missingIdx []int
 	var missingTexts []string
 
 	for i, txt := range texts {
-		if val, ok := c.cache.Get(txt); ok {
+		if val, ok := memory.Get(txt); ok {
 			results[i] = cloneVec(val)
 			continue
 		}
 		if c.persistUsable() {
 			if val, ok := c.persist.GetEmbedding(c.persistentKey('D', txt)); ok && len(val) == c.Dimensions() {
 				results[i] = cloneVec(val)
-				c.cache.Add(txt, cloneVec(val))
+				memory.Add(txt, cloneVec(val))
 				continue
 			}
 		}
@@ -179,7 +205,7 @@ func (c *CachingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([][]f
 			}
 			ogIdx := missingIdx[i]
 			results[ogIdx] = vec
-			c.cache.Add(missingTexts[i], cloneVec(vec))
+			memory.Add(missingTexts[i], cloneVec(vec))
 			if c.persistUsable() {
 				if perr := c.persist.PutEmbedding(c.persistentKey('D', missingTexts[i]), vec); perr != nil {
 					slog.Warn("embedding: persistent cache write failed", "error", perr)
@@ -191,8 +217,7 @@ func (c *CachingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([][]f
 	return results, nil
 }
 
-// Base returns the embedder c wraps, for work whose vectors must not enter
-// either cache tier (query-time scratch text).
+// Base returns the embedder c wraps.
 func (c *CachingEmbedder) Base() Embedder { return c.base }
 
 func (c *CachingEmbedder) Dimensions() int {
@@ -307,7 +332,9 @@ func (c *CachingEmbedder) flight(ctx context.Context, g *singleflight.Group, key
 		return v.([]float32), nil
 	}
 	for {
-		ch := g.DoChan(key, func() (any, error) {
+		ch := g.DoChan(key, func() (res any, err error) {
+			// DoChan runs this on its own goroutine and panics again there.
+			defer panics.Recover("embedding: request", func(perr error) { res, err = []float32(nil), fmt.Errorf("%w: %w", ErrRemote, perr) })
 			vec, err := call()
 			if err != nil && ctx.Err() != nil {
 				err = cancelledCaller{err}

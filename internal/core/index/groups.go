@@ -104,6 +104,25 @@ func (e *Engine) LacksGroups(originalID string) bool {
 	return ok && retrieval.SentenceGroups(text) != nil
 }
 
+// StoredCosines returns the cosine of query with the vector stored for the
+// document originalID and with each of its sentence-group vectors; ok is false
+// when the document has no vector or query does not fit it.
+func (e *Engine) StoredCosines(query []float32, originalID string) (passage float64, groups []float64, ok bool) {
+	q := normalizeVector(query)
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	id := internalDocID(originalID)
+	vec := e.vecOf(id)
+	if len(q) == 0 || len(vec) != len(q) {
+		return 0, nil, false
+	}
+	stored := usableGroups(e.groupsOf(id), len(q))
+	for from := 0; from < len(stored); from += len(q) {
+		groups = append(groups, ann.DotF32F16(q, stored[from:from+len(q)]))
+	}
+	return ann.DotF32F16(q, vec), groups, true
+}
+
 // maxGroupFailures is how many batches in a row may fail before AttachGroups
 // gives up, so that a model that has gone away is not asked for every batch.
 const maxGroupFailures = 3
@@ -115,7 +134,7 @@ const maxGroupFailures = 3
 //
 // The texts are embedded in batches ordered by length and content, so that a
 // model whose output depends on its batch builds the same index every time.
-// The vectors stay out of the embedding caches (see EmbedScratch).
+// Their vectors are cached (see EmbedScratch).
 func (e *Engine) AttachGroups(ctx context.Context, docs []*BatchDoc) (missing []*BatchDoc, err error) {
 	type piece struct {
 		text       string

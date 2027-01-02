@@ -20,6 +20,8 @@ func TestIdentifiers(t *testing.T) {
 		{`"quoted_one"`, nil},
 		{`why does "a_quoted" fail with retry_count?`, []string{"retry_count"}},
 		{`unpaired "snake_case`, []string{"snake_case"}},
+		// In a pasted question quoted words are ordinary words.
+		{"it fails\nwith \"a_quoted\"", []string{"a_quoted"}},
 		// Punctuation around a token is not part of it.
 		{"call fmt.Errorf(err), then newBackend().", []string{"fmt.Errorf", "newBackend"}},
 		{"see the end. Then stop", nil},

@@ -82,7 +82,8 @@ The query goes through the full pipeline:
   3. Semantic scoring (vector cosine via embedder)
   4. RRF fusion
 
-A double-quoted part of the query is a phrase every result must contain, words
+In a one-line search with at most eight words outside the quotes, a
+double-quoted part is a phrase every result must contain, words
 adjacent and in order (after the same stemming and stop-word removal as the
 documents). Keep the quotes away from your shell:
 

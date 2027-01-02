@@ -138,15 +138,15 @@ func run() error {
 			r.Mean[evalrun.Found]*float64(len(r.QueryIDs)), len(r.QueryIDs), r.Tokens, r.P50)
 		return write(*out, rep)
 	}
-	fmt.Println("| config | nDCG@10 | Recall@10 | P@3 | MRR@10 | Hit@10 | p50 ms | p95 ms | p99 ms | index s | MB | tokens |")
-	fmt.Println("|---|---|---|---|---|---|---|---|---|---|---|---|")
+	fmt.Println("| config | nDCG@10 | Recall@10 | P@3 | MRR@10 | Hit@10 | Hit@6 | p50 ms | p95 ms | p99 ms | index s | MB | tokens |")
+	fmt.Println("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 	for _, r := range rep.Results {
 		tokens := ""
 		if r.Tokens > 0 {
 			tokens = fmt.Sprintf("%.0f", r.Tokens)
 		}
-		fmt.Printf("| %s (%s) | %.4f | %.4f | %.4f | %.4f | %.4f | %.1f | %.1f | %.1f | %.0f | %.1f | %s |\n", r.Name, r.Label,
-			r.Mean[evalrun.NDCG10], r.Mean[evalrun.Recall10], r.Mean[evalrun.Precision3], r.Mean[evalrun.MRR10], r.Mean[evalrun.Hit10],
+		fmt.Printf("| %s (%s) | %.4f | %.4f | %.4f | %.4f | %.4f | %.4f | %.1f | %.1f | %.1f | %.0f | %.1f | %s |\n", r.Name, r.Label,
+			r.Mean[evalrun.NDCG10], r.Mean[evalrun.Recall10], r.Mean[evalrun.Precision3], r.Mean[evalrun.MRR10], r.Mean[evalrun.Hit10], r.Mean[evalrun.Hit6],
 			r.P50, r.P95, r.P99, r.IndexSeconds, float64(r.Bytes)/1e6, tokens)
 	}
 	for _, r := range rep.Results {

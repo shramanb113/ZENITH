@@ -114,12 +114,7 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 		}
 	}
 
-	// A model that gathers the passages of several files into one request or
-	// GPU batch gets several files at once; otherwise they go one by one.
-	workers := 1
-	if db.remote || db.workers > 0 {
-		workers = db.IndexWorkers()
-	}
+	workers, ordered := db.dirWorkers()
 	var (
 		wg    sync.WaitGroup
 		mu    sync.Mutex // rep's counts and lists, and fatal
@@ -131,7 +126,10 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 	)
 	actx, stop := context.WithCancel(ctx)
 	defer stop()
-	if fn, ok := ctx.Value(progressKey{}).(func(done, total int)); ok && workers > 1 {
+	onProgress, _ := ctx.Value(progressKey{}).(func(done, total int))
+	last := make(chan struct{}) // closed when the file before has finished
+	close(last)
+	if fn := onProgress; fn != nil && workers > 1 && !ordered {
 		var one sync.Mutex
 		actx = ContextWithProgress(actx, func(done, total int) {
 			one.Lock()
@@ -203,6 +201,16 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 				f.onStore = func(n int) { left = max(left-max(n-prev, 0), 0) }
 			}
 		})
+		var t *turn
+		fctx := actx
+		if ordered {
+			t = &turn{ctx: actx, prev: last, done: make(chan struct{})}
+			last = t.done
+			add = append(add, t.hold)
+			if onProgress != nil {
+				fctx = ContextWithProgress(actx, t.progress(onProgress))
+			}
+		}
 		slots <- struct{}{}
 		if err := stopped(); err != nil {
 			<-slots
@@ -218,7 +226,21 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 			if ext == ".pdf" {
 				defer func() { <-heavy }()
 			}
-			n, err := db.AddFile(actx, path, add...)
+			if t != nil {
+				defer t.end() // after the outcome is recorded
+			}
+			n, err := db.AddFile(fctx, path, add...)
+			if t != nil {
+				// Callbacks AddFile left held run here, outside its recover.
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							err = db.poisoned(r)
+						}
+					}()
+					t.wait()
+				}()
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -291,6 +313,86 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 	}
 	rep.Removed += len(copies.GoneSources)
 	return rep, nil
+}
+
+// dirWorkers is how many files AddDir adds at once, and whether they must take
+// effect one at a time in the order of the walk.
+//
+// A model that gathers the passages of several files into one request or GPU
+// batch gets many files, which are stored as they arrive. The built-in model
+// gets a few, stored in order, so that the index, what a full one holds and what
+// callbacks are told are the same as adding them one by one. Anything else gets
+// one: a caller's own embedder need not expect more.
+func (db *DB) dirWorkers() (workers int, ordered bool) {
+	switch {
+	case db.remote || db.workers > 0:
+		return db.IndexWorkers(), false
+	case db.semantic && db.opts.embedder == nil:
+		return db.IndexWorkers(), true
+	}
+	return 1, false
+}
+
+// turn is the place of one file among those being added at once. The file is
+// read and embedded straight away; it is stored, and its callbacks are run,
+// once every file before it has finished.
+type turn struct {
+	ctx        context.Context // done once no further file is to be added
+	prev, done chan struct{}
+	held       []func() // callbacks made before the turn came
+}
+
+// wait returns when the turn has come, having run the held callbacks. Only the
+// file's own goroutine calls it, report and end.
+func (t *turn) wait() {
+	<-t.prev
+	// Taken first, so that a callback that panics is not run a second time.
+	held := t.held
+	t.held = nil
+	for _, f := range held {
+		t.run(f)
+	}
+}
+
+// run calls f, unless the folder stopped before this file: added one by one, it
+// would not have been read.
+func (t *turn) run(f func()) {
+	if t.ctx.Err() == nil {
+		f()
+	}
+}
+
+// report runs f now if the turn has come, and holds it otherwise.
+func (t *turn) report(f func()) {
+	select {
+	case <-t.prev:
+		t.wait()
+		t.run(f)
+	default:
+		t.held = append(t.held, f)
+	}
+}
+
+// end lets the next file take its turn.
+func (t *turn) end() {
+	t.wait()
+	close(t.done)
+}
+
+func (t *turn) progress(fn func(done, total int)) func(done, total int) {
+	return func(done, total int) { t.report(func() { fn(done, total) }) }
+}
+
+// hold makes AddFile keep to the turn. It goes after the caller's options,
+// whose callbacks it wraps.
+func (t *turn) hold(o *fileOptions) {
+	o.turn = t.wait
+	if fn := o.progress; fn != nil {
+		o.progress = t.progress(fn)
+	}
+	if fn := o.warn; fn != nil {
+		o.warn = func(err error) { t.report(func() { fn(err) }) }
+	}
 }
 
 // heavyFiles is the most PDFs AddDir reads at once.

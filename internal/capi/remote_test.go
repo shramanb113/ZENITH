@@ -86,6 +86,7 @@ func openRemote(t *testing.T, path string, options map[string]any) (int64, remot
 }
 
 func TestOpenWithARemoteModel(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // where macOS keeps the vector cache
 	for name, key := range map[string]string{"ollama": "ollama", "api": "api_embedder"} {
 		t.Run(name, func(t *testing.T) {
 			m := startModel(t)
@@ -170,6 +171,7 @@ func TestRemoteOptionsRefused(t *testing.T) {
 }
 
 func TestCollectionsWithAPIEmbedder(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // where macOS keeps the vector cache
 	m := startModel(t)
 	t.Setenv("ZENITH_EMBED_API_KEY", capiKey)
 	dir := t.TempDir()

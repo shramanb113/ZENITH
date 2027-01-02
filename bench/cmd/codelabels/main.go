@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -57,9 +58,13 @@ func run() error {
 	tags := flag.String("tags", "", "comma-separated release tags, oldest first; the newest 2 are the test split")
 	out := flag.String("out", "", "collection directory to write")
 	labelsDir := flag.String("labels", "", "also write ids and paths, without issue text, here")
+	lang := flag.String("lang", "go", "language of the files that count as answers: go or python")
 	seed := flag.Uint64("seed", 1, "seed of the check.csv sample")
 	sample := flag.Int("sample", 50, "queries in check.csv")
 	flag.Parse()
+	if *lang != "go" && *lang != "python" {
+		return fmt.Errorf("-lang must be go or python, not %q", *lang)
+	}
 	snaps := strings.Split(*tags, ",")
 	if *repo == "" || *api == "" || *out == "" || len(snaps) < 3 {
 		return fmt.Errorf("-repo, -api, -out and at least 3 -tags are required")
@@ -94,7 +99,12 @@ func run() error {
 			return err
 		}
 	}
+	answers := labels.Answers
+	if *lang == "python" {
+		answers = labels.PythonAnswers
+	}
 	queries, err := labels.Label(links, labels.History{
+		Answers:    answers,
 		Snapshots:  snaps,
 		IsAncestor: func(snap, commit string) bool { return since[snap][commit] },
 		Has:        func(snap, path string) bool { return files[snap][path] },
@@ -255,6 +265,9 @@ func readIssues(dir string) (map[int]labels.Issue, error) {
 func readChangelog(dir, repo string) (map[int][]int, error) {
 	out := map[int][]int{}
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil && p == dir && errors.Is(err, fs.ErrNotExist) {
+			return nil // not every project keeps one
+		}
 		if err != nil || !d.Type().IsRegular() {
 			return err
 		}

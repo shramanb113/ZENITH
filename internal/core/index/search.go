@@ -19,6 +19,8 @@ import (
 	"github.com/shramanb113/ZENITH/internal/core/ann"
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/core/ranking"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // / SearchWithFilter is Search restricted to documents whose attributes satisfy
@@ -62,12 +64,14 @@ func recoverSearch(err *error) {
 type queryEmbedding struct {
 	vec []float32
 	err error
+	// panicked is set when the embedder panicked on its goroutine.
+	panicked error
 }
 
 // lexicalPhase is everything a search does before it needs the query vector:
 // analysis, the lexical candidate pass, attribute filtering and BM25.
 // Engine.mu held for reading.
-func (e *Engine) lexicalPhase(ctx context.Context, query string, f *Filter, phoneticWeight float64) (rawTokens []string, keywordScores map[uint64]float64, bm25Results []ranking.BM25Result, err error) {
+func (e *Engine) lexicalPhase(ctx context.Context, query string, f *Filter, phoneticWeight float64) (rawTokens []string, keywordScores, bm25ByID map[uint64]float64, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, nil, err
 	}
@@ -119,8 +123,8 @@ func (e *Engine) lexicalPhase(ctx context.Context, query string, f *Filter, phon
 
 	// BM25 over the literal query terms is needed by every fusion below and by
 	// the weak-result check; compute it once.
-	bm25Results = e.bm25.QueryWeighted(terms)
-	return rawTokens, keywordScores, bm25Results, nil
+	bm25ByID = e.bm25.ScoresWeighted(terms)
+	return rawTokens, keywordScores, bm25ByID, nil
 }
 
 // userSynonymWeight is how much a synonym the user loaded counts.
@@ -155,6 +159,15 @@ type Weights struct {
 	// sentence-group vector (groups.go). Not a weight, but like them it
 	// changes one call's ranking, and it is part of the cache key.
 	SentenceGroups bool
+	// FileList is the RRF weight of a third ranked list over files: each is
+	// scored by the rare query words found anywhere in it or in its path
+	// (filelist.go). It needs Group, and FilePath to say which groups are
+	// files; it is not applied under min-max fusion, or when the identifier
+	// list has documents. Experimental; zero is off.
+	FileList float64
+	// FilePath returns the path of the file a passage was cut from. Like Group
+	// it is called with the engine lock held.
+	FilePath func(id string, attrs Attrs) (string, bool)
 }
 
 // ErrInvalidWeights is returned for a Weights override holding a NaN,
@@ -168,7 +181,7 @@ func (w Weights) Validate() error {
 	for _, f := range [...]struct {
 		name string
 		v    float64
-	}{{"vector", w.Vector}, {"phonetic", w.Phonetic}, {"rrf_k", w.RRF}, {"ident", w.Ident}} {
+	}{{"vector", w.Vector}, {"phonetic", w.Phonetic}, {"rrf_k", w.RRF}, {"ident", w.Ident}, {"file_list", w.FileList}} {
 		if math.IsNaN(f.v) || math.IsInf(f.v, 0) || f.v < 0 {
 			return fmt.Errorf("%w: %s = %v", ErrInvalidWeights, f.name, f.v)
 		}
@@ -286,6 +299,9 @@ func (e *Engine) SearchFilteredWeighted(ctx context.Context, query string, f *Fi
 	if sig := e.phraseSignature(query); sig != "" {
 		bucket = phraseBucket(bucket, sig)
 	}
+	if w.FileList > 0 {
+		bucket = fileListBucket(bucket, w.FileList, e.analyzedTerms(query))
+	}
 	if identWeight(w) > 0 {
 		if sig := e.identSignature(query); sig != "" {
 			bucket = identBucket(bucket, sig)
@@ -320,7 +336,9 @@ func (e *Engine) SearchFilteredWeighted(ctx context.Context, query string, f *Fi
 	// releases the key, and the computation looks there first: a caller that
 	// missed above and reaches the group only after the flight it could have
 	// joined has ended then takes its result instead of computing it again.
-	ch := e.searchSF.DoChan(key, func() (any, error) {
+	ch := e.searchSF.DoChan(key, func() (res any, err error) {
+		// DoChan runs this on its own goroutine and panics again there.
+		defer panics.Recover("index: search", func(perr error) { res, err = cacheResult{}, perr })
 		shared := context.WithoutCancel(ctx)
 		if entry, ok := e.cache.GetL1(shared, key); ok {
 			return entry, nil
@@ -359,8 +377,11 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 	defer recoverSearch(&retErr)
 	embedded := make(chan queryEmbedding, 1)
 	go func() {
+		defer panics.Recover("index: embedding a query", func(err error) {
+			embedded <- queryEmbedding{panicked: err}
+		})
 		v, err := embedding.EmbedQuery(ctx, e.embedder, query)
-		embedded <- queryEmbedding{v, err}
+		embedded <- queryEmbedding{vec: v, err: err}
 	}()
 	var early *queryEmbedding
 	if e.serialEmbed { // test hook: embed first, as searches did before the overlap
@@ -377,7 +398,7 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 	}()
 
 	phoneticWeight := e.phoneticWeightFor(w)
-	rawTokens, keywordScores, bm25Results, err := e.lexicalPhase(ctx, query, f, phoneticWeight)
+	rawTokens, keywordScores, bm25ByID, err := e.lexicalPhase(ctx, query, f, phoneticWeight)
 	if err != nil {
 		return cacheResult{}, err
 	}
@@ -404,7 +425,7 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 				qe = <-embedded
 				e.mu.RLock()
 				locked = true
-				rawTokens, keywordScores, bm25Results, err = e.lexicalPhase(ctx, query, f, phoneticWeight)
+				rawTokens, keywordScores, bm25ByID, err = e.lexicalPhase(ctx, query, f, phoneticWeight)
 				if err != nil {
 					return cacheResult{}, err
 				}
@@ -413,6 +434,9 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 				}
 			}
 		}
+	}
+	if qe.panicked != nil {
+		return cacheResult{}, qe.panicked
 	}
 	if qe.err != nil {
 		if embedding.IsRemote(e.embedder) {
@@ -435,13 +459,7 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 			return cacheResult{QueryVec: queryVec}, nil
 		}
 		keepOnly(keywordScores, allowed)
-		kept := bm25Results[:0:0]
-		for _, r := range bm25Results {
-			if _, ok := allowed[r.DocID]; ok {
-				kept = append(kept, r)
-			}
-		}
-		bm25Results = kept
+		keepOnly(bm25ByID, allowed)
 	}
 
 	var vectorScores map[uint64]float64
@@ -463,9 +481,9 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 		return cacheResult{}, err
 	}
 
-	ident := e.identMatches(query, keywordScores, bm25Results, identWeight(w))
+	ident := e.identMatches(query, keywordScores, bm25ByID, identWeight(w))
 	scorer := e.scorerFor(w)
-	ranks, err := e.rankAndFuse(ctx, keywordScores, bm25Results, vectorScores, scorer, ident, w)
+	ranks, err := e.rankAndFuse(ctx, query, keywordScores, bm25ByID, vectorScores, scorer, ident, w)
 	if err != nil {
 		return cacheResult{}, err
 	}
@@ -480,7 +498,7 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 	// literal terms" as weak — that's independent of how permissive
 	// the vector pass was.
 	weakResults := len(ranks) == 0
-	if !weakResults && e.config.WordVectors && len(bm25Results) == 0 {
+	if !weakResults && e.config.WordVectors && len(bm25ByID) == 0 {
 		weakResults = true
 	}
 
@@ -501,7 +519,7 @@ func (e *Engine) searchUncached(ctx context.Context, query string, f *Filter, w 
 			expandedKeywords[id] += score
 		}
 
-		ranks, err = e.rankAndFuse(ctx, expandedKeywords, bm25Results, vectorScores, scorer, ident, w)
+		ranks, err = e.rankAndFuse(ctx, query, expandedKeywords, bm25ByID, vectorScores, scorer, ident, w)
 		if err != nil {
 			return cacheResult{}, err
 		}
@@ -531,7 +549,8 @@ func (e *Engine) expandTokens(rawTokens []string) []string {
 // code and fuzzy (edit-distance) matches of the query tokens. Posting lists
 // are read from the delta and every segment (see eachFragDoc).
 func (e *Engine) lexicalPass(ctx context.Context, queryTerms []ranking.WeightedTerm, phoneticWeight float64) (map[uint64]float64, error) {
-	keywordScores := make(map[uint64]float64)
+	acc := e.newKeywordAcc()
+	defer acc.release()
 	cap := e.prefixCap()
 
 	for _, qt := range queryTerms {
@@ -557,12 +576,12 @@ func (e *Engine) lexicalPass(ctx context.Context, queryTerms []ranking.WeightedT
 				continue
 			}
 			w := (float64(len(frag)) / float64(Q)) * 100.0 * qt.Weight
-			e.eachFragDoc(frag, func(id uint64) { keywordScores[id] += w })
+			acc.addFrag(frag, w)
 		}
 
 		if phon := analysis.Soundex(token); phon != "" {
 			w := phoneticWeight * qt.Weight
-			e.eachPhonDoc(phon, func(id uint64) { keywordScores[id] += w })
+			acc.addPhon(phon, w)
 		}
 
 		// A discounted term is a synonym: typo-matching it would add words two
@@ -573,11 +592,11 @@ func (e *Engine) lexicalPass(ctx context.Context, queryTerms []ranking.WeightedT
 					continue
 				}
 				w := 60.0 / float64(match.Distance)
-				e.eachFragDoc(match.Word, func(id uint64) { keywordScores[id] += w })
+				acc.addFrag(match.Word, w)
 			}
 		}
 	}
-	return keywordScores, nil
+	return acc.scores(), nil
 }
 
 // fuzzyMatches returns vocabulary terms within FuzzyMaxDist edits of token.
@@ -803,8 +822,9 @@ func (e *Engine) neuralExpand(expandedTokens []string) map[uint64]float64 {
 
 func (e *Engine) rankAndFuse(
 	ctx context.Context,
+	query string,
 	kwScores map[uint64]float64,
-	bm25Results []ranking.BM25Result,
+	bm25ByID map[uint64]float64,
 	vScores map[uint64]float64,
 	scorer ranking.Scorer,
 	ident identList,
@@ -813,13 +833,16 @@ func (e *Engine) rankAndFuse(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	bm25ByID := bm25Scores(bm25Results)
 	kwRank := buildKwRank(kwScores, bm25ByID)
 	name := ranking.IDLookup(e.origID)
 	var members map[string][]uint64
 	if w.Group != nil {
 		name = memoNames(name)
 		kwRank, vScores, bm25ByID, ident, members = e.groupScores(w, scorer, kwRank, bm25ByID, vScores, ident, name)
+		_, minMax := scorer.(ranking.MinMaxFuser)
+		if w.FileList > 0 && w.FilePath != nil && len(ident.docs) == 0 && !minMax {
+			ident = e.fileList(query, w, kwRank, vScores, members, name)
+		}
 	}
 	kwIDs := make([]uint64, 0, len(kwRank))
 	for id := range kwRank {

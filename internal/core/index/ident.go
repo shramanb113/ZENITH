@@ -36,6 +36,7 @@ type listScorer interface {
 type identList struct {
 	docs   map[uint64]struct{}
 	weight float64
+	score  map[uint64]float64 // orders the list ahead of BM25; nil for identifiers
 }
 
 func identWeight(w Weights) float64 {
@@ -70,7 +71,7 @@ func (e *Engine) identSignature(query string) string {
 
 // identMatches returns the keyword candidates holding any identifier of query.
 // Engine.mu held; the caller must not hold e.inverted's lock.
-func (e *Engine) identMatches(query string, kwScores map[uint64]float64, bm25 []ranking.BM25Result, weight float64) identList {
+func (e *Engine) identMatches(query string, kwScores, bm25ByID map[uint64]float64, weight float64) identList {
 	if weight <= 0 {
 		return identList{}
 	}
@@ -78,7 +79,7 @@ func (e *Engine) identMatches(query string, kwScores map[uint64]float64, bm25 []
 	if len(phrases) == 0 {
 		return identList{}
 	}
-	within := e.identCandidates(kwScores, bm25, identCandidateCap)
+	within := e.identCandidates(kwScores, bm25ByID, identCandidateCap)
 	docs := make(map[uint64]struct{})
 	for _, ph := range phrases {
 		// within has been through the filter already.
@@ -91,13 +92,13 @@ func (e *Engine) identMatches(query string, kwScores map[uint64]float64, bm25 []
 
 // identCandidates is the keyword candidates, or the best limit of them in
 // keyword-list order when there are more.
-func (e *Engine) identCandidates(kwScores map[uint64]float64, bm25 []ranking.BM25Result, limit int) map[uint64]struct{} {
+func (e *Engine) identCandidates(kwScores, bm25ByID map[uint64]float64, limit int) map[uint64]struct{} {
 	ids := make([]uint64, 0, len(kwScores))
 	for id := range kwScores {
 		ids = append(ids, id)
 	}
 	if len(ids) > limit {
-		rank := buildKwRank(kwScores, bm25Scores(bm25))
+		rank := buildKwRank(kwScores, bm25ByID)
 		slices.SortFunc(ids, func(a, b uint64) int {
 			if d := cmp.Compare(rank[b], rank[a]); d != 0 {
 				return d
@@ -113,21 +114,17 @@ func (e *Engine) identCandidates(kwScores map[uint64]float64, bm25 []ranking.BM2
 	return out
 }
 
-func bm25Scores(results []ranking.BM25Result) map[uint64]float64 {
-	m := make(map[uint64]float64, len(results))
-	for _, r := range results {
-		m[r.DocID] = r.Score
-	}
-	return m
-}
-
-// ordered is the list, best BM25 first, then vector score, then document id.
+// ordered is the list, best score first, then BM25, then vector score, then
+// document id.
 func (l identList) ordered(bm25ByID, vScores map[uint64]float64, name ranking.IDLookup) []uint64 {
 	ids := make([]uint64, 0, len(l.docs))
 	for id := range l.docs {
 		ids = append(ids, id)
 	}
 	slices.SortFunc(ids, func(a, b uint64) int {
+		if d := cmp.Compare(l.score[b], l.score[a]); d != 0 {
+			return d
+		}
 		if d := cmp.Compare(bm25ByID[b], bm25ByID[a]); d != 0 {
 			return d
 		}

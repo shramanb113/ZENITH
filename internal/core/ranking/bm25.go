@@ -419,6 +419,39 @@ type WeightedTerm struct {
 
 // QueryWeighted is Query with a weight on each term. A repeated term adds up.
 func (s *BM25Scorer) QueryWeighted(queryTerms []WeightedTerm) []BM25Result {
+	scores := s.ScoresWeighted(queryTerms)
+	if scores == nil {
+		return nil
+	}
+	results := make([]BM25Result, 0, len(scores))
+	for docID, sc := range scores {
+		results = append(results, BM25Result{DocID: docID, Score: sc})
+	}
+	sort.Slice(results, func(i, j int) bool {
+		return results[i].Score > results[j].Score
+	})
+	return results
+}
+
+// BM25RowBacking is a BM25Backing whose documents sit in blocks of numbered
+// rows, which ScoresWeighted adds up in arrays. The blocks' rows and the loose
+// documents together are exactly the documents of EachPosting, each once, and
+// none of them is held by the scorer itself.
+type BM25RowBacking interface {
+	BM25Backing
+	Blocks() int
+	BlockRows(block int) int
+	RowDocID(block, row int) uint64
+	// EachRowPosting calls fn once per live row of block containing term.
+	EachRowPosting(block int, term string, fn func(row, tf, docLen int))
+	// EachLoosePosting is EachPosting for the live documents in no block.
+	EachLoosePosting(term string, fn func(docID uint64, tf, docLen int))
+}
+
+// ScoresWeighted is the score of every document QueryWeighted returns, keyed by
+// document, without the ordering that a caller fusing the scores does not need.
+// nil when there is nothing to score.
+func (s *BM25Scorer) ScoresWeighted(queryTerms []WeightedTerm) map[uint64]float64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -446,8 +479,18 @@ func (s *BM25Scorer) QueryWeighted(queryTerms []WeightedTerm) []BM25Result {
 	// swap two near-tied documents and shift both by a whole RRF rank step.
 	sort.Strings(terms)
 
+	rowBack, _ := s.back.(BM25RowBacking)
+	var blocks []*RowScores
+	if rowBack != nil {
+		blocks = make([]*RowScores, rowBack.Blocks())
+		for b := range blocks {
+			blocks[b] = NewRowScores(rowBack.BlockRows(b))
+			defer blocks[b].Release()
+		}
+	}
+
 	avgdl := s.avgdl()
-	scores := make(map[uint64]float64)
+	scores := make(map[uint64]float64) // documents that are in no block
 	for _, term := range terms {
 		idf := float64(s.idf(term) * weights[term])
 		for _, docID := range s.postings[term] {
@@ -455,25 +498,42 @@ func (s *BM25Scorer) QueryWeighted(queryTerms []WeightedTerm) []BM25Result {
 			dl := float64(s.docLengths[docID])
 			scores[docID] += bm25Term(idf, freq, dl, avgdl, s.k1, s.b)
 		}
-		if s.back != nil {
-			s.back.EachPosting(term, func(docID uint64, tf, docLen int) {
-				scores[docID] += bm25Term(idf, float64(tf), float64(docLen), avgdl, s.k1, s.b)
-			})
+		add := func(docID uint64, tf, docLen int) {
+			scores[docID] += bm25Term(idf, float64(tf), float64(docLen), avgdl, s.k1, s.b)
+		}
+		switch {
+		case rowBack != nil:
+			rowBack.EachLoosePosting(term, add)
+			for b, acc := range blocks {
+				rowBack.EachRowPosting(b, term, func(row, tf, docLen int) {
+					acc.Add(row, bm25Term(idf, float64(tf), float64(docLen), avgdl, s.k1, s.b))
+				})
+			}
+		case s.back != nil:
+			s.back.EachPosting(term, add)
 		}
 	}
 
-	results := make([]BM25Result, 0, len(scores))
-	for docID, sc := range scores {
-		if sc > 0 {
-			results = append(results, BM25Result{DocID: docID, Score: sc})
+	n := len(scores)
+	for _, acc := range blocks {
+		n += acc.Len()
+	}
+	if n > len(scores) { // size the result once
+		all := make(map[uint64]float64, n)
+		for id, sc := range scores {
+			all[id] = sc
+		}
+		scores = all
+		for b, acc := range blocks {
+			acc.Each(func(row int, sc float64) { scores[rowBack.RowDocID(b, row)] = sc })
 		}
 	}
-
-	sort.Slice(results, func(i, j int) bool {
-		return results[i].Score > results[j].Score
-	})
-
-	return results
+	for id, sc := range scores {
+		if !(sc > 0) {
+			delete(scores, id)
+		}
+	}
+	return scores
 }
 
 // Score implements the ranking.Scorer interface so BM25Scorer can be used

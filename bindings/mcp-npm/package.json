@@ -2,7 +2,7 @@
   "name": "@zenith-search/mcp",
   "version": "0.3.2",
   "mcpName": "io.github.shramanb113/zenith",
-  "description": "ZENITH MCP server: local search and project memory for coding agents.",
+  "description": "MCP server of ZENITH, an AI-native search library: your coding agent searches code and documents as you work.",
   "license": "MIT",
   "bin": { "zenith-mcp": "cli.js" },
   "engines": { "node": ">=18" },

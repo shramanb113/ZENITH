@@ -1,5 +1,10 @@
 # ZENITH Embeddable Search — MS MARCO Benchmark Report
 
+> **Historical report (June 2026). These figures do not describe current releases.** Ranking, indexing and
+> storage have changed since, and this comparison with Bleve and SQLite FTS5 has not been re-run. Do not quote its
+> latency, recall or memory figures as ZENITH's performance today. Current retrieval measurements, on different
+> datasets, are in [design/EVAL.md](../design/EVAL.md).
+
 **Corpus:** MS MARCO Passage Retrieval v1 — 100,000 passages, 6,980 qrel-filtered queries  
 **Hardware:** 12-core CPU, Windows 11, amd64, Go 1.26.1  
 **Date:** 2026-06-08 baseline; ZENITH re-runs through 2026-06-11 (indexing, fusion, and BM25 posting-list fixes)  

@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	ort "github.com/yalue/onnxruntime_go"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // clipPoolSize picks the vision-tower session-pool size from the number of
@@ -141,9 +143,15 @@ func newVisionPool(modelBytes []byte, libPath string, poolSize, dims int) (*visi
 func (p *visionPool) runWorker(w *visionWorker) {
 	defer p.wg.Done()
 	for job := range p.jobs {
-		embeds, err := w.infer(job.pixelValues, job.batchSize, job.imageSize, p.dims)
-		job.resultCh <- visionResult{embeds: embeds, err: err}
+		job.resultCh <- p.run(w, job)
 	}
+}
+
+// run keeps a panic from ending the worker with its caller still waiting.
+func (p *visionPool) run(w *visionWorker, job visionJob) (res visionResult) {
+	defer panics.Recover("localembedder: vision model", func(err error) { res = visionResult{err: err} })
+	embeds, err := w.infer(job.pixelValues, job.batchSize, job.imageSize, p.dims)
+	return visionResult{embeds: embeds, err: err}
 }
 
 // embedBatch sends one batch through whichever worker is free next.

@@ -181,6 +181,8 @@ type History struct {
 	IsAncestor func(a, b string) bool
 	Has        func(snapshot, path string) bool
 	Changed    func(Commit) ([]string, error) // against the first parent
+	// Answers picks the files that count among a change's paths; nil means Answers.
+	Answers func(changed []string) []string
 }
 
 // Labelled is a link with the snapshot it is asked against and its answers.
@@ -194,6 +196,10 @@ type Labelled struct {
 // maxFiles answer files in it. The answers are those of every fix, and the
 // oldest fix picks the snapshot, so no snapshot holds any of them.
 func Label(links []Link, h History, maxFiles int) ([]Labelled, error) {
+	answers := h.Answers
+	if answers == nil {
+		answers = Answers
+	}
 	var out []Labelled
 	for _, l := range links {
 		if len(l.Commits) == 0 || len(l.Commits[0].Parents) == 0 {
@@ -209,7 +215,7 @@ func Label(links []Link, h History, maxFiles int) ([]Labelled, error) {
 			if err != nil {
 				return nil, err
 			}
-			for _, p := range Answers(changed) {
+			for _, p := range answers(changed) {
 				if h.Has(snap, p) {
 					files = append(files, p)
 				}

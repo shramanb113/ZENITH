@@ -49,6 +49,7 @@ import (
 	"github.com/shramanb113/ZENITH/internal/ai/gpu"
 	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
 	"github.com/shramanb113/ZENITH/internal/serve/collections"
+	"github.com/shramanb113/ZENITH/internal/store/storage"
 	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
@@ -111,6 +112,12 @@ func main() {
 		modelsDir = defaultModelsDir()
 	}
 	emb, embName := buildEmbedder(embedderKind, model, modelsDir, logger, remote)
+	// The same on-disk vector cache as the CLI's, so that only changed text is
+	// embedded again. Other processes use it too, one at a time.
+	cache := storage.NewSharedEmbeddingCache(storage.DefaultEmbeddingCacheDir())
+	if pc, ok := emb.(embedding.PersistentCacheSetter); ok {
+		pc.SetPersistentCache(cache)
+	}
 
 	mgr, err := collections.New(collections.Config{
 		Root:           collectionsDir,
@@ -139,6 +146,9 @@ func main() {
 	runErr := srv.run(ctx, os.Stdin, os.Stdout)
 	if cerr := mgr.CloseAll(); cerr != nil {
 		logger.Error("closing collections", "error", cerr)
+	}
+	if cerr := cache.Close(); cerr != nil {
+		logger.Error("closing the embedding cache", "error", cerr)
 	}
 	if runErr != nil {
 		fmt.Fprintln(os.Stderr, "zenith-mcp: "+runErr.Error())

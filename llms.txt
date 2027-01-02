@@ -1,23 +1,49 @@
 # ZENITH
 
-> Embedded hybrid search for apps and AI agents: keyword, typo-tolerant, phonetic and semantic search in one local index, with prompt-ready retrieval (numbered citations, token budget, duplicates removed). No server or API key needed.
+> ZENITH is an AI-native search library you drop into your code, for agents and apps. It searches code and documents, and a coding agent can use it while you write code. It runs inside your app or coding agent, keeps the index in local files, and combines keyword, typo-tolerant, sound-alike and meaning search, returning passages with their source (file and line or page) and a relevance score from 0 to 1. No search server, and no API key with the built-in model.
+
+## Install
+- Node / TypeScript: `npm install zenith-search`
+- Python: `pip install zenith-search` (imported as `zenith`)
+- MCP server for Claude Code, Cursor and Codex: `npm install -g @zenith-search/mcp`, then `zenith-mcp install --allow-dir .` (the unscoped `zenith-mcp` package on npm is a different program)
+- Go: `go get github.com/shramanb113/ZENITH/pkg/zenith` (0.2.1 or later)
+- Adapters: `@zenith-search/langchain`, `@zenith-search/ai-sdk`, `@zenith-search/mastra`; for Python LangChain, `pip install 'zenith-search[langchain]'`
+
+## Use it when
+- you want search or retrieval for RAG over local files or documents without running a server
+- queries contain typos, names spelled the way they sound, or words the documents do not use
+- answers must cite a file and line, or the app should be able to say "not found"
+- a coding agent should search a repository and its documents (code, Markdown, HTML, Word, PDF)
+
+## Use something else when
+- you know the exact string or symbol you want: use grep
+- you need callers, dependencies or symbol navigation: use a code-graph tool
+- you need a hosted or shared server, or search in the browser
+- your text is not English and you rely on the built-in model
+- you are on Alpine or ARM Linux: the npm and Python packages do not support them yet
 
 ## Use it from an AI agent (MCP)
-- Install: `zenith-mcp install` registers ZENITH with Claude Code, Cursor and Codex in one step.
 - Tools: `upsert_document`, `delete_document`, `search_collection`, `retrieve`, `read_document`, `get_document`, `list_collections`, and `index_folder` when installed with `--allow-dir <folder>`.
-- Prefer `retrieve` when you need text to answer from; cite its [n] numbers.
+- Prefer `retrieve` when you need text to answer from; cite its [n] numbers. A result does not prove the answer is in it.
 - Faster indexing on a graphics card (Windows x64): `zenith-mcp gpu-setup` once.
 
 ## Use it from code
-- Go: `go get github.com/shramanb113/ZENITH/pkg/zenith`, (0.2.1 or later). For search by meaning pass an API key (`zenith.WithAPIEmbedder`) or Ollama (`zenith.WithOllama`); the offline alternative, the built-in model, needs a C compiler and, once per machine, `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest`. With neither, search is keyword-only
-- TypeScript and Python: `index`, `search`, `read`, `remove` on named collections ([guide](reference/SDK.md)). Node: `npm install zenith-search`. Python: `pip install zenith-search`.
-- Ollama or your own API key instead of the built-in model: [guide](reference/EMBEDDERS.md). The key is read from `ZENITH_EMBED_API_KEY`.
-- Any language: build `libzenith` (C ABI, two functions: `zenith_call`, `zenith_free`) or call the HTTP API.
+- TypeScript and Python: `index`, `search`, `read`, `remove` on named collections ([guide](https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md)).
+- Go: for search by meaning pass an API key (`zenith.WithAPIEmbedder`) or Ollama (`zenith.WithOllama`); the offline alternative, the built-in model, needs a C compiler and, once per machine, `go run github.com/shramanb113/ZENITH/cmd/zenith-assets@latest`. With neither, search is keyword-only.
+- Ollama or your own API key instead of the built-in model: [guide](https://github.com/shramanb113/ZENITH/blob/main/reference/EMBEDDERS.md). The key is read from `ZENITH_EMBED_API_KEY`. With an API, document and query text is sent to the provider.
+- Any language: build `libzenith` (C ABI, two functions: `zenith_call`, `zenith_free`) or call the HTTP API (`zenith serve`, [OpenAPI](https://github.com/shramanb113/ZENITH/blob/main/reference/openapi.json)).
+
+## Change ZENITH's code
+- [AGENTS.md](https://github.com/shramanb113/ZENITH/blob/main/AGENTS.md): layout, what to edit, how to test, invariants
+- [Contributing](https://github.com/shramanb113/ZENITH/blob/main/CONTRIBUTING.md)
 
 ## Docs
-- [README](README.md)
-- [Agent guide](AGENTS.md)
-- [Building with ZENITH (skill)](skills/zenith/SKILL.md)
-- [JavaScript examples](examples/javascript/README.md)
-- [Glossary](GLOSSARY.md)
-- [Architecture](CLAUDE.md)
+- [README](https://github.com/shramanb113/ZENITH/blob/main/README.md)
+- [How it compares, including when another tool is better](https://github.com/shramanb113/ZENITH/blob/main/reference/COMPARISON.md)
+- [Measurements, method and failures](https://github.com/shramanb113/ZENITH/blob/main/design/EVAL.md)
+- [Agent guide](https://github.com/shramanb113/ZENITH/blob/main/AGENTS.md)
+- [Reference](https://github.com/shramanb113/ZENITH/blob/main/reference/REFERENCE.md)
+- [Building with ZENITH (skill)](https://github.com/shramanb113/ZENITH/blob/main/skills/zenith/SKILL.md)
+- [JavaScript examples](https://github.com/shramanb113/ZENITH/blob/main/examples/javascript/README.md)
+- [Glossary](https://github.com/shramanb113/ZENITH/blob/main/GLOSSARY.md)
+- [Architecture](https://github.com/shramanb113/ZENITH/blob/main/CLAUDE.md)

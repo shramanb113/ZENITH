@@ -279,10 +279,49 @@ func TestPhrase_QueryCacheNeverMixesPhraseAndPlain(t *testing.T) {
 	for _, q := range []string{
 		"machine learning", `"machine learning"`, `"learning machine"`, "machine learning",
 		`"machine learning"`, `"natural language"`, "natural language", `"learning machine"`,
+		"it prints\n\"learning deep\"", `"learning deep"`, "it prints\n\"learning deep\"",
 	} {
 		want := searchIDs(t, ref, q, nil)
 		if got := searchIDs(t, e, q, nil); !sameIDs(got, want) {
 			t.Fatalf("cached engine answered %s with %v, want %v", q, got, want)
+		}
+	}
+}
+
+// Quotes are compulsory only in a short typed search. People paste error
+// messages and bug reports that contain quotes; there the quoted words are
+// ordinary words, or the search answers with nothing.
+func TestPhrase_LongOrMultiLineQueryTreatsQuotesAsWords(t *testing.T) {
+	e := phraseTestEngine(t, 0, 0)
+	addCorpus(t, e, phraseCorpus, nil)
+
+	for _, q := range []string{
+		`why does my build fail with "learning deep" after the last upgrade`,
+		"restore fails\n\"learning deep\"",
+		"Output:\r\n\r\n\"no such snapshot\"",
+	} {
+		plain := searchIDs(t, e, strings.ReplaceAll(q, `"`, " "), nil)
+		if got := searchIDs(t, e, q, nil); len(got) == 0 || !sameIDs(got, plain) {
+			t.Errorf("%q: got %v, want the unquoted result %v", q, got, plain)
+		}
+		_, hits, err := e.ExplainFiltered(context.Background(), q, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) == 0 {
+			t.Errorf("%q: explain listed no documents", q)
+		}
+	}
+
+	// Still compulsory: one line with at most eight words outside the quotes,
+	// however long the quoted text, and a trailing newline does not count.
+	for _, q := range []string{
+		`one two three four five six seven eight "learning deep"`,
+		`"learning deep and then a great many more words than eight of them all told"`,
+		"\"learning deep\"\n",
+	} {
+		if got := searchIDs(t, e, q, nil); len(got) != 0 {
+			t.Errorf("%q: got %v, want the phrase to be required", q, got)
 		}
 	}
 }

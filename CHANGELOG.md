@@ -2,6 +2,12 @@
 
 Every release is also on the [releases page](https://github.com/shramanb113/ZENITH/releases), with downloads.
 
+## Unreleased
+
+- Fix: a pasted error message or bug report with double quotes in it often found nothing. Quoted words are
+  now a required phrase only in a one-line search with at most eight words outside the quotes; in a longer
+  or multi-line query they are ordinary words.
+
 ## 0.3.2
 
 - Faster: folders are indexed several files at once with Ollama or your own API key, and texts from

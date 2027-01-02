@@ -98,3 +98,12 @@ func (i *instrumentedEmbedder) CacheIdentity() string {
 	}
 	return i.Name()
 }
+
+// CacheIdentityFor forwards a model that keys some texts apart; for the others
+// it is CacheIdentity, which the cache would have used.
+func (i *instrumentedEmbedder) CacheIdentityFor(text string) string {
+	if c, ok := i.inner.(interface{ CacheIdentityFor(string) string }); ok {
+		return c.CacheIdentityFor(text)
+	}
+	return i.CacheIdentity()
+}

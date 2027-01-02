@@ -14,6 +14,7 @@ type options struct {
 	embedErr           error // why the bundled model did not load
 	recoverFromLog     bool  // see WithRecoverFromLog
 	embedder           Embedder
+	vectorCache        EmbeddingCache
 	remote             *remoteModel // WithOllama / WithAPIEmbedder
 	bm25Only           bool
 	requireSemantic    bool
@@ -91,6 +92,27 @@ func WithEmbedder(e Embedder) Option {
 			return ErrInvalidOption
 		}
 		o.embedder = e
+		return nil
+	}
+}
+
+// EmbeddingCache keeps vectors between runs. It is never the source of truth: a
+// miss or a lost write costs one re-embed. It must be safe for concurrent use.
+type EmbeddingCache interface {
+	GetEmbedding(key []byte) ([]float32, bool)
+	PutEmbedding(key []byte, vec []float32) error
+}
+
+// WithEmbeddingCache gives the built-in or remote model a second cache beneath
+// its in-memory one, so that unchanged text is not embedded again after a
+// restart. The keys name the model. It has no effect with WithEmbedder or
+// WithCacheSize(0). Close the DB before closing c.
+func WithEmbeddingCache(c EmbeddingCache) Option {
+	return func(o *options) error {
+		if c == nil {
+			return ErrInvalidOption
+		}
+		o.vectorCache = c
 		return nil
 	}
 }

@@ -83,3 +83,40 @@ func TestSearch_QuotedPhrase(t *testing.T) {
 	defer db2.Close()
 	check("reopened", db2)
 }
+
+// A pasted question with quotes in it still gets an answer, from Search and
+// Retrieve alike.
+func TestSearchAndRetrieve_QuotesInPastedQuestion(t *testing.T) {
+	db, err := zenith.Open(filepath.Join(t.TempDir(), "paste.db"), zenith.WithBM25Only(), zenith.WithoutWordVectors())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.AddBatch(context.Background(), phraseDocs); err != nil {
+		t.Fatal(err)
+	}
+	retrieved := func(q string) int {
+		pc, err := db.Retrieve(context.Background(), q, zenith.RetrieveOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(pc.Citations)
+	}
+
+	pasted := "Machine learning job fails\nIt prints \"no such snapshot\""
+	for _, opts := range [][]zenith.SearchOption{nil, {zenith.Explain()}} {
+		if got := phraseIDs(t, db, pasted, opts...); len(got) == 0 {
+			t.Errorf("Search(%q) found nothing", pasted)
+		}
+	}
+	if retrieved(pasted) == 0 {
+		t.Errorf("Retrieve(%q) found nothing", pasted)
+	}
+	typed := `"no such snapshot"`
+	if got := phraseIDs(t, db, typed); len(got) != 0 {
+		t.Errorf("Search(%q) = %v, want nothing", typed, got)
+	}
+	if n := retrieved(typed); n != 0 {
+		t.Errorf("Retrieve(%q) returned %d citations, want none", typed, n)
+	}
+}

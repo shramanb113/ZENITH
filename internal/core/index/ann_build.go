@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 
 	"github.com/shramanb113/ZENITH/internal/core/ann"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // A graph that an add makes necessary (the corpus crossed the threshold, or
@@ -60,6 +62,15 @@ func (e *Engine) WaitANN() { e.annWG.Wait() }
 
 func (e *Engine) buildANN(b *annBuild, items []annItem) {
 	defer e.annWG.Done()
+	// finishANN releases its locks with defers, so they are free here.
+	defer panics.Recover("index: building the ANN graph", func(err error) {
+		e.mu.Lock()
+		if e.annBuild == b {
+			e.annBuild = nil
+		}
+		e.mu.Unlock()
+		e.fail(err)
+	})
 	g := ann.New(annM, annEFConstruction)
 	apply := func(changes []annItem) {
 		for _, c := range changes {

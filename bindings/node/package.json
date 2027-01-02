@@ -1,7 +1,7 @@
 {
   "name": "zenith-search",
   "version": "0.3.2",
-  "description": "Local search for AI agents with file and line citations. No server, no API key.",
+  "description": "AI-native search library you drop into your code, for agents and apps. Code and documents, with citations.",
   "main": "index.js",
   "types": "index.d.ts",
   "license": "MIT",

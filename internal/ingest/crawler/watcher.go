@@ -15,6 +15,8 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 const indexWorkers = 4 // concurrent workers for IndexDir
@@ -452,6 +454,16 @@ func (w *Watcher) indexFile(ctx context.Context, path string) (indexed bool, err
 	if err != nil {
 		absPath = path
 	}
+	// A parser or indexer that panics fails this file, not the watcher.
+	defer panics.Recover("crawler: indexing "+path, func(perr error) {
+		indexed, err = false, perr
+		if w.onFileError != nil {
+			// The callback may be what panicked: it must not do so a second time.
+			defer panics.Recover("crawler: reporting "+path, nil)
+			w.onFileError(absPath, perr)
+			err = nil
+		}
+	})
 	awaitUnlocked(ctx, absPath) // skipFile and the extractors read it
 
 	// Content-hash deduplication gate: skip if file is unchanged since last index.

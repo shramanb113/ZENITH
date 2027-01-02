@@ -23,6 +23,8 @@ import (
 
 	"github.com/shramanb113/ZENITH/internal/ai/embedding"
 	"github.com/shramanb113/ZENITH/internal/ai/modelspec"
+
+	"github.com/shramanb113/ZENITH/internal/panics"
 )
 
 // modelIDBytes names the registry entry the bundled model.onnx corresponds to.
@@ -211,6 +213,19 @@ func (e *Embedder) embedOne(text string) ([]float32, error) {
 	return e.embed(text, e.model.infer)
 }
 
+// CacheIdentityFor is what the vector of text is cached under. A text longer
+// than the default window gets another vector from another window, so it has an
+// entry per window; every other text shares one with all of them.
+func (e *Embedder) CacheIdentityFor(text string) string {
+	if e.window != defaultWindow {
+		shared := min(e.window, defaultWindow)
+		if len(e.tok.encodeIDs(e.spec.QueryPrefix+text, shared+1)) > shared {
+			return fmt.Sprintf("%s|w%d", e.Name(), e.window)
+		}
+	}
+	return e.Name()
+}
+
 type inferFunc func(inputIDs, attnMask, typeIDs []int64, batchSize, seqLen, hiddenSize int) ([]float32, error)
 
 func (e *Embedder) embed(text string, infer inferFunc) ([]float32, error) {
@@ -274,9 +289,7 @@ func (e *Embedder) EmbedBatch(ctx context.Context, texts []string) ([][]float32,
 					first.CompareAndSwap(nil, &err)
 					return
 				}
-				e.model.slots <- struct{}{}
-				vec, err := e.embed(e.spec.DocPrefix+texts[i], infer)
-				<-e.model.slots
+				vec, err := e.embedSlot(e.spec.DocPrefix+texts[i], infer)
 				if err != nil {
 					first.CompareAndSwap(nil, &err)
 					return
@@ -290,6 +303,14 @@ func (e *Embedder) EmbedBatch(ctx context.Context, texts []string) ([][]float32,
 		return nil, *err
 	}
 	return result, nil
+}
+
+// embedSlot is embed holding one of the model's slots, on a batch's goroutine.
+func (e *Embedder) embedSlot(text string, infer inferFunc) (vec []float32, err error) {
+	e.model.slots <- struct{}{}
+	defer func() { <-e.model.slots }()
+	defer panics.Recover("localembedder: embedding", func(perr error) { err = perr })
+	return e.embed(text, infer)
 }
 
 // Dimensions returns the model's output size.

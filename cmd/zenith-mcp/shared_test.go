@@ -20,11 +20,32 @@ func TestMain(m *testing.M) {
 		return
 	}
 	if a := os.Getenv("ZENITH_MCP_TEST_ARGS"); a != "" {
-		os.Args = append([]string{"zenith-mcp"}, strings.Fields(a)...)
+		os.Args = append([]string{"zenith-mcp"}, testArgs(a)...)
 		main()
 		return
 	}
-	os.Exit(m.Run())
+	// Servers keep vectors on disk: never in the user's own cache from a test.
+	os.Exit(runWithOwnCache(m))
+}
+
+// testArgs reads a JSON list, which keeps a path with spaces whole.
+func testArgs(a string) []string {
+	var args []string
+	if err := json.Unmarshal([]byte(a), &args); err != nil {
+		panic(err)
+	}
+	return args
+}
+
+func runWithOwnCache(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "zenith-mcp-cache")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	os.Setenv("LocalAppData", dir)
+	os.Setenv("XDG_CACHE_HOME", dir)
+	return m.Run()
 }
 
 type agent struct {
