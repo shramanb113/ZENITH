@@ -16,7 +16,7 @@ func addEngineFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&cliFlags.storageDir, "storage-dir", "", "Legacy Pebble document-journal directory from older versions, imported once on first open (default: <db>.pebble)")
 	cmd.Flags().StringVar(&cliFlags.embedder, "embedder", "auto",
 		`Embedding backend:
-  auto          Embedded ONNX model (requires CGo build; see docs/DECISIONS.md)
+  auto          Embedded ONNX model (requires CGo build; see design/DECISIONS.md)
   local         Alias for auto
   ollama        Ollama (needs: ollama serve + ollama pull nomic-embed-text)
   api           OpenAI-compatible API: --embed-model, key in ZENITH_EMBED_API_KEY;

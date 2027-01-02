@@ -78,7 +78,7 @@ No server needed — the engine runs in-process.
 
 The query goes through the full pipeline:
   1. Lexical scoring  (BM25 + edge n-grams + phonetic)
-  2. Fuzzy matching   (BK-tree Levenshtein)
+  2. Fuzzy matching   (Levenshtein automaton over an FST)
   3. Semantic scoring (vector cosine via embedder)
   4. RRF fusion
 
