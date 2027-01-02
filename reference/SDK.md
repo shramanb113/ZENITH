@@ -357,7 +357,8 @@ the URL like a password: do not log it.
 ```ts
 const dashboard = await ui();          // or ui({ port: 7710 })
 console.log(dashboard.url);
-dashboard.close();
+console.log('Press Enter to stop');
+process.stdin.once('data', () => { dashboard.close(); process.stdin.pause(); });
 ```
 
 ```python

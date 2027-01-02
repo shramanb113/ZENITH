@@ -57,7 +57,9 @@ func (s *Server) auth(port string, next http.Handler) http.Handler {
 		q := r.URL.Query()
 		if r.Method == http.MethodGet && r.URL.Path == "/" && q.Has("token") {
 			token := q.Get("token")
-			if signedIn || same(token, s.secret) || s.useLaunch(token) {
+			// First, so that the launch link is used up even by a signed-in browser.
+			used := s.useLaunch(token)
+			if used || signedIn || same(token, s.secret) {
 				http.SetCookie(w, &http.Cookie{Name: name, Value: s.secret, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 				// Out of the address bar and the history.
 				q.Del("token")

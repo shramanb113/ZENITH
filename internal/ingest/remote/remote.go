@@ -34,6 +34,11 @@ type Options struct {
 	Ref string
 }
 
+// SharedLock takes a copy's folder for one user at a time, across processes,
+// waiting until ctx ends. pkg/zenith sets it, with the lock it holds index
+// files by; without it only callers in this process are held off.
+var SharedLock func(ctx context.Context, dir string) (release func(), err error)
+
 // DefaultRoot is ~/.zenith/sources.
 func DefaultRoot() (string, error) {
 	home, err := os.UserHomeDir()
@@ -85,37 +90,70 @@ func Redact(arg string) string {
 // Fetch brings the copy of arg up to date and returns its folder. Files that
 // are gone at the source are gone from the folder too.
 func Fetch(ctx context.Context, arg string, o Options) (string, error) {
+	dir, release, err := FetchHeld(ctx, arg, o)
+	if err == nil {
+		release()
+	}
+	return dir, err
+}
+
+// FetchHeld is Fetch for a caller that goes on to read the copy: nothing else
+// changes the folder until release is called. release is nil on an error.
+func FetchHeld(ctx context.Context, arg string, o Options) (dir string, release func(), err error) {
 	src, err := parse(arg)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if o.Ref != "" && !validRef(o.Ref) {
-		return "", refuse("%q is not a branch or tag name", o.Ref)
+		return "", nil, refuse("%q is not a branch or tag name", o.Ref)
+	}
+	if o.Ref != "" && src.kind != "git" {
+		return "", nil, refuse("a branch or tag applies to git addresses only")
 	}
 	if o.Root == "" {
 		if o.Root, err = DefaultRoot(); err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
 	root, err := filepath.Abs(o.Root)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	dir := filepath.Join(append([]string{root}, src.segments...)...)
-	// One fetch into a folder at a time.
-	l, _ := locks.LoadOrStore(dir, &sync.Mutex{})
-	l.(*sync.Mutex).Lock()
-	defer l.(*sync.Mutex).Unlock()
+	dir = filepath.Join(append([]string{root}, src.segments...)...)
+	lock := SharedLock
+	if lock == nil {
+		lock = processLock
+	}
+	if release, err = lock(ctx, dir); err != nil {
+		return "", nil, err
+	}
 	if src.kind == "git" {
-		return dir, fetchGit(ctx, src, root, dir, o.Ref)
+		err = fetchGit(ctx, src, root, dir, o.Ref)
+	} else {
+		err = fetchBucket(ctx, src, dir)
 	}
-	if o.Ref != "" {
-		return "", refuse("a branch or tag applies to git addresses only")
+	if err != nil {
+		release()
+		return "", nil, err
 	}
-	return dir, fetchBucket(ctx, src, dir)
+	return dir, release, nil
 }
 
-var locks sync.Map // by folder
+var locks sync.Map // by folder: a channel that holds one
+
+func processLock(ctx context.Context, dir string) (func(), error) {
+	l, _ := locks.LoadOrStore(dir, make(chan struct{}, 1))
+	held := l.(chan struct{})
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case held <- struct{}{}:
+		return func() { <-held }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
 // run is CombinedOutput that does not wait for ever on a process the tool left
 // behind after it was cancelled.
@@ -130,12 +168,12 @@ func refuse(format string, args ...any) error {
 
 func parse(arg string) (source, error) {
 	src := source{kind: "git", url: arg}
-	var host, repo string
+	var host, repo, sshUser string
 	if m := scpURL.FindStringSubmatch(arg); m != nil && !strings.Contains(arg, "://") {
 		if strings.HasPrefix(m[1], "-") {
 			return src, refuse("a user name cannot start with -")
 		}
-		src.protocol, host, repo = "ssh", m[2], m[3]
+		src.protocol, sshUser, host, repo = "ssh", m[1], m[2], m[3]
 	} else {
 		u, err := url.Parse(arg)
 		if err != nil {
@@ -154,7 +192,7 @@ func parse(arg string) (source, error) {
 			if hasPassword {
 				return src, refuse("leave the password out of the address; ssh uses your own key")
 			}
-			if strings.HasPrefix(u.User.Username(), "-") {
+			if sshUser = u.User.Username(); strings.HasPrefix(sshUser, "-") {
 				return src, refuse("a user name cannot start with -")
 			}
 		case "file":
@@ -175,6 +213,19 @@ func parse(arg string) (source, error) {
 	if host == "" || strings.HasPrefix(host, "-") || strings.HasPrefix(repo, "-") {
 		return src, refuse("the host is missing or starts with -")
 	}
+	// Over ssh another user's paths may be relative to their own home, so
+	// their copies are apart from each other's. "git" is what hosting services
+	// use for everyone, and shares the folder of the https address.
+	account := ""
+	if src.protocol == "ssh" {
+		user, absolute := sshUser, strings.HasPrefix(repo, "/")
+		if user != "" && user != "git" {
+			account = user
+			if absolute {
+				account += "/"
+			}
+		}
+	}
 	repo = strings.TrimSuffix(strings.Trim(repo, "/"), ".git")
 	if repo == "" {
 		return src, refuse("the repository is missing")
@@ -185,6 +236,9 @@ func parse(arg string) (source, error) {
 			return src, refuse("the path cannot hold empty, . or .. parts")
 		}
 		segments[i] = safeSegment(s)
+	}
+	if account != "" {
+		segments[len(segments)-1] += "-" + hash(account)
 	}
 	src.segments = segments
 	return src, nil

@@ -1,3 +1,4 @@
+import shutil
 import tempfile
 import unittest
 import urllib.error
@@ -10,9 +11,10 @@ import zenith
 
 class SurfaceTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(tmp.cleanup)
-        self.tmp = Path(tmp.name)
+        # Not TemporaryDirectory(ignore_cleanup_errors=True): Python 3.9 has no such option.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        self.tmp = Path(tmp)
 
     def test_database(self):
         with zenith.open(":memory:", bm25_only=True, fuzzy_distance=1, chunking={"max_tokens": 100},

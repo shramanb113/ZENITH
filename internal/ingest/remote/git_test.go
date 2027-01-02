@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -16,6 +17,8 @@ func testGit(t *testing.T, dir string, args ...string) {
 		"-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + os.DevNull}, args...)
 	cmd := exec.Command("git", all...)
 	cmd.Dir = dir
+	// An inherited GIT_DIR would send this to another repository.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
@@ -154,7 +157,9 @@ func TestFetch_LinksAreCheckedOutAsText(t *testing.T) {
 	}
 	up, address := testRepo(t, map[string]string{"a.md": "text", "target": filepath.ToSlash(secret)})
 	// Recorded as a link without needing permission to create one here.
-	out, err := exec.Command("git", "-C", up, "hash-object", "target").Output()
+	hashIt := exec.Command("git", "-C", up, "hash-object", "target")
+	hashIt.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
+	out, err := hashIt.Output()
 	if err != nil {
 		t.Fatal(err)
 	}

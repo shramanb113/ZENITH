@@ -473,13 +473,19 @@ func (m *Manager) Create(id string, o CreateOptions) (Info, string, error) {
 		m.mu.Unlock()
 		return Info{}, "", ErrShuttingDown
 	}
-	if len(m.entries) >= m.cfg.MaxCollections {
-		m.mu.Unlock()
-		return Info{}, "", ErrTooManyCollections
-	}
+	// Existing first: at the limit, a caller that creates before writing must
+	// still be told the collection is there.
 	if _, exists := m.entries[id]; exists {
 		m.mu.Unlock()
 		return Info{}, "", ErrExists
+	}
+	if len(m.entries) >= m.cfg.MaxCollections {
+		m.mu.Unlock()
+		// One that another process made is there too, though not listed yet.
+		if _, err := os.Stat(filepath.Join(m.cfg.Root, id, metaFileName)); err == nil {
+			return Info{}, "", ErrExists
+		}
+		return Info{}, "", ErrTooManyCollections
 	}
 	busy := m.creating[id]
 	m.creating[id] = true

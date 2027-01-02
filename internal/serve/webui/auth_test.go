@@ -114,3 +114,16 @@ func TestAuth_LaunchLinkWorksOnce(t *testing.T) {
 		t.Errorf("reload: status %d", w.Code)
 	}
 }
+
+func TestAuth_LaunchLinkIsUsedUpBySignedInBrowserToo(t *testing.T) {
+	s := New(Config{})
+	h := s.Handler("7710")
+	launch := local(t, s.LaunchLink("7710"))
+	w := ask(h, "GET", launch, cookie(&http.Cookie{Name: "zenith_ui_7710", Value: s.secret}))
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("signed in: status %d", w.Code)
+	}
+	if w := ask(h, "GET", launch); w.Code != http.StatusUnauthorized {
+		t.Errorf("the launch link worked again: status %d", w.Code)
+	}
+}

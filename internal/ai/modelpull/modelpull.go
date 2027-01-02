@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shramanb113/ZENITH/internal/ai/modelspec"
+	"github.com/shramanb113/ZENITH/internal/store/fsx"
 )
 
 // Download fetches url to dest atomically (temp file + rename), returning the
@@ -33,11 +34,13 @@ func Download(ctx context.Context, url, dest, want string) (sum string, n int64,
 	if resp.StatusCode != http.StatusOK {
 		return "", 0, fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
 	}
-	tmp := dest + ".part"
-	f, err := os.Create(tmp)
+	// A file of its own: two downloads of one model may run at once.
+	f, err := os.CreateTemp(filepath.Dir(dest), filepath.Base(dest)+".*.part")
 	if err != nil {
 		return "", 0, err
 	}
+	tmp := f.Name()
+	_ = f.Chmod(0o644)
 	h := sha256.New()
 	n, err = io.Copy(io.MultiWriter(f, h), resp.Body)
 	if err == nil {
@@ -59,12 +62,15 @@ func Download(ctx context.Context, url, dest, want string) (sum string, n int64,
 		os.Remove(tmp)
 		return "", 0, fmt.Errorf("checksum mismatch for %s: got %s, want %s", url, got, want)
 	}
-	if err := os.Rename(tmp, dest); err != nil {
+	if err := fsx.Rename(tmp, dest); err != nil {
 		os.Remove(tmp)
 		return "", 0, err
 	}
 	return got, n, nil
 }
+
+// pinned is replaced in tests, which cannot serve the real files.
+var pinned = modelspec.SHA256
 
 // Pull installs the embedding model or reranker id into modelsDir/<id> and
 // returns that folder.
@@ -88,7 +94,7 @@ func Pull(ctx context.Context, id, modelsDir string) (string, error) {
 		if f.url == "" {
 			continue
 		}
-		sum, _, err := Download(ctx, f.url, filepath.Join(dir, f.name), modelspec.SHA256(f.url))
+		sum, _, err := Download(ctx, f.url, filepath.Join(dir, f.name), pinned(f.url))
 		if err != nil {
 			return "", fmt.Errorf("downloading %s: %w", f.name, err)
 		}

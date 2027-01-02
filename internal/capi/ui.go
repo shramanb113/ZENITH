@@ -60,6 +60,7 @@ func callUI(method, optsJSON string) (any, error) {
 		return nil, err
 	}
 	store.dir = filepath.Dir(path)
+	store.args.Dir = store.dir // absolute: a later chdir must not move it
 	r, err := webui.Start(webui.Config{Store: store, Keyword: o.Embedder == "keyword"}, o.Port)
 	if err != nil {
 		return nil, fmt.Errorf("zenith: %w", err)
@@ -105,29 +106,19 @@ func (s *sdkStore) Names() []string {
 func (s *sdkStore) ValidID(name string) bool { return collectionName.MatchString(name) }
 
 func (s *sdkStore) With(_ context.Context, name string, fn func(*zenith.DB) error) error {
-	return s.use(name, false, fn)
+	return s.use(name, false, func(c *openCollection) error { return fn(c.db) })
 }
 
-// use runs fn on the collection, as it is already open, or else opening it.
-func (s *sdkStore) use(name string, create bool, fn func(*zenith.DB) error) error {
+// use runs fn on the collection, as it is already open with these settings, or
+// else opening it. fn must not take collectionsMu: it runs under the
+// collection's lock, which is taken after that one.
+func (s *sdkStore) use(name string, create bool, fn func(*openCollection) error) error {
 	a := s.args
 	a.Collection = name
-	path, _, err := a.settings()
-	if err != nil {
+	if _, _, err := a.settings(); err != nil {
 		return collections.ErrInvalidID
 	}
-	collectionsMu.Lock()
-	c := openCollections[path]
-	collectionsMu.Unlock()
-	if c != nil {
-		c.life.RLock()
-		if !c.dead && c.db != nil {
-			defer c.life.RUnlock()
-			return fn(c.db)
-		}
-		c.life.RUnlock()
-	}
-	c, _, _, err = a.acquire(create)
+	c, _, _, err := a.acquire(create)
 	if errors.Is(err, errNotFound) {
 		return collections.ErrNotFound
 	}
@@ -135,31 +126,20 @@ func (s *sdkStore) use(name string, create bool, fn func(*zenith.DB) error) erro
 		return err
 	}
 	defer c.life.RUnlock()
-	return fn(c.db)
+	return fn(c)
 }
 
 func (s *sdkStore) Create(name string) (bool, error) {
 	there := slices.Contains(s.Names(), name)
-	err := s.use(name, true, func(*zenith.DB) error { return nil })
+	err := s.use(name, true, func(*openCollection) error { return nil })
 	return err == nil && !there, err
 }
 
 func (s *sdkStore) AddDir(ctx context.Context, name, dir string) (rep zenith.DirReport, err error) {
-	err = s.use(name, true, func(db *zenith.DB) error {
-		a := s.args
-		a.Collection = name
-		path, _, err := a.settings()
-		if err != nil {
-			return err
-		}
-		collectionsMu.Lock()
-		c := openCollections[path]
-		collectionsMu.Unlock()
-		if c != nil {
-			c.write.Lock()
-			defer c.write.Unlock()
-		}
-		rep, err = db.AddDir(ctx, dir)
+	err = s.use(name, true, func(c *openCollection) error {
+		c.write.Lock()
+		defer c.write.Unlock()
+		rep, err = c.db.AddDir(ctx, dir)
 		return err
 	})
 	return rep, err

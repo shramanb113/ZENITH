@@ -122,6 +122,7 @@ func callExtra(ctx context.Context, method, argsJSON, optsJSON string) (any, err
 		if err := decode(optsJSON, &so); err != nil {
 			return nil, err
 		}
+		so.usePageSize(a.Handle)
 		opts, err := so.options()
 		if err != nil {
 			return nil, err
@@ -231,15 +232,27 @@ func listModels(optsJSON string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	installed := func(id string) bool {
-		_, err := os.Stat(filepath.Join(dir, id, "model.onnx"))
-		return err == nil
+	installed := func(id string, more ...string) bool {
+		for _, name := range append(more, "model.onnx") {
+			if _, err := os.Stat(filepath.Join(dir, id, name)); err != nil {
+				return false
+			}
+		}
+		return true
 	}
 	out := []map[string]any{}
 	for _, m := range localembedder.Models() {
 		bundled := localembedder.Bundled() && strings.EqualFold(m.ID, localembedder.BundledID())
+		// What the model cannot be loaded, or read right, without.
+		var more []string
+		if m.VocabURL != "" {
+			more = append(more, "vocab.txt")
+		}
+		if m.DenseURL != "" {
+			more = append(more, "dense.safetensors")
+		}
 		out = append(out, map[string]any{"id": m.ID, "kind": "embedding", "dims": m.Dims, "size_mb": m.SizeMB,
-			"description": m.Description, "languages": m.Languages, "bundled": bundled, "installed": bundled || installed(m.ID)})
+			"description": m.Description, "languages": m.Languages, "bundled": bundled, "installed": bundled || installed(m.ID, more...)})
 	}
 	for _, m := range localembedder.RerankerModels() {
 		out = append(out, map[string]any{"id": m.ID, "kind": "reranker", "size_mb": m.SizeMB,

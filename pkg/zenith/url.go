@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/shramanb113/ZENITH/internal/ingest/remote"
 )
@@ -40,15 +43,45 @@ func (db *DB) AddURL(ctx context.Context, address string, opts ...FileOption) (D
 	for _, fn := range opts {
 		fn(&o)
 	}
-	dir, err := remote.Fetch(ctx, address, remote.Options{Root: o.cacheDir, Ref: o.ref})
+	// The copy is held until it is indexed: another caller, here or in another
+	// process, may want a different branch in the same folder.
+	dir, release, err := remote.FetchHeld(ctx, address, remote.Options{Root: o.cacheDir, Ref: o.ref})
 	if errors.Is(err, remote.ErrAddress) {
 		return DirReport{}, fmt.Errorf("zenith: %w: %w", ErrInvalidOption, err)
 	}
 	if err != nil {
 		return DirReport{}, prefixed(err)
 	}
+	defer release()
 	opts = append(slices.Clone(opts), func(f *fileOptions) { f.ref, f.cacheDir = "", "" })
 	rep, err := db.AddDir(ctx, dir, opts...)
 	rep.Dir = dir
 	return rep, err
+}
+
+func init() { remote.SharedLock = lockCopy }
+
+// lockCopy takes the folder of a copy for one caller at a time, across
+// processes, with the lock an index file is held by. It waits until ctx ends.
+func lockCopy(ctx context.Context, dir string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return nil, err
+	}
+	for wait := 10 * time.Millisecond; ; wait = min(2*wait, 250*time.Millisecond) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		l, err := acquireLock(dir + ".zenith-copy")
+		if err == nil {
+			return l.release, nil
+		}
+		if !errors.Is(err, ErrLocked) {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
 }

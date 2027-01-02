@@ -84,11 +84,15 @@ Supported formats:
 		if isURL {
 			fctx, fstop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			fmt.Println("  fetching…")
-			dir, err = remote.Fetch(fctx, dir, remote.Options{Root: zenithDataPath("sources"), Ref: indexFlags.ref})
+			// The copy is held until it is indexed, so that another run cannot
+			// check out another branch under this one.
+			held, release, err := remote.FetchHeld(fctx, dir, remote.Options{Root: zenithDataPath("sources"), Ref: indexFlags.ref})
 			fstop()
 			if err != nil {
 				return fmt.Errorf("index: %w", err)
 			}
+			defer release()
+			dir = held
 			fmt.Printf("  files are in %s\n", dir)
 		}
 

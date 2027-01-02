@@ -60,3 +60,15 @@ test('status and the dashboard of the collections', async () => {
   await zenith.close();
   zenith.configure();
 });
+
+test('a dashboard asked for while close() runs outlives it', async () => {
+  zenith.configure({ dir: tmp(), embedder: 'keyword' });
+  await zenith.index({ collection: 'notes', documents: [{ id: 'a', text: 'raft elects a leader' }] });
+  const closed = zenith.close();
+  const ui = await zenith.ui();
+  await closed;
+  assert.strictEqual((await fetch(ui.url, { redirect: 'manual' })).status, 303);
+  ui.close();
+  await zenith.close();
+  zenith.configure();
+});

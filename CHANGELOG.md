@@ -14,7 +14,8 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
   (`--ref` picks a branch or tag), `s3://`, `gs://` or Azure blob storage. In Go it is `db.AddURL`; the Python and
   Node packages take the address as `path`. Your own git, aws, gsutil or azcopy copies it with your login; ZENITH
   never reads or stores a key. The MCP server fetches addresses only when started with
-  `--allow-remote`.
+  `--allow-remote` (`zenith-mcp install --allow-remote` writes it into the client's settings).
+- Fix: two downloads of the same model at once could spoil each other's file.
 - Faster: `Retrieve` runs the model less, keyword and vector search do less work, and folders are embedded several
   files at once with the built-in model. The MCP server, `zenith serve` and the Python and Node packages now use the
   same on-disk vector cache as the CLI.

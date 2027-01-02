@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -231,7 +232,7 @@ func handleSearchCollection(mgr *collections.Manager) toolHandler {
 			limit = 10
 		}
 		offset := max(req.Offset, 0)
-		opts := []zenith.SearchOption{zenith.Limit(offset + limit)}
+		opts := []zenith.SearchOption{zenith.Limit(addCapped(offset, limit))}
 		if req.Sort != "" {
 			opts = append(opts, zenith.SortBy(req.Sort, req.Desc))
 		}
@@ -258,7 +259,12 @@ func handleSearchCollection(mgr *collections.Manager) toolHandler {
 		}
 		note := keywordNote(ctx, mgr, req.Collection)
 		results = results[min(offset, len(results)):]
-		if len(results) == 0 {
+		// Facets count every match, so they are shown for a page past the end too.
+		counted := false
+		for _, field := range req.Facets {
+			counted = counted || len(facets[field]) > 0
+		}
+		if len(results) == 0 && !counted {
 			return "No matches." + note, false
 		}
 		var b strings.Builder
@@ -279,6 +285,14 @@ func handleSearchCollection(mgr *collections.Manager) toolHandler {
 		}
 		return b.String() + note, false
 	}
+}
+
+// addCapped is offset+limit for two non-negative numbers, without wrapping.
+func addCapped(offset, limit int) int {
+	if sum := offset + limit; sum >= 0 {
+		return sum
+	}
+	return math.MaxInt
 }
 
 // keywordNote tells the model reading a result that it was not searched by

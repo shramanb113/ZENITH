@@ -195,13 +195,16 @@ func WithFuzzyDistance(n int) Option {
 	}
 }
 
+// maxLimit keeps arithmetic on a limit from wrapping.
+const maxLimit = math.MaxInt32 / 4
+
 // WithLimit sets the default maximum results returned by Search. Default: 10.
 func WithLimit(n int) Option {
 	return func(o *options) error {
 		if n <= 0 {
 			return ErrInvalidOption
 		}
-		o.limit = n
+		o.limit = min(n, maxLimit)
 		return nil
 	}
 }
@@ -210,7 +213,7 @@ func WithLimit(n int) Option {
 func Limit(n int) SearchOption {
 	return func(o *searchOptions) {
 		if n > 0 {
-			o.limit = n
+			o.limit = min(n, maxLimit)
 		}
 	}
 }

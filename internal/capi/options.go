@@ -31,8 +31,8 @@ type tuningOpts struct {
 		Disabled  bool `json:"disabled"`
 	} `json:"chunking"`
 	QueryCache *struct {
-		Size              int     `json:"size"`
-		TTL               float64 `json:"ttl"` // seconds
+		Size              *int    `json:"size"` // 0 turns the cache off
+		TTL               float64 `json:"ttl"`  // seconds
 		RedisAddr         string  `json:"redis_addr"`
 		Namespace         string  `json:"namespace"`
 		SemanticThreshold float64 `json:"semantic_threshold"`
@@ -64,7 +64,7 @@ func (o tuningOpts) options() []zenith.Option {
 		opts = append(opts, zenith.WithChunking(zenith.ChunkOptions{MaxTokens: c.MaxTokens, Window: c.Window, Disabled: c.Disabled}))
 	}
 	if q := o.QueryCache; q != nil {
-		add(q.Size != 0, func() zenith.Option { return zenith.WithQueryCacheSize(q.Size) })
+		add(q.Size != nil, func() zenith.Option { return zenith.WithQueryCacheSize(*q.Size) })
 		add(q.TTL != 0, func() zenith.Option { return zenith.WithQueryCacheTTL(seconds(q.TTL)) })
 		add(q.RedisAddr != "", func() zenith.Option { return zenith.WithQueryCacheRedisAddr(q.RedisAddr) })
 		add(q.Namespace != "", func() zenith.Option { return zenith.WithQueryCacheNamespace(q.Namespace) })
@@ -80,7 +80,7 @@ func (s searchOpts) page(res []zenith.Result) []zenith.Result {
 	}
 	res = res[min(s.Offset, len(res)):]
 	limit := s.Limit
-	if limit == 0 {
+	if limit <= 0 {
 		limit = 10
 	}
 	return res[:min(limit, len(res))]

@@ -452,6 +452,8 @@ async function status(o) {
 
 // Each running dashboard keeps the process alive until it is closed.
 const dashboards = new Set();
+// The close() under way, if any: ui() waits for it, so that a dashboard is never started into a shutdown.
+let closing = null;
 
 /**
  * Start the dashboard over the collections (as configure() set them) and return {url, close()}.
@@ -460,6 +462,7 @@ const dashboards = new Set();
  */
 async function ui(o = {}) {
   const { port } = options('ui', o, ['port']);
+  while (closing) await closing.catch(() => {});
   const { handle, url } = native.call('ui_start', { options: { ...config, ...(port !== undefined && { port }) } });
   const dashboard = { alive: setInterval(() => {}, 1 << 30) };
   dashboards.add(dashboard);
@@ -471,7 +474,13 @@ async function ui(o = {}) {
 /** Close every collection opened by the functions above, and every dashboard. */
 async function close() {
   for (const d of dashboards) d.end();
-  return native.callAsync('collection_close', {});
+  const done = native.callAsync('collection_close', {});
+  closing = done;
+  try {
+    return await done;
+  } finally {
+    if (closing === done) closing = null;
+  }
 }
 
 /** Merge the segments of an index that is not open: {before, after}. */

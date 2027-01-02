@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -20,9 +21,11 @@ import (
 )
 
 var (
-	mu     sync.RWMutex
-	dbs    = map[int64]*zenith.DB{}
-	nextID int64
+	mu  sync.RWMutex
+	dbs = map[int64]*zenith.DB{}
+	// pageSizes are the "limit" each handle was opened with; 0 is the default.
+	pageSizes = map[int64]int{}
+	nextID    int64
 )
 
 func lookup(h int64) (*zenith.DB, error) {
@@ -86,6 +89,7 @@ func Open(path, optsJSON string) (int64, error) {
 	defer mu.Unlock()
 	nextID++
 	dbs[nextID] = db
+	pageSizes[nextID] = o.Limit
 	return nextID, nil
 }
 
@@ -95,6 +99,7 @@ func Close(h int64) error {
 	mu.Lock()
 	db, ok := dbs[h]
 	delete(dbs, h)
+	delete(pageSizes, h)
 	mu.Unlock()
 	if !ok {
 		return fmt.Errorf("zenith: %w %d", errClosed, h)
@@ -234,7 +239,11 @@ func (s searchOpts) options() ([]zenith.SearchOption, error) {
 		if limit <= 0 {
 			limit = 10
 		}
-		opts = append(opts, zenith.Limit(s.Offset+limit))
+		sum := s.Offset + limit
+		if sum < 0 { // wrapped
+			sum = math.MaxInt
+		}
+		opts = append(opts, zenith.Limit(sum))
 	case s.Limit > 0:
 		opts = append(opts, zenith.Limit(s.Limit))
 	}
@@ -281,6 +290,16 @@ func (s searchOpts) options() ([]zenith.SearchOption, error) {
 	return opts, nil
 }
 
+// usePageSize gives a page further down the size the database was opened with.
+func (s *searchOpts) usePageSize(h int64) {
+	if s.Offset <= 0 || s.Limit > 0 {
+		return
+	}
+	mu.RLock()
+	defer mu.RUnlock()
+	s.Limit = pageSizes[h]
+}
+
 // Search returns a JSON array of {"id","score","text","attrs"}, best first.
 func Search(h int64, query, optsJSON string) (string, error) {
 	db, err := lookup(h)
@@ -291,6 +310,7 @@ func Search(h int64, query, optsJSON string) (string, error) {
 	if err := decode(optsJSON, &so); err != nil {
 		return "", err
 	}
+	so.usePageSize(h)
 	opts, err := so.options()
 	if err != nil {
 		return "", err

@@ -355,8 +355,8 @@ func (a *collectionArgs) index(ctx context.Context, db *zenith.DB) (any, error) 
 
 	if zenith.IsURL(a.Path) {
 		opts := []zenith.FileOption{zenith.FileAttrs(a.Metadata), zenith.FileRef(a.Ref)}
-		if a.Dir != "" {
-			opts = append(opts, zenith.FileCacheDir(filepath.Join(a.Dir, "sources")))
+		if cache := a.sourcesDir(); cache != "" {
+			opts = append(opts, zenith.FileCacheDir(cache))
 		}
 		rep, err := db.AddURL(ctx, a.Path, opts...)
 		if err != nil {
@@ -392,6 +392,27 @@ func (a *collectionArgs) index(ctx context.Context, db *zenith.DB) (any, error) 
 		out["added"] = 1
 	}
 	return out, nil
+}
+
+// sourcesDir is where copies of addresses go for a folder of collections of the
+// caller's own; "" leaves ~/.zenith/sources, also when Dir names the default.
+func (a *collectionArgs) sourcesDir() string {
+	if a.Dir == "" {
+		return ""
+	}
+	dir, err := filepath.Abs(a.Dir)
+	if err != nil {
+		dir = a.Dir
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		def := filepath.Join(home, ".zenith", "sdk")
+		given, e1 := os.Stat(dir)
+		standard, e2 := os.Stat(def)
+		if dir == def || (e1 == nil && e2 == nil && os.SameFile(given, standard)) {
+			return ""
+		}
+	}
+	return filepath.Join(dir, "sources")
 }
 
 // dirCounts puts a folder's report into an index reply.
