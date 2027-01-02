@@ -48,6 +48,7 @@ func buildLexEngine(tb testing.TB, docs, vocab int) (*Engine, []string) {
 	zipf := rand.NewZipf(r, 1.2, 1, uint64(vocab-1))
 	cfg := config.DefaultConfig()
 	cfg.WordVectors = false
+	cfg.QueryCacheSize = 0 // the benchmarks repeat 200 queries; time searches, not cache hits
 	eng := NewEngine(cfg, noVecEmbedder{}, ranking.NewWeightedRRFRanker(cfg.RRFConstant, cfg.MaxResults, 1.0, cfg.VectorWeight), analysis.NewStandardAnalyzer())
 	batch := make([]BatchDoc, docs)
 	for i := range batch {
@@ -76,6 +77,7 @@ func BenchmarkLexicalSearch(b *testing.B) {
 		queries[i] = q
 	}
 	ctx := context.Background()
+	eng.ensureFST() // built lazily: keep the one-off build out of the timing
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		if _, err := eng.Search(ctx, queries[i%len(queries)]); err != nil {

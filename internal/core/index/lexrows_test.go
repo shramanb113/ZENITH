@@ -265,6 +265,7 @@ func BenchmarkLexicalScale(b *testing.B) {
 				}
 				ctx := context.Background()
 				b.ReportAllocs()
+				eng.ensureFST() // built lazily: keep the one-off build out of the timing
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
 					if _, err := eng.Search(ctx, queries[i%len(queries)]); err != nil {
