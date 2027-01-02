@@ -18,6 +18,7 @@ import (
 	"github.com/shramanb113/ZENITH/internal/ingest/crawler"
 	"github.com/shramanb113/ZENITH/internal/ingest/files"
 	"github.com/shramanb113/ZENITH/internal/ingest/reconcile"
+	"github.com/shramanb113/ZENITH/internal/ingest/sharedfile"
 )
 
 // DirReport says what AddDir did, counting files.
@@ -405,7 +406,7 @@ const heavyFiles = 4
 
 // stampOf identifies a file's content together with the attributes it is added with.
 func stampOf(path string, attrs []byte) (string, error) {
-	f, err := os.Open(path)
+	f, err := sharedfile.Open(path)
 	if err != nil {
 		return "", err
 	}

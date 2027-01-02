@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/shramanb113/ZENITH/internal/ingest/sharedfile"
 	"io"
 	"os"
 	"path/filepath"
@@ -120,7 +121,7 @@ func (fi *Index) Len() int {
 }
 
 func hashFile(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := sharedfile.Open(path)
 	if err != nil {
 		return "", err
 	}

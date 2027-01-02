@@ -19,14 +19,19 @@ type Page struct {
 	V Value
 }
 
+// maxTreeDepth bounds walks up and down the page tree, which a crafted file
+// can make circular.
+const maxTreeDepth = 1000
+
 // Page returns the page for the given page number.
 // Page numbers are indexed starting at 1, not 0.
 // If the page is not found, Page returns a Page with p.V.IsNull().
 func (r *Reader) Page(num int) Page {
 	num-- // now 0-indexed
 	page := r.Trailer().Key("Root").Key("Pages")
+	depth := 0
 Search:
-	for page.Key("Type").Name() == "Pages" {
+	for ; depth < maxTreeDepth && page.Key("Type").Name() == "Pages"; depth++ {
 		count := int(page.Key("Count").Int64())
 		if count < num {
 			return Page{}
@@ -57,7 +62,10 @@ Search:
 
 // NumPage returns the number of pages in the PDF file.
 func (r *Reader) NumPage() int {
-	return int(r.Trailer().Key("Root").Key("Pages").Key("Count").Int64())
+	n := r.Trailer().Key("Root").Key("Pages").Key("Count").Int64()
+	// Every page is an object of its own, so a larger Count is a lie that
+	// would have callers asking for pages forever.
+	return int(min(n, int64(len(r.xref))))
 }
 
 // GetPlainText returns all the text in the PDF file
@@ -115,7 +123,7 @@ func (r *Reader) GetStyledTexts() (sentences []Text, err error) {
 }
 
 func (p Page) findInherited(key string) Value {
-	for v := p.V; !v.IsNull(); v = v.Key("Parent") {
+	for v, depth := p.V, 0; !v.IsNull() && depth < maxTreeDepth; v, depth = v.Key("Parent"), depth+1 {
 		if r := v.Key(key); !r.IsNull() {
 			return r
 		}
@@ -409,6 +417,7 @@ func readCmap(toUnicode Value) *cmap {
 				ok = false
 				return
 			}
+			n = min(n, stk.Len()) // the count is the file's word; the operands are real
 			for i := 0; i < n; i++ {
 				hi, lo := stk.Pop().RawString(), stk.Pop().RawString()
 				if len(lo) == 0 || len(lo) != len(hi) {
@@ -427,6 +436,7 @@ func readCmap(toUnicode Value) *cmap {
 			if n < 0 {
 				panic("missing beginbfchar")
 			}
+			n = min(n, stk.Len()) // the count is the file's word; the operands are real
 			for i := 0; i < n; i++ {
 				repl, orig := stk.Pop().RawString(), stk.Pop().RawString()
 				m.bfchar = append(m.bfchar, bfchar{orig, repl})
@@ -437,6 +447,7 @@ func readCmap(toUnicode Value) *cmap {
 			if n < 0 {
 				panic("missing beginbfrange")
 			}
+			n = min(n, stk.Len()) // the count is the file's word; the operands are real
 			for i := 0; i < n; i++ {
 				dst, srcHi, srcLo := stk.Pop(), stk.Pop().RawString(), stk.Pop().RawString()
 				m.bfrange = append(m.bfrange, bfrange{srcLo, srcHi, dst})
@@ -583,10 +594,15 @@ func (p Page) GetPlainText(fonts map[string]*Font) (result string, err error) {
 			if len(args) != 3 {
 				panic("bad \" operator")
 			}
+			args = args[2:]
 			fallthrough
 		case "'": // move to next line and show text
 			if len(args) != 1 {
 				panic("bad ' operator")
+			}
+			// Keep the words apart, without a second break after BT or T*.
+			if b := textBuilder.Bytes(); len(b) > 0 && b[len(b)-1] != '\n' {
+				showText("\n")
 			}
 			fallthrough
 		case "Tj": // show text
@@ -617,9 +633,8 @@ type Column struct {
 type Columns []*Column
 
 // GetTextByColumn returns the page's all text grouped by column
-func (p Page) GetTextByColumn() (Columns, error) {
-	result := Columns{}
-	var err error
+func (p Page) GetTextByColumn() (result Columns, err error) {
+	result = Columns{}
 
 	defer func() {
 		if r := recover(); r != nil {
@@ -687,9 +702,8 @@ type Row struct {
 type Rows []*Row
 
 // GetTextByRow returns the page's all text grouped by rows
-func (p Page) GetTextByRow() (Rows, error) {
-	result := Rows{}
-	var err error
+func (p Page) GetTextByRow() (result Rows, err error) {
+	result = Rows{}
 
 	defer func() {
 		if r := recover(); r != nil {
@@ -796,6 +810,7 @@ func (p Page) walkTextBlocks(walker func(enc TextEncoding, x, y float64, s strin
 			if len(args) != 3 {
 				panic("bad \" operator")
 			}
+			args = args[2:]
 			fallthrough
 		case "'": // move to next line and show text
 			if len(args) != 1 {
@@ -1090,14 +1105,20 @@ type Outline struct {
 // The Outline returned is the root of the outline tree and typically has no Title itself.
 // That is, the children of the returned root are the top-level entries in the outline.
 func (r *Reader) Outline() Outline {
-	return buildOutline(r.Trailer().Key("Root").Key("Outlines"))
+	// Each item is an object of its own; the budget stops a circular outline.
+	budget := len(r.xref)
+	return buildOutline(r.Trailer().Key("Root").Key("Outlines"), &budget)
 }
 
-func buildOutline(entry Value) Outline {
+func buildOutline(entry Value, budget *int) Outline {
 	var x Outline
 	x.Title = entry.Key("Title").Text()
 	for child := entry.Key("First"); child.Kind() == Dict; child = child.Key("Next") {
-		x.Child = append(x.Child, buildOutline(child))
+		if *budget <= 0 {
+			break
+		}
+		*budget--
+		x.Child = append(x.Child, buildOutline(child, budget))
 	}
 	return x
 }

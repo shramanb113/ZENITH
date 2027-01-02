@@ -10,10 +10,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	lpdf "github.com/shramanb113/ZENITH/internal/thirdparty/pdf"
-	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
 	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/ingest/chunk"
+	"github.com/shramanb113/ZENITH/internal/ingest/sharedfile"
+	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
+	lpdf "github.com/shramanb113/ZENITH/internal/thirdparty/pdf"
 )
 
 // defaultChunkTokens is the passage size used when no splitter is given.
@@ -171,11 +172,15 @@ func ExtractChunks(filePath string, split func(page string) []chunk.Chunk) ([]Ch
 			return chunk.Split(page, chunk.Options{MaxTokens: defaultChunkTokens, NoContext: true})
 		}
 	}
-	f, r, err := lpdf.Open(filePath)
+	f, size, err := sharedfile.OpenSized(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("pdf: open %s: %w", filePath, err)
 	}
 	defer f.Close()
+	r, err := lpdf.NewReader(f, size)
+	if err != nil {
+		return nil, fmt.Errorf("pdf: open %s: %w", filePath, err)
+	}
 
 	var chunks []Chunk
 	for pageNum := 1; pageNum <= r.NumPage(); pageNum++ {
@@ -353,7 +358,8 @@ func contentWords(c lpdf.Content) []contentWord {
 // root and inherited by every leaf page rather than repeated per page.
 // Returns 0 if no usable MediaBox is found.
 func mediaBoxHeight(v lpdf.Value) float64 {
-	for ; !v.IsNull(); v = v.Key("Parent") {
+	// The depth limit stops a Parent chain that loops.
+	for depth := 0; !v.IsNull() && depth < 1000; v, depth = v.Key("Parent"), depth+1 {
 		mb := v.Key("MediaBox")
 		if mb.IsNull() || mb.Len() != 4 {
 			continue

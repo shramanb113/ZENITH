@@ -9,8 +9,8 @@ import (
 	"io"
 	"os"
 
-	lpdf "github.com/shramanb113/ZENITH/internal/thirdparty/pdf"
 	imageindexer "github.com/shramanb113/ZENITH/internal/ingest/image"
+	lpdf "github.com/shramanb113/ZENITH/internal/thirdparty/pdf"
 )
 
 // minImageArea is the minimum width*height (in pixels) an embedded image

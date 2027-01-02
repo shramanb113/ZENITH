@@ -2,6 +2,8 @@
 
 > ZENITH is an AI-native search library you drop into your code, for agents and apps. It searches code and documents, and a coding agent can use it while you write code. It runs inside your app or coding agent, keeps the index in local files, and combines keyword, typo-tolerant, sound-alike and meaning search, returning passages with their source (file and line or page) and a relevance score from 0 to 1. No search server, and no API key with the built-in model.
 
+An agent gets the few passages that answer its question, each with its source, instead of opening whole files, so it spends fewer tokens.
+
 ## Install
 - Node / TypeScript: `npm install zenith-search`
 - Python: `pip install zenith-search` (imported as `zenith`)

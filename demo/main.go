@@ -3,8 +3,12 @@
 //
 // Query: "heart attack symptoms"
 // Corpus: 9 documents written in clinical terminology — none contain the words
-// "heart", "attack", or "symptoms". BM25 returns zero results; ZENITH hybrid
-// surfaces the cardiac documents because it understands what you meant.
+// "heart", "attack", or "symptoms". Keyword search can only go by spelling: at
+// most it finds a word that begins like one of them ("heart", "heaviness"),
+// and rates that hit's relevance 0. ZENITH hybrid surfaces the cardiac
+// documents because it understands what you meant.
+//
+// Needs the built-in model (a CGO_ENABLED=1 build).
 //
 // Usage:
 //
@@ -110,8 +114,12 @@ func main() {
 	} else {
 		fmt.Printf("  %d result(s):\n", len(bm25Results))
 		for i, r := range bm25Results {
-			fmt.Printf("  #%d  %-22s  [score: %.3f]  %s\n",
-				i+1, r.ID, r.Score, truncate(corpus[r.ID], 55))
+			// Score only orders the list; Relevance says how well it matches.
+			fmt.Printf("  #%d  %-22s  [relevance: %.2f]  %s\n",
+				i+1, r.ID, r.Relevance, truncate(corpus[r.ID], 55))
+			for _, pair := range sharedBeginnings(corpus[r.ID], queryWords) {
+				fmt.Printf("       %s↳ %s%s\n", dim, pair, reset)
+			}
 		}
 	}
 
@@ -120,7 +128,8 @@ func main() {
 	fmt.Printf("%s  ── ZENITH hybrid  (BM25 + semantic vectors) ────────────────────%s\n", gray, reset)
 	fmt.Println()
 
-	hybridDB, err := zenith.Open(":memory:")
+	// Without a model there is no meaning to show, so fail instead of pretending.
+	hybridDB, err := zenith.Open(":memory:", zenith.WithRequireSemantic())
 	must(err)
 	defer hybridDB.Close()
 
@@ -159,6 +168,21 @@ func main() {
 		fmt.Printf("  %s✓ 0 irrelevant documents in top 5.%s\n", green, reset)
 	}
 	fmt.Printf("  %s✓ ZENITH found what you meant, not what you typed.%s\n\n", green, reset)
+}
+
+// sharedBeginnings lists the words of text that start with the same three
+// letters as a query word, which is enough for keyword search to consider them.
+func sharedBeginnings(text string, words []string) []string {
+	var out []string
+	for _, t := range strings.Fields(strings.ToLower(text)) {
+		t = strings.Trim(t, ".,:;")
+		for _, w := range words {
+			if len(t) >= 3 && t[:3] == w[:3] {
+				out = append(out, fmt.Sprintf("%q only begins like %q (%q)", t, w, w[:3]))
+			}
+		}
+	}
+	return out
 }
 
 // corpusContains returns true if any document in corpus contains any of words.

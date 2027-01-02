@@ -45,6 +45,9 @@ func Parse(filters map[string]any) (zenith.Filter, bool, error) {
 			all = append(all, equalsSpec(field, filters[field]))
 			continue
 		}
+		if len(v) == 0 {
+			return zero, false, errorf("filter on %q: empty condition; use a value, a list, or {gte, lte, not, exists}", field)
+		}
 		rng := map[string]any{"op": "range", "field": field}
 		for k, x := range v {
 			switch k {
@@ -68,8 +71,13 @@ func Parse(filters map[string]any) (zenith.Filter, bool, error) {
 				return zero, false, errorf("filter on %q: unknown operator %q; use a value, a list, or {gte, lte, not, exists}", field, k)
 			}
 		}
-		// An empty object stays a range, which the filter parser refuses.
-		if len(rng) > 2 || len(v) == 0 {
+		_, gte := v["gte"]
+		_, lte := v["lte"]
+		if (gte || lte) && rng["min"] == nil && rng["max"] == nil {
+			// A range with no bounds would match every number.
+			return zero, false, errorf("filter on %q: gte and lte are empty; give a number", field)
+		}
+		if len(rng) > 2 {
 			all = append(all, rng)
 		}
 	}

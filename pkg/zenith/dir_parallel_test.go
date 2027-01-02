@@ -9,13 +9,19 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
+// slowAPI holds every reply until a second after the first request, so that the
+// files of a test have queued behind the requests in flight however busy the
+// machine is. Without that, quick replies send the next files out one by one.
 func slowAPI(t *testing.T, requests *atomic.Int64) string {
 	t.Helper()
+	queued := make(chan struct{})
+	hold := sync.OnceFunc(func() { time.AfterFunc(time.Second, func() { close(queued) }) })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Input []string `json:"input"`
@@ -24,7 +30,8 @@ func slowAPI(t *testing.T, requests *atomic.Int64) string {
 			t.Error(err)
 		}
 		requests.Add(1)
-		time.Sleep(50 * time.Millisecond)
+		hold()
+		<-queued
 		type item struct {
 			Index     int       `json:"index"`
 			Embedding []float32 `json:"embedding"`

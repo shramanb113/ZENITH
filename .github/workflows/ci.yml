@@ -83,11 +83,23 @@ jobs:
       - name: Test (race)
         if: matrix.cgo == '1'
         shell: bash
+        env:
+          # One leg measures coverage, for the report and badge.
+          COVER: ${{ matrix.os == 'ubuntu-latest' && '-coverprofile=coverage.txt -covermode=atomic' || '' }}
         run: |
           status=0
-          go test -race ./... 2>&1 | tee test.log || status=${PIPESTATUS[0]}
+          go test -race $COVER ./... 2>&1 | tee test.log || status=${PIPESTATUS[0]}
           grep -E '^(--- FAIL|FAIL|panic:|WARNING: DATA RACE)|_test\.go:[0-9]+:' test.log | head -40 | while IFS= read -r l; do echo "::error::${l}"; done || true
           exit $status
+
+      # Skipped where the token is not available (forks), and never fails CI.
+      - name: Upload coverage
+        if: matrix.os == 'ubuntu-latest' && matrix.cgo == '1'
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.txt
+          fail_ci_if_error: false
 
       - name: Test
         if: matrix.cgo == '0'
