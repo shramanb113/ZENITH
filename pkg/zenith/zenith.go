@@ -1,5 +1,10 @@
-// Package zenith is a hybrid search index that runs inside your Go program,
-// with no search server to operate.
+// Package zenith is an AI-native search library you drop into your code, for
+// agents and apps. It searches code and documents by words, typos, sound and
+// meaning, runs inside your Go program and keeps its index in local files, with
+// no search server to operate.
+//
+// [DB.AddDir] indexes a folder, [DB.Search] ranks documents and [DB.Retrieve]
+// returns numbered passages within a token budget, each with its source.
 //
 // Keyword, typo-tolerant and phonetic search work in any build. Search by
 // meaning also needs an embedding model. The usual way is your own, with an API
@@ -22,6 +27,12 @@
 //	defer db.Close()
 //	db.Add(ctx, "doc1", "full text content here")
 //	results, _ := db.Search(ctx, "content")
+//
+//	db.AddDir(ctx, "./project")
+//	prompt, _ := db.Retrieve(ctx, "how are refunds handled", zenith.RetrieveOptions{})
+//	fmt.Println(prompt.Text) // passages numbered [1], [2]...
+//
+// Use grep instead when you know the exact string you want.
 //
 // All methods are safe for concurrent use by multiple goroutines.
 package zenith

@@ -34,17 +34,18 @@
   <a href="#index"><b>03</b>Adding things</a>
   <a href="#search"><b>04</b>Searching</a>
   <a href="#no"><b>05</b>Saying no</a>
-  <a href="#models"><b>06</b>Models</a>
-  <a href="#ollama"><b>07</b>Ollama</a>
-  <a href="#apikey"><b>08</b>Your API key</a>
-  <a href="#mcp"><b>09</b>Coding agents</a>
-  <a href="#vercel"><b>10</b>Vercel and Mastra</a>
-  <a href="#langchain"><b>11</b>LangChain</a>
-  <a href="#http"><b>12</b>HTTP and Chroma</a>
-  <a href="#go"><b>13</b>Go library</a>
-  <a href="#cli"><b>14</b>Command line</a>
-  <a href="#trouble"><b>15</b>Troubleshooting</a>
-  <a href="#limits"><b>16</b>Know the limits</a>
+  <a href="#examples"><b>06</b>Examples</a>
+  <a href="#models"><b>07</b>Models</a>
+  <a href="#ollama"><b>08</b>Ollama</a>
+  <a href="#apikey"><b>09</b>Your API key</a>
+  <a href="#mcp"><b>10</b>Coding agents</a>
+  <a href="#vercel"><b>11</b>Vercel and Mastra</a>
+  <a href="#langchain"><b>12</b>LangChain</a>
+  <a href="#http"><b>13</b>HTTP and Chroma</a>
+  <a href="#go"><b>14</b>Go library</a>
+  <a href="#cli"><b>15</b>Command line</a>
+  <a href="#trouble"><b>16</b>Troubleshooting</a>
+  <a href="#limits"><b>17</b>Know the limits</a>
 </nav></details>
 
 <article>
@@ -55,10 +56,10 @@
 <div class="tbl"><table><tr><th>You are building</th><th>Use</th><th>Section</th></tr>
 <tr><td>A Node or TypeScript app</td><td><code>zenith-search</code></td><td><a href="#first">02</a></td></tr>
 <tr><td>A Python app</td><td><code>zenith-search</code></td><td><a href="#first">02</a></td></tr>
-<tr><td>Search for a coding agent</td><td><code>@zenith-search/mcp</code></td><td><a href="#mcp">09</a></td></tr>
-<tr><td>An agent with a framework</td><td>The adapter for it</td><td><a href="#vercel">10</a>, <a href="#langchain">11</a></td></tr>
-<tr><td>An app that already uses Chroma</td><td><code>zenith serve --http</code></td><td><a href="#http">12</a></td></tr>
-<tr><td>A Go program</td><td><code>pkg/zenith</code></td><td><a href="#go">13</a></td></tr></table></div></section>
+<tr><td>Search for a coding agent</td><td><code>@zenith-search/mcp</code></td><td><a href="#mcp">10</a></td></tr>
+<tr><td>An agent with a framework</td><td>The adapter for it</td><td><a href="#vercel">11</a>, <a href="#langchain">12</a></td></tr>
+<tr><td>An app that already uses Chroma</td><td><code>zenith serve --http</code></td><td><a href="#http">13</a></td></tr>
+<tr><td>A Go program</td><td><code>pkg/zenith</code></td><td><a href="#go">14</a></td></tr></table></div></section>
 
 <section id="install"><h2><b>01</b>Install</h2>
 <div class="code"><div class="bar"><span>Node 18 or newer</span><button class="copy">copy</button></div><pre>npm install zenith-search</pre></div>
@@ -140,7 +141,205 @@ zenith.close()</pre></div>
 <span class="k">if</span> (!sources.some((s) => s.relevance >= 0.5)) <span class="k">return</span> <span class="s">"I could not find that in the documents."</span>;</pre></div>
 <div class="note warn"><b>A result does not prove the answer is in it.</b> Pick your cut-off on your own documents. <code>relevance</code> is only trustworthy for English with the built-in model.</div></section>
 
-<section id="models"><h2><b>06</b>Models</h2>
+<section id="examples"><h2><b>06</b>Examples</h2>
+<p>Whole programs you can copy. Install <code>zenith-search</code> first (<a href="#install">Install</a>).</p>
+<h3>Index a folder and cite file and lines</h3>
+<div class="code"><div class="bar"><button role="tab" aria-selected="true">Node</button><button role="tab" aria-selected="false">Python</button><button class="copy">copy</button></div>
+<pre>// Index a folder, get cited passages, then read more around the best one.
+//   node 2-folder.mjs ./my-project "where is authentication checked?"
+import { index, search, read, close } from 'zenith-search';
+
+const [folder = '.', query = 'where is authentication checked?'] = process.argv.slice(2);
+console.log(await index({ collection: 'project', path: folder })); // { added, updated, unchanged, ... }
+
+const evidence = await search({ collection: 'project', query, topK: 5, contextBudget: 4000 });
+for (const s of evidence.sources) console.log(`[${s.n}] ${s.file}:${s.startLine}-${s.endLine}  ${s.relevance.toFixed(2)}`);
+
+const [best] = evidence.sources;
+if (best?.file) {
+  const around = await read({ collection: 'project', file: best.file, startLine: Math.max(1, best.startLine - 10), endLine: best.endLine + 10 });
+  console.log(around.text);
+}
+await close();</pre>
+<pre hidden>"""Index a folder, get cited passages, then read more around the best one.
+
+    pip install zenith-search
+    python 2-folder.py ../sample-docs "how long do I have for a refund?"
+"""
+import sys
+from pathlib import Path
+
+import zenith
+
+DEFAULT_FOLDER = Path(__file__).resolve().parent.parent / "sample-docs"
+folder = Path(sys.argv[1]) if len(sys.argv) &gt; 1 else DEFAULT_FOLDER
+query = sys.argv[2] if len(sys.argv) &gt; 2 else "how long do I have for a refund?"
+
+print(zenith.index(collection="project", path=folder))
+
+evidence = zenith.search(collection="project", query=query, top_k=5, context_budget=4000)
+for s in evidence["sources"]:
+    if s.get("page") is not None:
+        loc = f"{s['file']} (page {s['page']})"
+    elif s.get("start_line") is not None and s.get("end_line") is not None:
+        loc = f"{s['file']}:{s['start_line']}-{s['end_line']}"
+    else:
+        loc = s["file"] or s["id"]
+    print(f"[{s['n']}] {loc}  {s['relevance']:.2f}")
+
+if evidence["sources"]:
+    best = evidence["sources"][0]
+    if best.get("file"):
+        if best.get("start_line") is not None and best.get("end_line") is not None:
+            around = zenith.read(
+                collection="project",
+                file=best["file"],
+                start_line=max(1, best["start_line"] - 10),
+                end_line=best["end_line"] + 10,
+            )
+            print(around["text"])
+        elif best.get("page") is not None:
+            around = zenith.read(
+                collection="project",
+                file=best["file"],
+                page=best["page"],
+            )
+            print(around["text"])
+
+zenith.close()</pre></div>
+<h3>Filter by metadata, and remove</h3>
+<div class="code"><div class="bar"><button role="tab" aria-selected="true">Node</button><button role="tab" aria-selected="false">Python</button><button class="copy">copy</button></div>
+<pre>// Metadata filters: equals, any of, ranges, none of.
+import { index, search, remove, close } from 'zenith-search';
+
+await index({ collection: 'tickets', documents: [
+  { id: 'INC-1', text: 'Login fails with an expired token.', metadata: { service: 'auth', year: 2026 } },
+  { id: 'INC-2', text: 'Expired card tokens are charged twice.', metadata: { service: 'billing', year: 2025 } },
+  { id: 'INC-3', text: 'Token cache is not cleared on logout.', metadata: { service: 'auth', year: 2024 } },
+] });
+
+const ids = async (filters) =&gt; (await search({ collection: 'tickets', query: 'expired token', filters, minRelevance: -1 })).sources.map((s) =&gt; s.id);
+
+console.log('auth only      ', await ids({ service: 'auth' }));
+console.log('auth or billing', await ids({ service: ['auth', 'billing'] }));
+console.log('2025 and later ', await ids({ year: { gte: 2025 } }));
+console.log('not billing    ', await ids({ service: { not: 'billing' } }));
+
+await remove({ collection: 'tickets', id: 'INC-3' });
+console.log('after removal  ', await ids({ service: 'auth' }));
+await close();</pre>
+<pre hidden>"""Metadata filters: equals, any of, ranges, none of, and document removal.
+
+    pip install zenith-search
+    python 3-filters.py
+"""
+import zenith
+
+zenith.index(
+    collection="tickets",
+    documents=[
+        {
+            "id": "INC-1",
+            "text": "Login fails with an expired token.",
+            "metadata": {"service": "auth", "year": 2026},
+        },
+        {
+            "id": "INC-2",
+            "text": "Expired card tokens are charged twice.",
+            "metadata": {"service": "billing", "year": 2025},
+        },
+        {
+            "id": "INC-3",
+            "text": "Token cache is not cleared on logout.",
+            "metadata": {"service": "auth", "year": 2024},
+        },
+    ],
+)
+
+
+def ids(filters):
+    res = zenith.search(
+        collection="tickets",
+        query="expired token",
+        filters=filters,
+        min_relevance=-1,
+    )
+    return [s["id"] for s in res["sources"]]
+
+
+print("auth only      ", ids({"service": "auth"}))
+print("auth or billing", ids({"service": ["auth", "billing"]}))
+print("2025 and later ", ids({"year": {"gte": 2025}}))
+print("not billing    ", ids({"service": {"not": "billing"}}))
+
+zenith.remove(collection="tickets", id="INC-3")
+print("after removal  ", ids({"service": "auth"}))
+
+zenith.close()</pre></div>
+<h3>Answer "not found"</h3>
+<div class="code"><div class="bar"><button role="tab" aria-selected="true">Node</button><button role="tab" aria-selected="false">Python</button><button class="copy">copy</button></div>
+<pre>// Show nothing instead of the least-bad guess: every passage has a relevance from 0 to 1.
+import { index, search, close } from 'zenith-search';
+
+await index({ collection: 'db-notes', documents: [
+  { id: 'wal', text: 'A write-ahead log records each change before it is applied.' },
+  { id: 'btree', text: 'A B-tree keeps keys sorted so lookups read few pages.' },
+] });
+
+for (const query of ['what does a write-ahead log do?', 'how do I make pizza dough?']) {
+  const { sources } = await search({ collection: 'db-notes', query, minRelevance: 0.5 });
+  console.log(query, '-&gt;', sources.length ? sources[0].text : 'I could not find that in the documents.');
+}
+await close();</pre>
+<pre hidden>"""Show nothing instead of the least-bad guess using min_relevance.
+
+    pip install zenith-search
+    python 4-say-no.py
+"""
+from pathlib import Path
+
+import zenith
+
+SAMPLE_DOCS = Path(__file__).resolve().parent.parent / "sample-docs"
+
+zenith.index(collection="handbook-strict", path=SAMPLE_DOCS)
+
+for query in [
+    "how long do I have to return an order?",
+    "how do I make pizza dough?",
+]:
+    sources = zenith.search(
+        collection="handbook-strict",
+        query=query,
+        min_relevance=0.5,
+    )["sources"]
+    answer = sources[0]["text"].strip() if sources else "I could not find that in the documents."
+    print(f"{query} -&gt; {answer}")
+
+zenith.close()</pre></div>
+<h3>A search endpoint</h3>
+<div class="code"><div class="bar"><span>Node</span><button class="copy">copy</button></div>
+<pre>// A search endpoint in plain Node: GET /search?q=...
+import { createServer } from 'node:http';
+import { index, search, close } from 'zenith-search';
+
+await index({ collection: 'docs', path: process.argv[2] ?? '.' });
+
+const server = createServer(async (req, res) =&gt; {
+  const query = new URL(req.url, 'http://localhost').searchParams.get('q');
+  if (!query) return res.writeHead(400).end('add ?q=');
+  try {
+    const { sources } = await search({ collection: 'docs', query, topK: 5 });
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(sources));
+  } catch {
+    res.writeHead(500).end('search failed');
+  }
+}).listen(Number(process.env.PORT ?? 3000), '127.0.0.1', () =&gt; console.log('listening'));
+
+process.on('SIGINT', async () =&gt; { server.close(); await close(); });</pre></div>
+<p>More in the repository: <a href="https://github.com/shramanb113/ZENITH/tree/main/examples/javascript">JavaScript</a> (with Vercel AI SDK and Mastra agents), <a href="https://github.com/shramanb113/ZENITH/tree/main/examples/python">Python</a> and <a href="https://github.com/shramanb113/ZENITH/tree/main/examples/agent">an agent over a folder</a>.</p></section>
+
+<section id="models"><h2><b>07</b>Models</h2>
 <div class="tbl"><table><tr><th></th><th>Built in (gte-small)</th><th>Ollama</th><th>Embeddings API</th></tr>
 <tr><td>Setup</td><td>None</td><td>Install, pull a model</td><td>A key</td></tr>
 <tr><td>Your text goes</td><td>Nowhere</td><td>To your Ollama</td><td><b>To the provider</b></td></tr>
@@ -148,7 +347,7 @@ zenith.close()</pre></div>
 <p>A bigger model is not always better: on our code test set <code>nomic-embed-text</code> scores lower than the built-in one. Try your own questions.</p>
 <p>A collection remembers its model. To switch, index into a new collection name. A model that cannot answer is an error, never a quiet switch to another.</p></section>
 
-<section id="ollama"><h2><b>07</b>Ollama</h2>
+<section id="ollama"><h2><b>08</b>Ollama</h2>
 <div class="code"><div class="bar"><span>1 · get the model</span><button class="copy">copy</button></div><pre>ollama pull nomic-embed-text</pre></div>
 <div class="code"><div class="bar"><button role="tab" aria-selected="true">Node</button><button role="tab" aria-selected="false">Python</button><button role="tab" aria-selected="false">CLI</button><button role="tab" aria-selected="false">Go</button><button class="copy">copy</button></div>
 <pre>configure({ embedder: <span class="s">'ollama'</span> });
@@ -163,7 +362,7 @@ zenith search "how do we rotate the signing key"</pre>
 <div class="code"><div class="bar"><span>Node</span><button class="copy">copy</button></div>
 <pre><span class="k">const</span> db = zenith.open(<span class="s">'notes.zdb'</span>, { ollama: { url: <span class="s">'http://gpu-box:11434'</span>, model: <span class="s">'mxbai-embed-large'</span> } });</pre></div></section>
 
-<section id="apikey"><h2><b>08</b>Your API key</h2>
+<section id="apikey"><h2><b>09</b>Your API key</h2>
 <div class="note warn"><b>Your text leaves your machine.</b> Documents, queries, file names, the last folders of each path and headings are sent to the provider, and billed.</div>
 <p>Any API with OpenAI's <code>/v1/embeddings</code> shape works. The key is read from <code>ZENITH_EMBED_API_KEY</code> only. (In Go you pass it to the function.)</p>
 <div class="code"><div class="bar"><span>.env (keep it out of git)</span><button class="copy">copy</button></div><pre>ZENITH_EMBED_API_KEY=your-key</pre></div>
@@ -179,7 +378,7 @@ zenith.configure(api_embedder={<span class="s">"model"</span>: <span class="s">"
 zenith search --embedder api --embed-model text-embedding-3-small "query"</pre></div>
 <p>ZENITH does not load <code>.env</code> itself. A key is never sent over plain <code>http://</code> to another machine unless you opt in. Full details: <a href="https://github.com/shramanb113/ZENITH/blob/main/reference/EMBEDDERS.md">embedder guide</a>.</p></section>
 
-<section id="mcp"><h2><b>09</b>Coding agents</h2>
+<section id="mcp"><h2><b>10</b>Coding agents</h2>
 <div class="code"><div class="bar"><span>Claude Code, Cursor, Codex</span><button class="copy">copy</button></div>
 <pre>npm install -g @zenith-search/mcp
 zenith-mcp install --allow-dir .</pre></div>
@@ -189,7 +388,7 @@ zenith-mcp install --allow-dir .</pre></div>
 <p>Tools: <code>retrieve</code>, <code>read_document</code>, <code>search_collection</code>, <code>index_folder</code>, <code>upsert_document</code>, <code>get_document</code>, <code>delete_document</code>, <code>list_collections</code>.</p>
 <div class="note warn">The <code>zenith-mcp</code> package on npm <b>without</b> the scope is somebody else's program.</div></section>
 
-<section id="vercel"><h2><b>10</b>Vercel AI SDK and Mastra</h2>
+<section id="vercel"><h2><b>11</b>Vercel AI SDK and Mastra</h2>
 <div class="note">Install with <code>npm install zenith-search @zenith-search/ai-sdk</code> or <code>npm install zenith-search @zenith-search/mastra</code>.</div>
 <div class="code"><div class="bar"><button role="tab" aria-selected="true">Vercel AI SDK</button><button role="tab" aria-selected="false">Mastra</button><button class="copy">copy</button></div>
 <pre><span class="k">import</span> { generateText, stepCountIs } <span class="k">from</span> <span class="s">'ai'</span>;
@@ -211,7 +410,7 @@ zenith-mcp install --allow-dir .</pre></div>
 });</pre></div>
 <p>Options: <code>collection</code>, <code>k</code> (default 4), <code>filters</code>, <code>minRelevance</code>, <code>maxPerSource</code>, <code>contextBudget</code>, <code>description</code>. Index the collection first with <code>zenith.index</code>.</p></section>
 
-<section id="langchain"><h2><b>11</b>LangChain and LangGraph</h2>
+<section id="langchain"><h2><b>12</b>LangChain and LangGraph</h2>
 <div class="code"><div class="bar"><span>JavaScript</span><button class="copy">copy</button></div>
 <pre><span class="c">// npm install @zenith-search/langchain zenith-search @langchain/core langchain</span>
 <span class="k">import</span> { createAgent } <span class="k">from</span> <span class="s">'langchain'</span>;
@@ -222,14 +421,14 @@ zenith-mcp install --allow-dir .</pre></div>
 <span class="k">const</span> agent = createAgent({ model, tools: [zenithTool(retriever)] });</pre></div>
 <p>ZENITH embeds the text itself, so this is a retriever, not a <code>VectorStore</code>: it takes no LangChain <code>Embeddings</code> object.</p></section>
 
-<section id="http"><h2><b>12</b>HTTP and Chroma</h2>
+<section id="http"><h2><b>13</b>HTTP and Chroma</h2>
 <div class="code"><div class="bar"><span>Start a local server</span><button class="copy">copy</button></div><pre>zenith serve --http 127.0.0.1:7700</pre></div>
 <div class="code"><div class="bar"><span>An existing Chroma app</span><button class="copy">copy</button></div>
 <pre><span class="k">const</span> client = <span class="k">new</span> ChromaClient({ host: <span class="s">'127.0.0.1'</span>, port: 7700 });</pre></div>
 <p>The JavaScript and Python Chroma clients work for the common collection calls. <code>where_document</code> and renaming a collection are not supported: see <a href="https://github.com/shramanb113/ZENITH/blob/main/reference/REFERENCE.md#chroma-clients">what is</a>.</p>
 <div class="note warn">Set <code>ZENITH_KEY</code> before the port is reachable from anywhere but your own machine.</div></section>
 
-<section id="go"><h2><b>13</b>Go library</h2>
+<section id="go"><h2><b>14</b>Go library</h2>
 <p>ZENITH is a Go package: the index is a file your program opens. Add the module, then use it like a database.</p>
 <div class="code"><div class="bar"><span>Add it (Go 1.26 or newer)</span><button class="copy">copy</button></div>
 <pre>go get github.com/shramanb113/ZENITH@latest
@@ -319,7 +518,7 @@ results, err := db.Search(ctx, <span class="s">"logins failing"</span>, zenith.W
 fmt.Println(db.Count(), <span class="s">"documents:"</span>, db.IDs(<span class="s">""</span>))</pre></div>
 <p>One process can have an index open for writing at a time; a <code>*zenith.DB</code> is safe to share between goroutines. Every function is on <a href="https://pkg.go.dev/github.com/shramanb113/ZENITH/pkg/zenith">pkg.go.dev</a>.</p></section>
 
-<section id="cli"><h2><b>14</b>Command line</h2>
+<section id="cli"><h2><b>15</b>Command line</h2>
 <p>Download <code>zenith</code> from the <a href="https://github.com/shramanb113/ZENITH/releases">releases page</a>. <code>zenith-lexical</code> is a smaller, keyword-only build.</p>
 <div class="code"><div class="bar"><span>Shell</span><button class="copy">copy</button></div>
 <pre>./zenith install                  <span class="c"># puts it on your PATH</span>
@@ -330,7 +529,7 @@ zenith watch run ~/Documents      <span class="c"># keep it up to date</span>
 zenith recover                    <span class="c"># rebuild a damaged index from its log</span></pre></div>
 <div class="note">On macOS the binaries are not signed. After unpacking, run <code>xattr -d com.apple.quarantine zenith</code> once.</div></section>
 
-<section id="trouble"><h2><b>15</b>Troubleshooting</h2>
+<section id="trouble"><h2><b>16</b>Troubleshooting</h2>
 <div class="tbl"><table><tr><th>You see</th><th>Do this</th></tr>
 <tr><td><code>NotFoundError</code></td><td>Index into the collection first</td></tr>
 <tr><td><code>LockedError</code></td><td>Another process has the collection open. One at a time</td></tr>
@@ -340,7 +539,7 @@ zenith recover                    <span class="c"># rebuild a damaged index from
 <tr><td>The index is damaged</td><td>Restore a backup. Without one, <code>zenith recover</code> keeps what the write-ahead log holds; anything only in the damaged files is lost</td></tr>
 <tr><td>Search matches words only</td><td>Run <code>zenith doctor</code>: the model may be missing</td></tr></table></div></section>
 
-<section id="limits"><h2><b>16</b>Know the limits</h2>
+<section id="limits"><h2><b>17</b>Know the limits</h2>
 <ul><li>The built-in model is English. Other languages can score high on unrelated text.</li>
 <li>In a collection under about 50 passages, a word found everywhere can make relevance look high.</li>
 <li>Meaning search can miss paraphrases that share no words with the text.</li>
