@@ -65,6 +65,14 @@ The MCP tools take a structured form instead: `{"op":"eq","field":"service","val
 | `configure({ embedder: 'keyword' })` | no model | nothing |
 | `configure({ apiEmbedder: { model } })` | an OpenAI-compatible API, **your text is sent to it** | `ZENITH_EMBED_API_KEY` |
 
+## Beyond the four calls
+
+- A git repository or a bucket: `index({ collection, path: 'https://github.com/owner/repo', ref })`, or `zenith index <address>`.
+  Use only an address the user gave you.
+- One index file you manage: `open(path)` ([example](../../examples/javascript/9-database.mjs), [Python](../../examples/python/6-database.py)).
+- Let a person look: `ui()` in Node, `zenith.ui()` in Python, `zenithui.Start` in Go, or `zenith ui`.
+- Several programs: `zenith serve --http`, then any HTTP client or `zenith.NewClient` in Go ([examples](../../examples/http/server_collections.py)).
+
 ## Errors
 
 Failures throw typed errors (`NotFoundError`, `InvalidArgumentError`, `EmbedderMismatchError`, `LockedError`,

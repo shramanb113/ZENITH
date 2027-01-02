@@ -23,7 +23,7 @@
 <div class="stripe"></div>
 <header><div class="wrap">
   <a class="logo" href="index.html"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="#efb72c" stroke="#1f1d18" stroke-width="2"/><path d="M7 8h12L7 18h12" fill="none" stroke="#1f1d18" stroke-width="3"/></svg>ZENITH</a>
-  <nav><a href="guide.html">Manual</a><a href="guide.html#agents">Agents</a><a href="guide.html#models">Models</a><a href="https://github.com/shramanb113/ZENITH">GitHub</a></nav>
+  <nav><a href="guide.html">Manual</a><a href="guide.html#mcp">Agents</a><a href="guide.html#models">Models</a><a href="https://github.com/shramanb113/ZENITH">GitHub</a></nav>
 </div></header>
 
 <main>
@@ -32,7 +32,7 @@
     <p class="kicker">Operator's manual · Release 0.3</p>
     <h1>Your agent, searching <span>your files.</span></h1>
     <p>Every answer points to a file and line. One install, no server, no API key, and it says so when the answer is not there.</p>
-    <div class="cta"><a class="btn hot" href="guide.html">Read the manual</a><a class="btn" href="guide.html#agents">Plug in an agent</a></div>
+    <div class="cta"><a class="btn hot" href="guide.html">Read the manual</a><a class="btn" href="guide.html#mcp">Plug in an agent</a></div>
     <div class="install"><span>npm install zenith-search</span><button class="copy" data-copy="npm install zenith-search">copy</button></div>
     <p class="fine" style="margin-top:14px"><b>New in 0.3:</b> search tools for Vercel AI SDK and Mastra, the MCP server on the MCP registry, and <code>zenith recover</code> for a damaged index. <a href="https://github.com/shramanb113/ZENITH/releases/tag/v0.3.0">Release notes</a></p>
   </div>
@@ -130,8 +130,18 @@ zenith-mcp install --allow-dir .
   </div>
 </div></section>
 
+<section class="band"><div class="wrap">
+  <div class="title"><div><p class="kicker">Section 4.0</p><h2>Also in the box</h2></div><p><a href="guide.html">All of it is in the manual</a></p></div>
+  <div class="cards">
+    <div class="card"><h3><a href="guide.html#address">Repos and buckets</a></h3><p>Index a git repository, S3, Google Cloud Storage or Azure by its address, with your own login.</p><p><code>zenith index s3://bucket/docs</code></p></div>
+    <div class="card"><h3><a href="guide.html#dashboard">Dashboard</a></h3><p>Ask a question in your browser and read the cited passages. This machine only.</p><p><code>zenith ui</code></p></div>
+    <div class="card"><h3><a href="guide.html#server">Server collections</a></h3><p>Several programs share one server over HTTP, each collection with its own key.</p><p><code>zenith serve --http :7700</code></p></div>
+    <div class="card"><h3><a href="guide.html#cli">Command line</a></h3><p>Index, search, watch folders and repair an index from the shell.</p><p><code>zenith watch run ~/Documents</code></p></div>
+  </div>
+</div></section>
+
 <section class="band dark"><div class="wrap">
-  <div class="title"><div><p class="kicker">Section 4.0</p><h2>Plugs into your stack</h2></div><p>Keep the built-in model, or bring Ollama or your own API key.</p></div>
+  <div class="title"><div><p class="kicker">Section 5.0</p><h2>Plugs into your stack</h2></div><p>Keep the built-in model, or bring Ollama or your own API key.</p></div>
   <div class="cards">
     <a class="btn" href="guide.html#mcp">Claude Code · Cursor · Codex</a>
     <a class="btn" href="guide.html#vercel">Vercel AI SDK · Mastra</a>
@@ -143,7 +153,7 @@ zenith-mcp install --allow-dir .
 </main>
 
 <footer><div class="wrap cols">
-  <ul><li><b>Manual</b></li><li><a href="guide.html#install">Install</a></li><li><a href="guide.html#first">First search</a></li><li><a href="guide.html#examples">Examples</a></li><li><a href="guide.html#models">Ollama and API keys</a></li></ul>
+  <ul><li><b>Manual</b></li><li><a href="guide.html#install">Install</a></li><li><a href="guide.html#first">First search</a></li><li><a href="guide.html#examples">Examples</a></li><li><a href="guide.html#dashboard">Dashboard</a></li><li><a href="guide.html#models">Ollama and API keys</a></li></ul>
   <ul><li><b>Project</b></li><li><a href="https://github.com/shramanb113/ZENITH">Source</a></li><li><a href="https://github.com/shramanb113/ZENITH/releases">Releases</a></li><li><a href="https://tally.so/r/8NGGj5">Feedback</a></li><li><a href="https://github.com/shramanb113/ZENITH/blob/main/SECURITY.md">Security</a></li></ul>
   <ul><li><b>Licence</b></li><li>MIT</li></ul>
 </div><div class="big" aria-hidden="true">ZENITH</div></footer>

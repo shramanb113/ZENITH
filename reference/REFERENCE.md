@@ -6,7 +6,7 @@ The full reference: every command, option and endpoint. For the short version, s
 
 > Local-first hybrid search — as a CLI tool and as a Go library.
 
-ZENITH is a search engine built from scratch in Go. It understands meaning, not just keywords — combining lexical matching, BK-tree fuzzy search, and neural vector embeddings into a single hybrid pipeline, ranked with Reciprocal Rank Fusion.
+ZENITH is a search engine built from scratch in Go. It understands meaning, not just keywords — combining lexical matching, typo-tolerant fuzzy search, and neural vector embeddings into a single hybrid pipeline, ranked with Reciprocal Rank Fusion.
 
 You can use it two ways:
 
@@ -27,7 +27,7 @@ Writes go through one crash-safe write-ahead log, and a small persistent cache m
 - [CLI Reference](#cli-reference)
 - [Architecture](#architecture)
 - [Feature Status](#feature-status)
-- [Storage Engine](#storage-engine)
+- [Storage](#storage)
 - [Search Pipeline](#search-pipeline)
 - [File Support](#file-support)
 - [gRPC API](#grpc-api)
@@ -303,6 +303,63 @@ A non-empty result does not mean the answer is in it: `Retrieve` often returns p
 
 ---
 
+### The dashboard from Go
+
+```go
+ui, err := zenithui.Start(zenithui.Options{Databases: map[string]*zenith.DB{"notes": db}})
+if err != nil {
+    return err
+}
+defer ui.Close()
+fmt.Println(ui.URL) // holds a secret made for this run
+```
+
+`Start` returns a `*zenithui.Server` with its `URL` and `Close`. `Options.CollectionsDir` (with `Options.Embedder`) shows a folder of collections instead of open databases, and `Options.Port` picks the port (0: a free one). It listens on 127.0.0.1 only. [Runnable example](../examples/dashboard/main.go).
+
+### A remote server from Go
+
+`zenith.Client` calls the [persistent collections](#persistent-collections-v1collections) of a `zenith serve --http`:
+
+```go
+c := zenith.NewClient("http://127.0.0.1:7700", os.Getenv("ZENITH_KEY"))
+_, key, err := c.CreateCollection(ctx, "handbook", zenith.CreateCollectionOptions{})
+// key is the collection's own key, returned once
+_, err = c.UpsertDocuments(ctx, "handbook", []zenith.Document{{ID: "a", Text: "Refunds take five days."}})
+res, err := c.Search(ctx, "handbook", []zenith.SearchQuery{{ID: "q", Text: "refnds"}}, zenith.WithSearchLimit(5))
+for _, h := range res["q"].Hits {
+    fmt.Println(h.ID, h.Relevance, h.Text)
+}
+```
+
+| Call | Key |
+|---|---|
+| `CreateCollection`, `ListCollections`, `DeleteCollection`, `RotateKey` | admin |
+| `StatCollection`, `UpsertDocuments`, `IngestFile` (PDF or image), `GetDocument`, `DeleteDocument`, `Search`, `Suggest`, `Facets` | admin or the collection's |
+
+`Search` takes `WithSearchLimit`, `WithSearchOffset`, `WithSearchFilter`, `WithMinSemantic`, `WithSearchWeights`, `WithSearchSort` and `WithSearchFacets`. `NewClient` takes `WithHTTPClient`. A refused request is an `*APIError` with `StatusCode`, `Code` and `Message`. The other types are `CollectionInfo`, `CreateCollectionOptions`, `Document`, `UpsertResult`, `SearchQuery`, `SearchResult`, `SearchHit`, `SearchTerm`, and the option types `ClientOption` and `CollectionSearchOption`. [Runnable example](../examples/go-client/main.go).
+
+### Every exported name
+
+Short examples of the common ones are in [example_test.go](../pkg/zenith/example_test.go) and [example_api_test.go](../pkg/zenith/example_api_test.go), and on pkg.go.dev.
+
+| To | `github.com/shramanb113/ZENITH/pkg/zenith` |
+|---|---|
+| open and close | `Open`, `DB`, `Option`, `DB.Close`, `WithReadOnly`, `WithRecoverFromLog`, `WithMemoryLimit`, `WithCheckpointInterval` |
+| store documents | `DB.Add`, `DB.AddWithAttrs`, `DB.AddBatch`, `DB.AddBatchWithAttrs`, `DB.AddTransaction`, `DB.AddTransactionWithAttrs`, `Attrs`, `WithChunking`, `ChunkOptions`, `ContextWithProgress` |
+| files, folders, addresses | `DB.AddFile`, `DB.AddDir`, `DB.AddURL`, `IsURL`, `DirReport`, `FileOption`, `FileID`, `FileAttrs`, `FileSource`, `FileRoot`, `FileRef`, `FileCacheDir`, `FileMaxNew`, `FileOnProgress`, `FileOnWarning`, `FileReplacesDocument`, `DB.IndexedRoot`, `DB.IndexWorkers` |
+| search | `DB.Search`, `SearchOption`, `Result`, `Chunk`, `Limit`, `WithLimit`, `MinRelevance`, `WithoutRelevance`, `SortBy`, `Explain`, `Signals`, `TermMatch`, `WithWeights`, `WithIdentBoost`, `GroupFiles`, `FuseByDocument`, `KeywordAggregate`, `WithMinMaxFusion`, `WithFuzzyDistance` |
+| filter and count | `Filter`, `WithFilter`, `FilterFromJSON`, `Filter.JSON`, `Filter.Matches`, `Eq`, `In`, `Range`, `Prefix`, `Contains`, `Exists`, `And`, `Or`, `Not`, `DB.SearchWithFacets`, `DB.Facets`, `Facets`, `FacetCount`, `DB.Suggest` |
+| passages for a prompt | `DB.Retrieve`, `RetrieveOptions`, `PromptContext`, `Citation`, `Location`, `FileOf`, `DB.ReadRange`, `ReadOptions`, `Span`, `WithoutSentenceVectors`, `ContextWithoutSentenceVectors`, `WithoutWordVectors` |
+| look and remove | `DB.Get`, `DB.GetAttrs`, `DB.IDs`, `DB.Count`, `DB.Passages`, `DB.Semantic`, `DB.StaleLayout`, `DB.LacksSentenceVectors`, `DB.Delete`, `DB.RemoveFile`, `DB.RemoveBatch`, `DB.RemoveByPrefix` |
+| models | `Embedder`, `WithEmbedder`, `WithModel`, `WithModelsDir`, `DownloadModel`, `WithOllama`, `WithAPIEmbedder`, `RemoteOption`, `EmbedPrefixes`, `AllowInsecureHTTP`, `WithRequireSemantic`, `WithBM25Only`, `WithCacheSize`, `WithEmbeddingCache`, `EmbeddingCache` |
+| rerank | `WithReranker`, `WithRerankerModel`, `WithRerankOptions` |
+| speed and caching | `WithANNThreshold`, `WithANNThresholdBand`, `WithQueryCacheSize`, `WithQueryCacheTTL`, `WithQueryCacheRedisAddr`, `WithQueryCacheNamespace`, `WithQueryCacheSemanticThreshold`, `WithQueryCacheObserver`, `SnapshotOptions` |
+| maintain | `Compact`, `Migrate`, `MigrateResult` |
+
+Errors to test with `errors.Is` and `errors.As` are in [errors.go](../pkg/zenith/errors.go); `IsInvalidInput` says whether an error is the caller's.
+
+---
+
 ## How Embedding Works
 
 ### Bring your own model (Ollama or an API)
@@ -451,18 +508,41 @@ zenith search --embedder deterministic "query"
 
 ## CLI Reference
 
+| Command | What it does |
+|---|---|
+| [`index`](#zenith-index) | index a folder, a git repository or a bucket |
+| [`search`](#zenith-search) | ask the index |
+| [`suggest`](#zenith-suggest) | complete a word from the vocabulary |
+| [`watch`](#zenith-watch) | keep folders in sync: `add`, `remove`, `list`, `start`, `run`, `install`, `uninstall` |
+| [`status`, `ls`, `prune`, `rm`](#zenith-status-ls-prune-rm) | what is indexed, and removing it |
+| [`serve`](#zenith-serve) | gRPC server, or HTTP with `--http` |
+| [`ui`](#zenith-ui) | the dashboard |
+| [`log`](#zenith-log) | activity log |
+| [`txn`](#zenith-txn--atomic-multi-document-commits) | `add` and `remove` many documents atomically |
+| [`models`, `gpu setup`](#zenith-models-and-zenith-gpu-setup) | other embedding models and rerankers; indexing on a graphics card |
+| [`compact`, `migrate`, `recover`, `storage`](#maintaining-an-index) | maintaining an index |
+| [`install`, `uninstall`, `update`, `doctor`, `version`, `setup`, `completion`](#installing-and-diagnosing) | the binary itself |
+
+`zenith <command> --help` prints every flag. The commands that open an index take `--db` (default `~/.zenith/zenith.db`), `--fst`, `--storage-dir`, the embedder flags and the cache flags listed under `index`.
+
 ### `zenith index`
 
 ```bash
 zenith index ~/Documents
 zenith index --embedder ollama ~/Documents
 zenith index --db my-index.db ~/Projects
+zenith index https://github.com/owner/repo --ref v1.2.0     # a git repository: branch or tag
+zenith index s3://your-bucket/docs                          # a bucket: also gs:// and Azure blob storage
 ```
+
+An address is copied into `~/.zenith/sources` by your own `git`, `aws`, `gsutil` or `azcopy`, with your own login, and the copy is indexed. Run the command again to bring it up to date. Web pages are not supported. [Example](../examples/addresses).
 
 `index` and `watch` leave out hidden files and folders (those starting with a dot, which often hold credentials) and `node_modules`, `vendor`, `venv` and `__pycache__`. The folder you name is read even if it is hidden. `.gitignore` is not read, and `dist` or `target` are indexed.
 
 **Flags:**
 ```
+--ref          string   With a git address: the branch or tag to index (default: the default branch)
+--model        string   Embedding model id, from `zenith models list`
 --db           string   Index database file             (default: ~/.zenith/zenith.db)
 --fst          string   On-disk FST path                (default: <db>.fst, next to the index)
 --storage-dir  string   Old Pebble journal from an earlier version; imported once, then set aside as <dir>.imported
@@ -497,6 +577,16 @@ zenith search --db my-index.db "query"
 **Flags:**
 ```
 -n, --max int    Maximum results to display             (default: 10)
+--offset  int    Skip this many results from the top (applied after --sort)
+--sort    string Order by this attribute instead of score; documents without it sort last
+--desc           With --sort: descending
+--min-relevance float  Hide results less relevant than this, 0 to 1   (default: 0.5)
+--all            Show every candidate, the weak ones too
+--explain        Show BM25, cosine similarity and matched terms per result
+--json           One JSON object (not with --facets or --explain)
+--facets  strings  Count attribute values over all matches, e.g. --facets lang,tags
+--facet-top int  Values shown per field, 0 = all         (default: 10)
+--vector-weight, --phonetic-weight, --rrf-k float  Ranking weights for this query
 --db      string Index database file                   (default: ~/.zenith/zenith.db)
 --embedder string auto | local | ollama | api | deterministic (default: auto)
 --model   string Embedding model id, from `zenith models list` (default: the model
@@ -517,6 +607,17 @@ zenith search --db my-index.db "query"
 ```
 
 See "Query result caching" above for what each of these does. `search` opens the index read-only (no lock, no writes), so it runs while a `zenith watch` or `zenith serve` holds the same `--db`. It sees what that process last saved, at most 10 seconds ago.
+
+---
+
+### `zenith suggest`
+
+```bash
+zenith suggest kube            # terms of the index that start with "kube"
+zenith suggest kube -n 50      # at most 50 (default 10, cap 1000)
+```
+
+The terms are the analysed vocabulary (lowercased and stemmed, so "running" is listed as "run"), in alphabetical order.
 
 ---
 
@@ -562,6 +663,33 @@ All take `--db` and the embedder flags.
 
 ---
 
+### `zenith serve`
+
+```bash
+zenith serve                                        # gRPC on 127.0.0.1:8080
+zenith serve --http 127.0.0.1:7700                  # HTTP/JSON instead of gRPC
+zenith serve --http :7700 --bind 0.0.0.0 --key "$ZENITH_KEY"
+```
+
+| Flag | Meaning (default) |
+|---|---|
+| `--port`, `-p` | gRPC port (8080) |
+| `--bind` | interface for gRPC and for `--http` values without a host (127.0.0.1) |
+| `--http` | serve [HTTP](#http-server-zenith-serve---http) on this address instead of gRPC |
+| `--key` | shared secret (`$ZENITH_KEY`) |
+| `--allow-unauthenticated` | listen beyond loopback without a key |
+| `--cors-origin` | web origin that may call the HTTP server, repeatable; needs `--key` |
+| `--collections-dir` | where persistent collections live (`~/.zenith/collections`) |
+| `--no-collections` | ephemeral namespaces only |
+| `--max-collections`, `--collection-max-docs`, `--collection-max-open`, `--collection-idle-close` | limits (1000, 1000000, 64, 10m) |
+| `--collection-query-cache-redis-addr` | Redis cache shared by the collections |
+| `--metrics-addr` | Prometheus `/metrics`, off when empty |
+| `--synonyms` | synonyms file (HTTP mode) |
+
+See [Authentication & binding](#authentication--binding).
+
+---
+
 ### `zenith ui`
 
 ```bash
@@ -571,7 +699,7 @@ zenith ui --port 0 --no-open     # a free port, printed; no browser
 
 One screen: pick a collection, ask a question, read the numbered passages with their file and lines (or page) and relevance. Beside them are the size of the answer and the size of the cited files read in full, both estimated at four characters a token, and the search time. "Add folder" takes the path of a folder on this computer.
 
-It searches the collections under `--collections-dir` (default `~/.zenith/collections`), the ones `zenith-mcp` and `zenith serve --http` use, not the `--db` index of `zenith index`. It takes the same embedder flags as `zenith serve`.
+It searches the collections under `--collections-dir` (default `~/.zenith/collections`, the ones `zenith serve --http` uses), not the `--db` index of `zenith index`. `zenith-mcp` keeps its collections elsewhere: to see what an agent stored, run `zenith ui --collections-dir "$HOME/.zenith/mcp-collections"`. It takes the same embedder flags as `zenith serve`.
 
 It listens on 127.0.0.1 only. The printed link ends in `?token=` and a secret made for this run; opening it sets a cookie, and every request without the cookie (or `Authorization: Bearer <secret>`) is refused with 401. The browser that `zenith ui` starts itself gets a link that works once, because other users of a computer may be able to read a program's arguments. It also refuses requests addressed to another name and calls from other web pages.
 
@@ -611,17 +739,39 @@ Development builds before 0.2 kept recent documents in a Pebble journal (no rele
 
 ---
 
-### Other commands
+### `zenith models` and `zenith gpu setup`
 
 ```bash
-zenith serve            # start gRPC server (127.0.0.1:8080; --bind 0.0.0.0 + --key to expose)
-zenith serve --port 9090
-zenith version          # print version
-zenith update           # check for a newer release and where to get it
-zenith install          # put this binary on your PATH
-zenith doctor           # diagnose install problems (--json for a shareable report)
-zenith uninstall        # remove binary/PATH/auto-start (index kept; --purge deletes it)
-zenith setup --clean    # remove leftover Python files from v1
+zenith models list                   # embedding models, and which are installed
+zenith models list --rerankers       # cross-encoders for --rerank
+zenith models pull bge-small-en-v1.5 # download into ~/.zenith/models
+zenith gpu setup                     # Windows x64 with a graphics card: about 280 MB, once
+```
+
+---
+
+### Maintaining an index
+
+```bash
+zenith compact                       # merge segments and drop deleted documents (also happens by itself)
+zenith migrate                       # convert an index of an old release; keeps <db>.v<N>.bak
+zenith recover                       # damaged index files: set them aside and rebuild from the log
+```
+
+`compact`, `migrate` and `recover` take the index file as an argument or `--db`. Stop `zenith watch` and `zenith serve` first. `recover` cannot bring back documents that are only in the damaged files, so restore a backup if you have one. `migrate --embedder-name` names the model of a format-4 index.
+
+---
+
+### Installing and diagnosing
+
+```bash
+zenith install                       # copy to a per-user folder and put it on PATH (--dir, --no-path, --autostart)
+zenith doctor                        # diagnose an installation (--json for a report you can share)
+zenith update                        # check for a newer release and say where to get it
+zenith uninstall                     # binary, PATH and auto-start; the index is kept unless --purge (--yes: no prompt)
+zenith version
+zenith setup --clean                 # remove Python files left by version 1
+zenith completion powershell         # shell completion: bash, fish, powershell, zsh
 ```
 
 ---
@@ -644,7 +794,7 @@ flowchart TD
 
     G["zenith search &lt;query&gt;"] --> H["Query Engine"]
     H --> H1["lexical: BM25 + TF-IDF + edge n-grams + phonetic"]
-    H --> H2["fuzzy: BK-tree / FST Levenshtein automaton, O(log n)"]
+    H --> H2["fuzzy: Levenshtein automaton over the FST"]
     H --> H3["semantic: vector cosine (exact below the ANN threshold, HNSW above it)"]
     H1 --> I["RRF fusion — merges all signals"]
     H2 --> I
@@ -668,7 +818,7 @@ Every document mutation (`index`, `watch`, `serve`, `txn add/remove`) is written
 | Atomic multi-document transactions | Active | `AddTransaction`/`RemoveBatch`, one fsync, all-or-nothing; exposed via `zenith txn add/remove` |
 | Persistent embedding cache | Active | Content-addressed (hash of model + text), survives restarts — see "Storage Engine" |
 | `zenith storage inspect`/`prune` | Active | Look at, or import, a journal left by an old development build |
-| BK-tree fuzzy matching | Active | O(log n) Levenshtein |
+| Fuzzy matching | Active | Levenshtein automaton over the FST; BK-tree as a fallback |
 | BM25 + TF-IDF scoring | Active | |
 | Edge n-gram prefix search | Active | |
 | Phonetic matching (Soundex) | Active | |
@@ -746,7 +896,7 @@ service SearchService {
 }
 ```
 
-`Search` fuses lexical (BM25 + n-gram + phonetic + BK-tree fuzzy) and vector scoring via RRF — there's no separate `FuzzySearch`/`HybridSearch` RPC, it's all one `Search` call. `SearchRequest` takes an optional `limit`/`offset` for pagination (default limit: 10), and an optional `filter` (`FilterNode`) — see "Metadata filtering" below. See `internal/proto/document.proto` for the source of truth.
+`Search` fuses lexical (BM25 + n-gram + phonetic + fuzzy) and vector scoring via RRF — there's no separate `FuzzySearch`/`HybridSearch` RPC, it's all one `Search` call. `SearchRequest` takes an optional `limit`/`offset` for pagination (default limit: 10), and an optional `filter` (`FilterNode`) — see "Metadata filtering" below. See `internal/proto/document.proto` for the source of truth.
 
 ### Authentication & binding
 
@@ -994,7 +1144,7 @@ Inverted index, tokenisation, gRPC service, thread-safety, concurrent indexing, 
 Vector store, dot product, cosine similarity, deterministic embeddings, hybrid RRF ranking.
 
 ### Phase 3 — Linguistic Mastery ✓
-Porter2 stemming, edge n-grams, phonetic matching, BK-tree fuzzy, synonym expansion, FSTs.
+Porter2 stemming, edge n-grams, phonetic matching, fuzzy matching, synonym expansion, FSTs.
 
 ### Phase 4 — Storage Engine ✓
 Atomic multi-document transactions on the write-ahead log, a persistent content-addressed embedding cache shared by the CLI and servers, and `zenith txn add/remove` on the command line. (An earlier Pebble document journal was retired; old ones are imported once.)

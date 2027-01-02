@@ -126,6 +126,9 @@ func TestClient_DocumentLifecycleAndSearch(t *testing.T) {
 	if !ok || len(qr.Hits) != 1 || qr.Hits[0].ID != "d1" {
 		t.Fatalf("Search: want 1 hit d1 (filtered to lang=en), got %+v", results)
 	}
+	if h := qr.Hits[0]; h.Text == "" || h.Relevance <= 0 || h.Attrs["lang"] != "en" {
+		t.Fatalf("Search: hit lacks text, relevance or attrs: %+v", h)
+	}
 
 	if err := c.DeleteDocument(ctx, "docs", "d1"); err != nil {
 		t.Fatalf("DeleteDocument: %v", err)

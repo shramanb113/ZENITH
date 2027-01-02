@@ -36,8 +36,9 @@ var uiCmd = &cobra.Command{
 	Short: "Open the search dashboard in a browser",
 	Long: `Starts a dashboard on this machine and opens it in the browser: ask a
 question of a collection, see the passages with their file and lines, and add
-folders. It searches the same collections as zenith-mcp and zenith serve --http
-(--collections-dir).
+folders. It searches the same collections as zenith serve --http
+(--collections-dir). For the collections of zenith-mcp, pass its folder,
+~/.zenith/mcp-collections by default.
 
 It listens on 127.0.0.1 only, and only the link it prints lets a browser in: the
 link holds a secret made for this run, so do not pass it on. Stop it with

@@ -328,11 +328,17 @@ type SearchTerm struct {
 
 // SearchHit is one matched document.
 type SearchHit struct {
-	ID       string       `json:"id"`
-	Score    float64      `json:"score"`
-	Lexical  float64      `json:"lexical"`
-	Semantic float64      `json:"semantic"`
-	Terms    []SearchTerm `json:"terms"`
+	ID    string  `json:"id"`
+	Score float64 `json:"score"`
+	// Relevance (0 to 1) is how likely the hit truly answers the query.
+	Relevance float64      `json:"relevance"`
+	Lexical   float64      `json:"lexical"`
+	Semantic  float64      `json:"semantic"`
+	Terms     []SearchTerm `json:"terms"`
+	// Attrs is the document's metadata, nil when it has none.
+	Attrs Attrs `json:"attrs,omitempty"`
+	// Text is the matched passage.
+	Text string `json:"text,omitempty"`
 }
 
 // SearchResult is the result of one SearchQuery. Facets is present only
