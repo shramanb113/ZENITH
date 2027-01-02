@@ -97,7 +97,8 @@ This registers ZENITH with Claude Code, Cursor and Codex (`--client` picks one).
 > Use the zenith tools to index this folder, then find where request authentication happens. Cite the file and lines.
 
 Tools: `retrieve`, `read_document`, `search_collection`, `index_folder` (only with `--allow-dir`), `upsert_document`,
-`get_document`, `delete_document`, `list_collections`. More in [AGENTS.md](AGENTS.md). The `zenith-mcp` package on
+`get_document`, `delete_document`, `list_documents`, `list_collections`, and `index_address` (only with
+`--allow-remote`). More in [AGENTS.md](AGENTS.md). The `zenith-mcp` package on
 npm **without** the scope is somebody else's program.
 
 [![Zenith MCP server](https://mcprush.com/badge/shramanb113-zenith-mcp/card.svg)](https://mcprush.com/to/shramanb113-zenith-mcp?ref=badge)

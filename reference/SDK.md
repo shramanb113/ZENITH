@@ -345,6 +345,46 @@ except zenith.NotFoundError:
 zenith.close()
 ```
 
+## The dashboard
+
+A page on your machine that searches your collections and adds folders to them. It listens on 127.0.0.1 only and
+loads nothing from the internet. It serves while your program runs.
+
+```ts
+const dashboard = await ui();          // or ui({ port: 7710 })
+console.log(dashboard.url);
+dashboard.close();
+```
+
+```python
+with zenith.ui() as dashboard:         # or zenith.ui(port=7710)
+    print(dashboard.url)
+    input("Press Enter to stop")
+```
+
+In Go it is `zenithui.Start` from `github.com/shramanb113/ZENITH/pkg/zenithui`, over your own open databases or a
+collections folder.
+
+## The rest of the library
+
+`zenith.status(collection=...)` / `status({ collection })` lists what a collection holds. An index you open yourself
+(`open()`) has the rest of what the Go library and the CLI do. TypeScript names are camelCase.
+
+| Python | What it does |
+|---|---|
+| `db.add_dir(path)`, `db.add_url(address, ref=...)` | A folder; a git repository or bucket (never one from untrusted text) |
+| `db.search(q, offset=..., explain=True, vector_weight=..., phonetic_weight=..., rrf_k=..., ident_boost=...)` | Paging, why a hit matched, ranking weights |
+| `db.retrieve(q, max_passages=..., candidates=..., passage_words=..., tail_words=..., file_terms=...)` | Every `RetrieveOptions` field |
+| `db.facets(fields)`, `db.search_facets(q, fields)`, `db.suggest(prefix)` | Value counts; completions |
+| `db.ids(prefix)`, `db.read(id)`, `db.passages(id)`, `db.status()`, `db.indexed_root(id)` | What is stored |
+| `db.remove_many(ids)`, `db.remove_prefix(prefix)` | Bulk removal |
+| `open(path, rerank=True, chunking={...}, read_only=True, recover_from_log=True, query_cache={...})` | Index options |
+| `compact(path)`, `migrate(path)`, `models()`, `pull_model(id)` | Maintenance and models |
+
+Not in the packages, because they belong to the command line or take Go code: `install`, `uninstall`, `update`,
+`doctor`, `watch`, `serve`, the raw-journal commands (`txn`, `storage`), custom embedders, token counters, cache
+observers and HTTP clients.
+
 ## Good to know
 
 - **Saved as you go.** What `index` has returned from is on disk, even if the program exits without `close()`.

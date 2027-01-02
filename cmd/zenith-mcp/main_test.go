@@ -61,8 +61,8 @@ func TestInitializeAndToolsList(t *testing.T) {
 	}
 	result = resp.Result.(map[string]any)
 	tools := result["tools"].([]toolDef)
-	if len(tools) != 7 {
-		t.Fatalf("tools/list: want 7 tools, got %d", len(tools))
+	if len(tools) != 8 {
+		t.Fatalf("tools/list: want 8 tools, got %d", len(tools))
 	}
 	names := map[string]bool{}
 	for _, td := range tools {

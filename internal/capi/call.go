@@ -28,6 +28,11 @@ func Call(method, argsJSON string) (reply string) {
 		Attrs   json.RawMessage `json:"attrs"`
 		Docs    []BatchDoc      `json:"docs"`
 		Job     int64           `json:"job"`
+		// See extraArgs.
+		Prefix string   `json:"prefix"`
+		IDs    []string `json:"ids"`
+		Fields []string `json:"fields"`
+		TopK   int      `json:"top_k"`
 	}
 	if err := decode(argsJSON, &a); err != nil {
 		return errReply(err)
@@ -52,6 +57,13 @@ func Call(method, argsJSON string) (reply string) {
 		return reply2(callCollection(ctx, method, opts))
 	}
 
+	if extraMethods[method] {
+		return reply2(callExtra(ctx, method, argsJSON, opts))
+	}
+	if strings.HasPrefix(method, "ui_") {
+		return reply2(callUI(method, opts))
+	}
+
 	switch method {
 	case "gpu_setup":
 		r, err := gpu.Setup(ctx, nil)
@@ -69,7 +81,7 @@ func Call(method, argsJSON string) (reply string) {
 		n, err := addMany(ctx, a.Handle, a.Docs)
 		return reply2(n, err)
 	case "add_file":
-		n, err := addFile(ctx, a.Handle, a.Path, a.ID, attrs)
+		n, err := addFile(ctx, a.Handle, a.Path, a.ID, attrs, opts)
 		return reply2(n, err)
 	case "delete":
 		return reply2(true, Delete(a.Handle, a.ID))

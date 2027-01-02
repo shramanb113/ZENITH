@@ -41,6 +41,7 @@ ABI_VERSION = _native.ABI_VERSION
 
 __all__ = [
     "configure", "index", "search", "read", "remove", "close",
+    "status", "ui", "Dashboard", "compact", "migrate", "models", "pull_model",
     "open", "Database", "library_info", "setup_gpu", "ABI_VERSION", "__version__",
     "ZenithError", "InvalidArgumentError", "NotFoundError", "ClosedError", "LockedError",
     "SemanticUnavailableError", "EmbedderMismatchError", "IncompatibleVersionError",
@@ -169,6 +170,35 @@ def _run_job(call: Any, on_progress: Any, cancel_event: Any) -> Any:
         _native.call("job_end", job=job)
 
 
+# Passed to the library as they are; it checks the values.
+_RANKING = ("vector_weight", "phonetic_weight", "rrf_k", "ident_boost", "fuse_by_document", "group_files",
+            "min_max_alpha")
+_SEARCH_EXTRA = ("offset", "explain", "without_relevance") + _RANKING
+_RETRIEVE_EXTRA = ("max_passages", "candidates", "duplicate_threshold", "passage_words", "relative_floor",
+                   "empty_below", "floor_from", "sentence_trim", "sentence_rank", "max_sentences",
+                   "file_terms", "tail_words") + _RANKING
+
+
+def _extra(what: str, given: Dict[str, Any], names: Iterable[str]) -> Dict[str, Any]:
+    unknown = set(given) - set(names)
+    if unknown:
+        raise TypeError(f"{what}() got unknown arguments {sorted(unknown)}")
+    return {k: v for k, v in given.items() if v is not None}
+
+
+def _strings(name: str, values: Iterable[str]) -> List[str]:
+    if isinstance(values, str):
+        raise InvalidArgumentError(f"{name} must be a list of strings, not one string")
+    return [_text(name, v) for v in values]
+
+
+def _folder_options(attrs: Dict[str, Any], **more: Any) -> Dict[str, Any]:
+    opts = {k: v for k, v in more.items() if v is not None}
+    if attrs:
+        opts["attrs"] = _attrs(attrs)
+    return opts
+
+
 def _close_handle(handle: int) -> None:
     try:
         _native.call("close", handle=handle)
@@ -240,7 +270,9 @@ class Database:
                         on_progress, cancel_event)
 
     def add_file(self, path: Any, id: Optional[str] = None, *, on_progress: Any = None,
-                 cancel_event: Optional[threading.Event] = None, **attrs: Any) -> int:
+                 cancel_event: Optional[threading.Event] = None, source: Optional[str] = None,
+                 root: Any = None, replace_document: bool = False, max_new: Optional[int] = None,
+                 **attrs: Any) -> int:
         """Read a PDF or text file, cut it into passages and store them all at once.
 
         Every passage keeps ``source`` (the file's path) and, for a PDF, ``page`` as
@@ -255,6 +287,9 @@ class Database:
                                 "attrs": _attrs(attrs)}
         if id is not None:
             args["id"] = _text("id", id)
+        args["options"] = _folder_options({}, source=source, max_new=max_new,
+                                          root=None if root is None else os.path.abspath(os.fspath(root)),
+                                          replace_document=replace_document or None)
         return _run_job(lambda job: _native.call("add_file", **args, **job), on_progress, cancel_event)
 
     def delete(self, id: str) -> None:
@@ -265,9 +300,80 @@ class Database:
         """Return ``{"id", "text", "attrs"}``; raises NotFoundError if absent."""
         return _native.call("get", handle=self._handle(), id=_text("id", id))
 
+    def _call(self, method: str, **args: Any) -> Any:
+        return _native.call(method, handle=self._handle(), **args)
+
+    def add_dir(self, path: Any, *, max_new: Optional[int] = None, on_progress: Any = None,
+                cancel_event: Optional[threading.Event] = None, **attrs: Any) -> Dict[str, Any]:
+        """Index every text file and PDF of a folder; running it again picks up changes.
+        Returns ``{"added", "updated", "unchanged", "removed", "failed", "skipped", "path"}``."""
+        handle, spath = self._handle(), _text("path", os.fspath(path))
+        options = _folder_options(attrs, max_new=max_new)
+        return _run_job(lambda job: _native.call("add_dir", handle=handle, path=spath, options=options, **job),
+                        on_progress, cancel_event)
+
+    def add_url(self, address: str, *, ref: Optional[str] = None, cache_dir: Any = None,
+                max_new: Optional[int] = None, on_progress: Any = None,
+                cancel_event: Optional[threading.Event] = None, **attrs: Any) -> Dict[str, Any]:
+        """``add_dir`` for a git repository or a bucket. Your installed git, aws, gsutil or
+        azcopy copies it with your own login: never pass an address taken from untrusted text."""
+        handle, address = self._handle(), _text("address", address)
+        options = _folder_options(attrs, max_new=max_new, ref=ref,
+                                  cache_dir=None if cache_dir is None else os.path.abspath(os.fspath(cache_dir)))
+        return _run_job(lambda job: _native.call("add_url", handle=handle, path=address, options=options, **job),
+                        on_progress, cancel_event)
+
+    def remove_many(self, ids: Iterable[str]) -> None:
+        """Remove every document in ``ids``, all in one step."""
+        self._call("remove_many", ids=_strings("ids", ids))
+
+    def remove_prefix(self, prefix: str) -> int:
+        """Remove every document whose id starts with ``prefix``; returns how many."""
+        return self._call("remove_prefix", prefix=_text("prefix", prefix))
+
+    def ids(self, prefix: str = "") -> List[str]:
+        """Stored ids that start with ``prefix``."""
+        return self._call("ids", prefix=_text("prefix", prefix, allow_empty=True))
+
+    def passages(self, id: str) -> int:
+        """How many passages a document is stored as."""
+        return self._call("passages", id=_text("id", id))
+
+    def indexed_root(self, id: str) -> str:
+        """The folder or file that was asked to be indexed when this id was stored."""
+        return self._call("indexed_root", id=_text("id", id))
+
+    def read(self, id: str, *, start_line: Optional[int] = None, end_line: Optional[int] = None,
+             page: Optional[int] = None, max_tokens: Optional[int] = None) -> Dict[str, Any]:
+        """Lines of a stored document or file."""
+        options = _folder_options({}, start_line=start_line, end_line=end_line, page=page, max_tokens=max_tokens)
+        return self._call("read", id=_text("id", id), options=options)
+
+    def status(self, sample: int = 0) -> Dict[str, Any]:
+        """``{"count", "semantic", "stale", "checked"}``: ``stale`` of ``checked`` long
+        documents were stored before passages."""
+        status = self._call("status", top_k=sample)
+        status.pop("lacks_sentence_vectors", None)
+        return status
+
+    def suggest(self, prefix: str, n: int = 10) -> List[str]:
+        """Words of the index that start with ``prefix``."""
+        return self._call("suggest", prefix=_text("prefix", prefix), top_k=n)
+
+    def facets(self, fields: Iterable[str], top_k: int = 10) -> Dict[str, Any]:
+        """Value counts of attributes over every document: ``{field: [{"value", "count"}]}``."""
+        return self._call("facets", fields=_strings("fields", fields), top_k=top_k)
+
+    def search_facets(self, query: str, fields: Iterable[str], top_k: int = 10,
+                      limit: Optional[int] = None, filter: Optional[dict] = None) -> Dict[str, Any]:
+        """``search`` plus value counts over all the matching documents: ``{"results", "facets"}``."""
+        options = _folder_options({}, limit=limit, filter=filter)
+        return self._call("search_facets", query=_text("query", query), fields=_strings("fields", fields),
+                          top_k=top_k, options=options)
+
     def search(self, query: str, limit: Optional[int] = None, filter: Optional[dict] = None,
                min_relevance: float = 0.0, sort: Optional[str] = None,
-               desc: bool = False) -> List[Dict[str, Any]]:
+               desc: bool = False, **more: Any) -> List[Dict[str, Any]]:
         """Best matches first: ``[{"id", "score", "relevance", "text", "attrs"}]``.
 
         ``relevance`` (0-1) is how likely the result truly answers the query, unlike
@@ -275,6 +381,11 @@ class Database:
         hides results that do not actually match. ``limit`` defaults to the ``limit`` given to
         ``open`` (10 if none). ``sort="year"`` orders by that attribute instead of by score
         (``desc=True`` for largest first); documents without it come last.
+
+        Also: ``offset`` (skip that many), ``explain=True`` (each hit gets ``signals``),
+        ``without_relevance``, ``vector_weight``, ``phonetic_weight``, ``rrf_k``,
+        ``ident_boost``, and the experimental ``fuse_by_document`` ("best" or "sum"),
+        ``group_files`` and ``min_max_alpha``.
         """
         if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
             raise InvalidArgumentError("limit must be a positive integer")
@@ -290,11 +401,12 @@ class Database:
             opts["min_relevance"] = min_relevance
         if filter:
             opts["filter"] = filter
+        opts.update(_extra("search", more, _SEARCH_EXTRA))
         return _native.call("search", handle=self._handle(), query=_text("query", query), options=opts)
 
     def retrieve(self, query: str, max_tokens: int = 2000, diversity: float = 0.5,
                  filter: Optional[dict] = None, min_relevance: float = 0.0,
-                 max_per_source: int = 0) -> Dict[str, Any]:
+                 max_per_source: int = 0, **more: Any) -> Dict[str, Any]:
         """Prompt-ready context: ``{"context", "citations", "tokens", "truncated"}``.
 
         Passages that do not answer the query are left out. By default (``min_relevance``
@@ -303,6 +415,10 @@ class Database:
         that with an absolute bar; a negative number keeps every candidate.
         ``max_per_source`` caps the passages taken from one document (0 = the default,
         1; a negative number is no limit).
+
+        Also the other fields of Go's ``RetrieveOptions``, in snake case (``max_passages``,
+        ``candidates``, ``passage_words``, ``tail_words``, ``file_terms``, ...), and the
+        ranking options of ``search``.
         """
         if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1:
             raise InvalidArgumentError("max_tokens must be a positive integer")
@@ -320,6 +436,7 @@ class Database:
             opts["max_per_source"] = max_per_source
         if filter:
             opts["filter"] = filter
+        opts.update(_extra("retrieve", more, _RETRIEVE_EXTRA))
         return _native.call("retrieve", handle=self._handle(), query=_text("query", query), options=opts)
 
     def __len__(self) -> int:
@@ -471,11 +588,65 @@ def remove(*, collection: str, path: Any = None, id: Optional[str] = None) -> bo
                 path=None if path is None else _text("path", os.fspath(path)), id=id)
 
 
+def status(*, collection: str, prefix: Optional[str] = None) -> Dict[str, Any]:
+    """What a collection holds: ``{"ids", "count", "semantic", "stale", "checked"}``."""
+    return _collection("collection_status", collection, id=prefix)
+
+
+class Dashboard:
+    """A running dashboard; ``url`` is the page. Use as a context manager, or call close()."""
+
+    def __init__(self, handle: int, url: str):
+        self._handle, self.url = handle, url
+
+    def close(self) -> None:
+        _native.call("ui_stop", options={"handle": self._handle})
+
+    def __enter__(self) -> "Dashboard":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+
+def ui(port: int = 0) -> Dashboard:
+    """Start the dashboard over the collections (as ``configure`` set them), on 127.0.0.1
+    only; ``port=0`` takes a free one. It serves while your program runs."""
+    reply = _native.call("ui_start", options=dict(_config, port=port))
+    return Dashboard(reply["handle"], reply["url"])
+
+
+def compact(path: Any) -> Dict[str, int]:
+    """Merge the segments of an index that is not open: ``{"before", "after"}``."""
+    return _native.call("compact", path=os.path.abspath(os.fspath(path)))
+
+
+def migrate(path: Any, embedder: str = "") -> Dict[str, Any]:
+    """Convert an index of an older release, keeping a backup."""
+    return _native.call("migrate", path=os.path.abspath(os.fspath(path)), options={"embedder": embedder})
+
+
+def models(dir: Any = None) -> List[Dict[str, Any]]:  # noqa: A002
+    """The embedding models and rerankers that can be run, and which are installed."""
+    return _native.call("models", options={} if dir is None else {"dir": os.path.abspath(os.fspath(dir))})
+
+
+def pull_model(id: str, dir: Any = None) -> Dict[str, str]:  # noqa: A002
+    """Download a model or reranker into ``~/.zenith/models`` (or ``dir``): ``{"path"}``."""
+    return _native.call("pull_model", id=_text("id", id),
+                        options={} if dir is None else {"dir": os.path.abspath(os.fspath(dir))})
+
+
 def close() -> None:
-    """Close every collection opened by the functions above."""
+    """Close every collection opened by the functions above, and every dashboard."""
     _native.call("collection_close")
 
 
 def open(path: Any = ":memory:", **options: Any) -> Database:  # noqa: A001
-    """Open (or create) an index. Options: bm25_only, require_semantic, limit, model."""
+    """Open (or create) an index. Options: bm25_only, require_semantic, limit, model, ollama,
+    api_embedder, rerank, rerank_model, rerank_depth, rerank_blend, models_dir, read_only,
+    recover_from_log, without_word_vectors, without_sentence_vectors, fuzzy_distance,
+    cache_size, memory_limit, checkpoint_interval, ann_threshold, ann_threshold_band,
+    chunking={"max_tokens", "window", "disabled"} and
+    query_cache={"size", "ttl", "redis_addr", "namespace", "semantic_threshold"}."""
     return Database(path, **options)

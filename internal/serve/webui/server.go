@@ -35,6 +35,7 @@ const icon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewB
 // Config is what the dashboard serves.
 type Config struct {
 	Manager *collections.Manager
+	Store   Store        // in place of Manager
 	Keyword bool         // there is no embedding model
 	Log     *slog.Logger // default slog.Default()
 }
@@ -50,6 +51,9 @@ type Server struct {
 
 // New builds a Server.
 func New(cfg Config) *Server {
+	if cfg.Store == nil {
+		cfg.Store = managerStore{cfg.Manager}
+	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}

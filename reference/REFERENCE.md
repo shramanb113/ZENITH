@@ -1028,11 +1028,12 @@ zenith-mcp install            # registers ZENITH with Claude Code, Cursor and Co
 
 Several agents may run at once on the same `--collections-dir`: each lets a collection go about a second after using it, and a call that finds it held waits up to 30 seconds.
 
-`zenith-mcp install --client cursor --global` targets one client or the user-wide config. Install also adds a short marked note on when to use ZENITH to `CLAUDE.md` (Claude Code) or `AGENTS.md` (Cursor, Codex); `--no-instructions` skips it, and deleting the block removes it. Your agent then has `upsert_document`, `delete_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `read_document`, `get_document`, `list_collections` and, with `--allow-dir`, `index_folder`.
+`zenith-mcp install --client cursor --global` targets one client or the user-wide config. Install also adds a short marked note on when to use ZENITH to `CLAUDE.md` (Claude Code) or `AGENTS.md` (Cursor, Codex); `--no-instructions` skips it, and deleting the block removes it. Your agent then has `upsert_document`, `delete_document`, `search_collection`, `retrieve` (numbered, cited, token-budgeted passages), `read_document`, `get_document`, `list_collections` `list_documents`, with `--allow-dir`, `index_folder`, and with `--allow-remote`, `index_address`.
 
 | Flag (`zenith-mcp` and `zenith-mcp install`) | Meaning |
 |---|---|
 | `--allow-dir DIR` (repeatable) | Folders `index_folder` may read. Without it the tool is not offered. Links below a folder are refused |
+| `--allow-remote` | Offers `index_address`: git repositories and buckets, copied with your own saved logins. Off by default, because whatever the model reads can then ask it to fetch an address |
 | `--embedder ollama\|local\|bm25` | Which model reads the text. Left out: the built-in model |
 
 - `index_folder(collection, path)` indexes the text files and PDFs under `path`; run again, it updates changed files and drops deleted ones. Hidden files, dependency folders and links are skipped.

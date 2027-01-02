@@ -43,7 +43,9 @@ function attrs(a) {
   return out;
 }
 
-const OPEN_KEYS = { bm25Only: 'bm25_only', requireSemantic: 'require_semantic', apiEmbedder: 'api_embedder' };
+const snake = (k) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+const snakeKeys = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => [snake(k), v]));
+const camelKeys = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v]));
 const REMOTE_KEYS = { queryPrefix: 'query_prefix', documentPrefix: 'document_prefix', allowInsecureHttp: 'allow_insecure_http' };
 function remoteOptions(name, v) {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new InvalidArgumentError(`${name} must be an object`);
@@ -54,9 +56,10 @@ function remoteOptions(name, v) {
 function openOptions(o) {
   const out = {};
   for (const [k, v] of Object.entries(o || {})) {
-    if (k === 'ollama' || k === 'apiEmbedder') {
-      if (v !== undefined) out[OPEN_KEYS[k] || k] = remoteOptions(k, v);
-    } else out[OPEN_KEYS[k] || k] = v;
+    if (v === undefined) continue;
+    if (k === 'ollama' || k === 'apiEmbedder') out[snake(k)] = remoteOptions(k, v);
+    else if (k === 'chunking' || k === 'queryCache') out[snake(k)] = snakeKeys(v);
+    else out[snake(k)] = v;
   }
   return out;
 }
@@ -105,6 +108,28 @@ async function withJob({ onProgress, signal } = {}, run) {
 const closer = new FinalizationRegistry((handle) => {
   try { native.call('close', { handle }); } catch (_) { /* finalizers must not throw */ }
 });
+
+// Passed to the library as they are (it checks the values), named in snake case.
+const SEARCH_EXTRA = ['offset', 'explain', 'withoutRelevance', 'vectorWeight', 'phoneticWeight', 'rrfK', 'identBoost', 'fuseByDocument', 'groupFiles', 'minMaxAlpha'];
+const RETRIEVE_EXTRA = ['vectorWeight', 'phoneticWeight', 'rrfK', 'identBoost', 'fuseByDocument', 'groupFiles', 'minMaxAlpha', 'maxPassages', 'candidates', 'duplicateThreshold', 'passageWords', 'relativeFloor', 'emptyBelow', 'floorFrom', 'sentenceTrim', 'sentenceRank', 'maxSentences', 'fileTerms', 'tailWords'];
+const pick = (o, names) => snakeKeys(Object.fromEntries(names.map((k) => [k, o[k]])));
+
+function hit(h) {
+  if (h.chunks) h.chunks = h.chunks.map(camelKeys);
+  if (h.signals) h.signals = camelKeys(h.signals);
+  return h;
+}
+
+const strings = (name, v) => {
+  if (!Array.isArray(v)) throw new InvalidArgumentError(`${name} must be an array of strings`);
+  return v.map((s) => text(name, s));
+};
+
+function folderOptions({ attrs: a, maxNew, ref, cacheDir } = {}) {
+  return snakeKeys({ attrs: attrs(a) || undefined, maxNew, ref, cacheDir: cacheDir === undefined ? undefined : path.resolve(cacheDir) });
+}
+
+const report = ({ path: p, ...r }) => (p ? { ...r, path: p } : r);
 
 class Database {
   constructor(file = ':memory:', options = {}) {
@@ -172,8 +197,9 @@ class Database {
     return withJob(options, (job) => native.callAsync('add_file', { ...args, ...(job && { job }) }));
   }
 
-  _fileArgs(filePath, { id, attrs: a } = {}) {
-    const args = { handle: this._handle(), path: text('path', String(filePath)), attrs: attrs(a) };
+  _fileArgs(filePath, { id, attrs: a, source, root, replaceDocument, maxNew } = {}) {
+    const options = snakeKeys({ source, root: root === undefined ? undefined : path.resolve(root), replaceDocument, maxNew });
+    const args = { handle: this._handle(), path: text('path', String(filePath)), attrs: attrs(a), options };
     if (id !== undefined) args.id = text('id', id);
     return args;
   }
@@ -181,6 +207,70 @@ class Database {
   delete(id) { native.call('delete', { handle: this._handle(), id: text('id', id) }); }
 
   get(id) { return native.call('get', { handle: this._handle(), id: text('id', id) }); }
+
+  _call(method, args, opts) {
+    return native.call(method, { handle: this._handle(), ...args, ...(opts && { options: opts }) });
+  }
+
+  async _long(method, args, opts, job) {
+    const all = { handle: this._handle(), ...args, options: opts };
+    return withJob(job, (j) => native.callAsync(method, { ...all, ...(j && { job: j }) }));
+  }
+
+  /** Index every text file and PDF of a folder; running it again picks up changes. */
+  addDir(dir, options) { return report(this._call('add_dir', { path: text('path', String(dir)) }, folderOptions(options))); }
+
+  /** addDir off the event loop. */
+  async addDirAsync(dir, options = {}) {
+    return report(await this._long('add_dir', { path: text('path', String(dir)) }, folderOptions(options), options));
+  }
+
+  /**
+   * Index a git repository or a bucket, off the event loop. Your installed git, aws, gsutil or
+   * azcopy copies it with your own login: never pass an address taken from untrusted text.
+   */
+  async addUrl(address, options = {}) {
+    return report(await this._long('add_url', { path: text('address', address) }, folderOptions(options), options));
+  }
+
+  /** Remove every document in ids, all in one step. */
+  removeMany(ids) { this._call('remove_many', { ids: strings('ids', ids) }); }
+
+  /** Remove every document whose id starts with prefix. Returns how many. */
+  removePrefix(prefix) { return this._call('remove_prefix', { prefix: text('prefix', prefix) }); }
+
+  /** Stored ids that start with prefix. */
+  ids(prefix = '') { return this._call('ids', { prefix: text('prefix', prefix, true) }); }
+
+  /** How many passages a document is stored as. */
+  passages(id) { return this._call('passages', { id: text('id', id) }); }
+
+  /** The folder or file that was asked to be indexed when this id was stored. */
+  indexedRoot(id) { return this._call('indexed_root', { id: text('id', id) }); }
+
+  /** Lines of a stored document or file. */
+  read(id, { startLine, endLine, page, maxTokens } = {}) {
+    return camelKeys(this._call('read', { id: text('id', id) }, snakeKeys({ startLine, endLine, page, maxTokens })));
+  }
+
+  /** {count, semantic, stale, checked}: stale of checked long documents were stored before passages. */
+  status(sample = 0) {
+    const { lacks_sentence_vectors: _, ...s } = this._call('status', { top_k: sample });
+    return s;
+  }
+
+  /** Words of the index that start with prefix. */
+  suggest(prefix, n = 10) { return this._call('suggest', { prefix: text('prefix', prefix), top_k: positiveInt('n', n) }); }
+
+  /** Value counts of attributes over every document: {field: [{value, count}]}. */
+  facets(fields, topK = 10) { return this._call('facets', { fields: strings('fields', fields), top_k: positiveInt('topK', topK) }); }
+
+  /** search plus value counts over all the matching documents: {results, facets}. */
+  searchFacets(query, fields, o = {}) {
+    const { handle, options } = this._searchArgs(query, o);
+    const r = native.call('search_facets', { handle, query, fields: strings('fields', fields), top_k: o.topK === undefined ? 10 : positiveInt('topK', o.topK), options });
+    return { results: r.results.map(hit), facets: r.facets };
+  }
 
   _searchArgs(query, o = {}) {
     const options = {};
@@ -194,12 +284,13 @@ class Database {
       if (o.minRelevance > 0) options.min_relevance = o.minRelevance;
     }
     if (o.filter) options.filter = o.filter;
+    Object.assign(options, pick(o, SEARCH_EXTRA));
     return { handle: this._handle(), query: text('query', query), options };
   }
 
-  search(query, o) { return native.call('search', this._searchArgs(query, o)); }
+  search(query, o) { return native.call('search', this._searchArgs(query, o)).map(hit); }
 
-  searchAsync(query, o) { return native.callAsync('search', this._searchArgs(query, o)); }
+  async searchAsync(query, o) { return (await native.callAsync('search', this._searchArgs(query, o))).map(hit); }
 
   _retrieveArgs(query, o = {}) {
     const options = {
@@ -216,6 +307,7 @@ class Database {
       if (o.maxPerSource !== 0) options.max_per_source = o.maxPerSource;
     }
     if (o.filter) options.filter = o.filter;
+    Object.assign(options, pick(o, RETRIEVE_EXTRA));
     return { handle: this._handle(), query: text('query', query), options };
   }
 
@@ -351,9 +443,54 @@ async function remove(o) {
   return collectionCall('collection_remove', a);
 }
 
-/** Close every collection opened by the functions above. */
+/** What a collection holds: {ids, count, semantic, stale, checked}. */
+async function status(o) {
+  const { prefix, ...a } = options('status', o, ['collection', 'prefix']);
+  if (prefix !== undefined) a.id = text('prefix', prefix, true);
+  return collectionCall('collection_status', a);
+}
+
+// Each running dashboard keeps the process alive until it is closed.
+const dashboards = new Set();
+
+/**
+ * Start the dashboard over the collections (as configure() set them) and return {url, close()}.
+ * It listens on 127.0.0.1 only and loads nothing from the internet.
+ */
+async function ui(o = {}) {
+  const { port } = options('ui', o, ['port']);
+  const { handle, url } = native.call('ui_start', { options: { ...config, ...(port !== undefined && { port }) } });
+  const dashboard = { alive: setInterval(() => {}, 1 << 30) };
+  dashboards.add(dashboard);
+  const end = () => { clearInterval(dashboard.alive); dashboards.delete(dashboard); };
+  dashboard.end = end;
+  return { url, close() { end(); native.call('ui_stop', { options: { handle } }); } };
+}
+
+/** Close every collection opened by the functions above, and every dashboard. */
 async function close() {
+  for (const d of dashboards) d.end();
   return native.callAsync('collection_close', {});
+}
+
+/** Merge the segments of an index that is not open: {before, after}. */
+function compact(file) { return native.call('compact', { path: path.resolve(text('path', file)) }); }
+
+/** Convert an index of an older release, keeping a backup. */
+function migrate(file, embedder = '') {
+  return camelKeys(native.call('migrate', { path: path.resolve(text('path', file)), options: { embedder } }));
+}
+
+const dirOption = (dir) => (dir === undefined ? {} : { dir: path.resolve(text('dir', dir)) });
+
+/** The embedding models and rerankers that can be run, and which are installed. */
+function models(dir) {
+  return native.call('models', { options: dirOption(dir) }).map(({ size_mb: sizeMb, ...m }) => ({ ...m, sizeMb }));
+}
+
+/** Download a model or reranker into ~/.zenith/models (or dir): {path}. */
+async function pullModel(id, dir) {
+  return native.callAsync('pull_model', { id: text('id', id), options: dirOption(dir) });
 }
 
 /**
@@ -369,6 +506,12 @@ async function setupGpu() {
 module.exports = {
   configure, index, search, read, remove, close, open, Database, setupGpu,
 };
+module.exports.status = status;
+module.exports.ui = ui;
+module.exports.compact = compact;
+module.exports.migrate = migrate;
+module.exports.models = models;
+module.exports.pullModel = pullModel;
 module.exports.libraryInfo = native.libraryInfo;
 module.exports.ABI_VERSION = native.ABI_VERSION;
 module.exports.ZenithError = errors.ZenithError;

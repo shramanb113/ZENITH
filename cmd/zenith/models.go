@@ -1,21 +1,18 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"context"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/shramanb113/ZENITH/internal/ai/assetfetch"
 	"github.com/shramanb113/ZENITH/internal/ai/localembedder"
+	"github.com/shramanb113/ZENITH/internal/ai/modelpull"
 	"github.com/shramanb113/ZENITH/internal/ai/modelspec"
 )
 
@@ -187,46 +184,7 @@ var checksumFor = modelspec.SHA256
 // the SHA-256 and size of what was written. A registry file with other bytes
 // than its pinned hash never reaches dest.
 func downloadModel(url, dest string) (sum string, n int64, err error) {
-	client := &http.Client{Timeout: 30 * time.Minute}
-	resp, err := client.Get(url)
-	if err != nil {
-		return "", 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", 0, fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
-	}
-	tmp := dest + ".part"
-	f, err := os.Create(tmp)
-	if err != nil {
-		return "", 0, err
-	}
-	h := sha256.New()
-	n, err = io.Copy(io.MultiWriter(f, h), resp.Body)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		os.Remove(tmp)
-		return "", 0, err
-	}
-	if n == 0 {
-		os.Remove(tmp)
-		return "", 0, fmt.Errorf("empty response from %s", url)
-	}
-	got := hex.EncodeToString(h.Sum(nil))
-	if want := checksumFor(url); want != "" && got != want {
-		os.Remove(tmp)
-		return "", 0, fmt.Errorf("checksum mismatch for %s: got %s, want %s", url, got, want)
-	}
-	if err := os.Rename(tmp, dest); err != nil {
-		os.Remove(tmp)
-		return "", 0, err
-	}
-	return got, n, nil
+	return modelpull.Download(context.Background(), url, dest, checksumFor(url))
 }
 
 // pullDefaultModel installs the default model and the onnxruntime library

@@ -69,8 +69,8 @@ type openCollection struct {
 }
 
 var (
-	collectionsMu sync.Mutex                     // guards the map only
-	collections   = map[string]*openCollection{} // by file path
+	collectionsMu   sync.Mutex                     // guards the map only
+	openCollections = map[string]*openCollection{} // by file path
 
 	collectionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
@@ -84,7 +84,7 @@ func callCollection(ctx context.Context, method, optsJSON string) (any, error) {
 		return nil, err
 	}
 	switch method {
-	case "collection_index", "collection_search", "collection_read", "collection_remove":
+	case "collection_index", "collection_search", "collection_read", "collection_remove", "collection_status":
 	default:
 		return nil, badArg("unknown method %q", method)
 	}
@@ -122,6 +122,8 @@ func (a *collectionArgs) run(ctx context.Context, method string, c *openCollecti
 		return a.search(c.db)
 	case "collection_read":
 		return a.read(c.db)
+	case "collection_status":
+		return a.status(c.db), nil
 	}
 	c.write.Lock()
 	defer c.write.Unlock()
@@ -141,7 +143,7 @@ func dropEmpty(path string, c *openCollection) {
 		return
 	}
 	c.dead = true
-	delete(collections, path)
+	delete(openCollections, path)
 	if c.db.Close() != nil {
 		return
 	}
@@ -168,10 +170,10 @@ func (a *collectionArgs) acquire(create bool) (c *openCollection, path string, c
 	model := a.model()
 	for {
 		collectionsMu.Lock()
-		c = collections[path]
+		c = openCollections[path]
 		if c == nil {
 			c = &openCollection{}
-			collections[path] = c
+			openCollections[path] = c
 		}
 		collectionsMu.Unlock()
 
@@ -293,11 +295,13 @@ func indexExists(path string) bool {
 }
 
 func closeCollections() error {
+	// A dashboard left running would open the collections again.
+	stopUIs()
 	defer vectorCache().Release()
 	collectionsMu.Lock()
 	defer collectionsMu.Unlock()
 	var errs []error
-	for path, c := range collections {
+	for path, c := range openCollections {
 		c.life.Lock()
 		if c.db != nil {
 			errs = append(errs, c.db.Close())
@@ -305,7 +309,7 @@ func closeCollections() error {
 		}
 		c.dead = true
 		c.life.Unlock()
-		delete(collections, path)
+		delete(openCollections, path)
 	}
 	return errors.Join(errs...)
 }

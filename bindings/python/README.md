@@ -85,6 +85,11 @@ embedded of the documents or the file at hand) and `cancel_event` (a `threading.
 it raises `CancelledError`: a batch of documents is then not stored at all; files of a folder
 already finished stay.
 
+## More
+
+Folders, addresses, explain, paging, facets, reading lines, index options, model downloads and the
+dashboard (`zenith.ui()`) are listed in the [SDK reference](https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md#the-rest-of-the-library).
+
 ## Your own embedding model
 
 The bundled model is the default and needs no network or key. A model served by Ollama, or by an OpenAI-compatible `/v1/embeddings` API, can be used instead. With an API, **the text of every document and query is sent to the provider**.

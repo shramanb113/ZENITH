@@ -4,10 +4,17 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 
 ## Unreleased
 
+- New: the Python and Node packages now have what the library and CLI had: folders and addresses on a `Database`,
+  explain, paging, ranking weights and every `Retrieve` option, facets, suggestions, listing and bulk removal, reading
+  lines, the index options (reranker, chunking, read-only, caches), compact, migrate and listing or downloading models.
+- New: the dashboard starts from code: `zenithui.Start` (Go), `zenith.ui()` (Python and Node). 127.0.0.1 only.
+- New in the MCP server: `list_documents`; `offset`, `sort` and `facets` on `search_collection`; and `index_address`,
+  offered only with `--allow-remote`.
 - New: index a git repository or a bucket by address: `zenith index https://github.com/owner/repo`
   (`--ref` picks a branch or tag), `s3://`, `gs://` or Azure blob storage. In Go it is `db.AddURL`; the Python and
   Node packages take the address as `path`. Your own git, aws, gsutil or azcopy copies it with your login; ZENITH
-  never reads or stores a key. The MCP server does not fetch addresses.
+  never reads or stores a key. The MCP server fetches addresses only when started with
+  `--allow-remote`.
 - Faster: `Retrieve` runs the model less, keyword and vector search do less work, and folders are embedded several
   files at once with the built-in model. The MCP server, `zenith serve` and the Python and Node packages now use the
   same on-disk vector cache as the CLI.

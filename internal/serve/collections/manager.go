@@ -1125,6 +1125,21 @@ func (m *Manager) CloseAll() error {
 // AddDir adds, updates and removes the files of a folder in collection id (see
 // zenith.DB.AddDir). Their passages count towards the document quota.
 func (m *Manager) AddDir(ctx context.Context, id, dir string) (zenith.DirReport, error) {
+	return m.addReport(id, func(db *zenith.DB, limit zenith.FileOption) (zenith.DirReport, error) {
+		return db.AddDir(ctx, dir, limit)
+	})
+}
+
+// AddURL is AddDir for a git repository or a bucket (see zenith.DB.AddURL,
+// which runs git or the cloud's own program with this user's sign-in).
+func (m *Manager) AddURL(ctx context.Context, id, address, ref string) (zenith.DirReport, error) {
+	return m.addReport(id, func(db *zenith.DB, limit zenith.FileOption) (zenith.DirReport, error) {
+		return db.AddURL(ctx, address, limit, zenith.FileRef(ref))
+	})
+}
+
+// addReport runs add on collection id under the document quota.
+func (m *Manager) addReport(id string, add func(db *zenith.DB, limit zenith.FileOption) (zenith.DirReport, error)) (zenith.DirReport, error) {
 	e, err := m.acquire(id)
 	if err != nil {
 		return zenith.DirReport{}, err
@@ -1141,7 +1156,7 @@ func (m *Manager) AddDir(ctx context.Context, id, dir string) (zenith.DirReport,
 		return zenith.DirReport{}, err
 	}
 	before := e.db.Count()
-	rep, addErr := e.db.AddDir(ctx, dir, zenith.FileMaxNew(max(meta.MaxDocs-oldCount, 0)))
+	rep, addErr := add(e.db, zenith.FileMaxNew(max(meta.MaxDocs-oldCount, 0)))
 	if err := e.setMeta(func(m *Meta) { m.DocCount, m.Dirty = oldCount+e.db.Count()-before, false }); err != nil && addErr == nil {
 		return rep, err
 	}

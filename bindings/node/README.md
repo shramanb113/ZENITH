@@ -318,6 +318,11 @@ db.close();
 - One open handle per file; opening the same file twice throws `LockedError`.
 - `ZENITH_LIB` points at a library you built yourself.
 
+## More
+
+Folders, addresses, explain, paging, facets, reading lines, index options, model downloads and the
+dashboard (`await ui()`) are listed in the [SDK reference](https://github.com/shramanb113/ZENITH/blob/main/reference/SDK.md#the-rest-of-the-library).
+
 ## Links
 
 [Source and full guide](https://github.com/shramanb113/ZENITH) · MIT licence. Third-party licences are in each
