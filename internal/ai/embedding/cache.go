@@ -334,7 +334,7 @@ func (c *CachingEmbedder) flight(ctx context.Context, g *singleflight.Group, key
 	for {
 		ch := g.DoChan(key, func() (res any, err error) {
 			// DoChan runs this on its own goroutine and panics again there.
-			defer panics.Recover("embedding: request", func(perr error) { res, err = []float32(nil), perr })
+			defer panics.Recover("embedding: request", func(perr error) { res, err = []float32(nil), fmt.Errorf("%w: %w", ErrRemote, perr) })
 			vec, err := call()
 			if err != nil && ctx.Err() != nil {
 				err = cancelledCaller{err}

@@ -2,6 +2,7 @@ package embedding
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -20,8 +21,8 @@ func TestCachedRemoteModelPanicIsAnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Embed(context.Background(), "x"); err == nil {
-		t.Fatal("want an error")
+	if _, err := c.Embed(context.Background(), "x"); !errors.Is(err, ErrRemote) {
+		t.Fatalf("err = %v, want ErrRemote", err)
 	}
 }
 
@@ -30,7 +31,7 @@ type panickingTransport struct{}
 func (panickingTransport) RoundTrip(*http.Request) (*http.Response, error) { panic("transport") }
 
 func TestAPanickingRequestAnswersItsCallers(t *testing.T) {
-	r, err := NewOllama(RemoteConfig{Model: "m"})
+	r, err := NewOllama(RemoteConfig{Model: "m", Concurrency: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func TestAPanickingRequestAnswersItsCallers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for range 2 { // the slot is free for the next call
-		if _, err := r.EmbedBatch(ctx, []string{"a", "b"}); err == nil || ctx.Err() != nil {
+		if _, err := r.EmbedBatch(ctx, []string{"a", "b"}); !errors.Is(err, ErrRemote) || ctx.Err() != nil {
 			t.Fatalf("err = %v, ctx = %v", err, ctx.Err())
 		}
 	}

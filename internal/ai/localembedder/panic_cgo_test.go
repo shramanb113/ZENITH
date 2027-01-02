@@ -18,6 +18,7 @@ func TestAPanicOnABatchGoroutineIsAnError(t *testing.T) {
 		}
 		broken := *e
 		broken.tok = nil
+		broken.gpu = nil // the CPU slots, whatever the machine has
 		for range 2 { // the model's slots are free again
 			if _, err := broken.EmbedBatch(ctx, []string{"a", "b", "c"}); err == nil {
 				t.Fatal("want an error")

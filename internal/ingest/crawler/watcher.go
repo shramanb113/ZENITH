@@ -450,12 +450,20 @@ func (w *Watcher) removeFile(ctx context.Context, absPath, ext string) error {
 // indexFile indexes one file. indexed is false when it was skipped or failed;
 // a failure that was reported through onFileError returns no error.
 func (w *Watcher) indexFile(ctx context.Context, path string) (indexed bool, err error) {
-	// A parser or indexer that panics fails this file, not the watcher.
-	defer panics.Recover("crawler: indexing "+path, func(perr error) { indexed, err = false, perr })
 	absPath, err := filepath.Abs(path)
 	if err != nil {
 		absPath = path
 	}
+	// A parser or indexer that panics fails this file, not the watcher.
+	defer panics.Recover("crawler: indexing "+path, func(perr error) {
+		indexed, err = false, perr
+		if w.onFileError != nil {
+			// The callback may be what panicked: it must not do so a second time.
+			defer panics.Recover("crawler: reporting "+path, nil)
+			w.onFileError(absPath, perr)
+			err = nil
+		}
+	})
 	awaitUnlocked(ctx, absPath) // skipFile and the extractors read it
 
 	// Content-hash deduplication gate: skip if file is unchanged since last index.

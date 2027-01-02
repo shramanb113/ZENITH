@@ -142,7 +142,7 @@ zenith.close()</pre></div>
 <div class="note warn"><b>A result does not prove the answer is in it.</b> Pick your cut-off on your own documents. <code>relevance</code> is only trustworthy for English with the built-in model.</div></section>
 
 <section id="examples"><h2><b>06</b>Examples</h2>
-<p>Whole programs you can copy. Install <code>zenith-search</code> first (<a href="#install">Install</a>).</p>
+<p>Whole programs you can copy. Install <code>zenith-search</code> first (<a href="#install">Install</a>). Some read the sample files in <a href="https://github.com/shramanb113/ZENITH/tree/main/examples/sample-docs">examples/sample-docs</a>: to run those outside a clone, replace that path with a folder of your own.</p>
 <h3>Index a folder and cite file and lines</h3>
 <div class="code"><div class="bar"><button role="tab" aria-selected="true">Node</button><button role="tab" aria-selected="false">Python</button><button class="copy">copy</button></div>
 <pre>// Index a folder, get cited passages, then read more around the best one.
@@ -153,11 +153,15 @@ const [folder = '.', query = 'where is authentication checked?'] = process.argv.
 console.log(await index({ collection: 'project', path: folder })); // { added, updated, unchanged, ... }
 
 const evidence = await search({ collection: 'project', query, topK: 5, contextBudget: 4000 });
-for (const s of evidence.sources) console.log(`[${s.n}] ${s.file}:${s.startLine}-${s.endLine}  ${s.relevance.toFixed(2)}`);
+const where = (s) =&gt; (s.page != null ? `${s.file} (page ${s.page})` : `${s.file}:${s.startLine}-${s.endLine}`);
+for (const s of evidence.sources) console.log(`[${s.n}] ${where(s)}  ${s.relevance.toFixed(2)}`);
 
 const [best] = evidence.sources;
 if (best?.file) {
-  const around = await read({ collection: 'project', file: best.file, startLine: Math.max(1, best.startLine - 10), endLine: best.endLine + 10 });
+  const range = best.page != null
+    ? { page: best.page }
+    : { startLine: Math.max(1, best.startLine - 10), endLine: best.endLine + 10 };
+  const around = await read({ collection: 'project', file: best.file, ...range });
   console.log(around.text);
 }
 await close();</pre>

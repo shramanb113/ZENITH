@@ -1,6 +1,7 @@
 package zenith
 
 import (
+	"fmt"
 	"context"
 	"errors"
 	"path/filepath"
@@ -160,7 +161,7 @@ func TestAddDirSurvivesAPanickingHeldCallback(t *testing.T) {
 		}
 	})
 	rep, err := db.AddDir(ctx, textFiles(t, 8), FileMaxNew(100))
-	if err == nil && len(rep.Failed) == 0 {
-		t.Fatalf("rep = %+v, want the panic reported", rep)
+	if got := fmt.Sprint(err, rep.Failed); !strings.Contains(got, "progress callback") {
+		t.Fatalf("err and failed files = %s, want the callback's panic", got)
 	}
 }

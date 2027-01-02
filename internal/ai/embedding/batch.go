@@ -149,7 +149,7 @@ func (r *Remote) fly(ctx context.Context, f *flight) {
 		r.dropFinished()
 		r.sendQueued()
 	}
-	defer panics.Recover("embedding: request", func(err error) { settle(nil, err) })
+	defer panics.Recover("embedding: request", func(err error) { settle(nil, r.errorf("%w", err)) })
 	vecs, status, err := r.request(ctx, texts(f.jobs))
 	// A refusal of the content is one text's fault: ask again caller by caller,
 	// so that it does not fail the files that shared the request.
