@@ -1,9 +1,10 @@
 name: PR template
 
-# pull_request_target takes this file from the base branch, so a pull request cannot change its own
-# check. Safe here: the token is read-only and no code from the pull request is checked out or run.
+# GitHub blocks pull_request_target on public repositories by default, so this runs on pull_request.
+# That takes this file from the pull request itself, so review any change to it. The token is
+# read-only and no code from the pull request is checked out or run.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize, ready_for_review]
 
 permissions:
@@ -15,7 +16,7 @@ jobs:
     if: github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-latest
     steps:
-      # The base branch's checker and template, so a pull request cannot loosen its own check.
+      # The base branch's checker and template, so editing those in a pull request changes nothing.
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
