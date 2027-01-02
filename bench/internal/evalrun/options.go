@@ -84,7 +84,7 @@ func BindKnobs(fs *flag.FlagSet, k *Knobs) {
 	fs.IntVar(&k.MaxTokens, "max-tokens", 0, "Retrieve's token budget (0 = 2000)")
 	fs.IntVar(&k.Candidates, "candidates", 0, "search hits Retrieve considers (0 = as shipped)")
 	fs.Float64Var(&k.FileTerms, "file-terms", 0, "weight of Retrieve's list of files holding the query's rare words (0 = off)")
-	fs.IntVar(&k.TailWords, "tail-words", 0, "words Retrieve keeps of each passage after the third, within the tokens it would have used (0 = off)")
+	fs.IntVar(&k.TailWords, "tail-words", 0, "words Retrieve keeps of each passage after the third, within the tokens it would have used (0 = the default of 60, -1 = off)")
 }
 
 // minMaxAlpha reads the alpha of -fusion minmax:A.

@@ -149,7 +149,7 @@ func TestRetrieve_TailWords(t *testing.T) {
 		}
 		return pc
 	}
-	off, on := retrieve(1200, 0), retrieve(1200, 30)
+	off, on := retrieve(1200, -1), retrieve(1200, 30)
 	if len(off.Citations) < 4 || len(on.Citations) <= len(off.Citations) {
 		t.Fatalf("cited %d files without TailWords and %d with it", len(off.Citations), len(on.Citations))
 	}
@@ -171,8 +171,11 @@ func TestRetrieve_TailWords(t *testing.T) {
 			t.Errorf("%s: lines %d to %d cited for %q", c.Source, from, to, c.Text)
 		}
 	}
+	if def := retrieve(1200, 0); def.Text != retrieve(1200, defaultTailWords).Text || len(def.Citations) <= len(off.Citations) {
+		t.Errorf("the default cited %d files, without TailWords %d", len(def.Citations), len(off.Citations))
+	}
 	// With room for everything there is nothing to gain and nothing is cut.
-	if a, b := retrieve(100000, 0), retrieve(100000, 30); a.Text != b.Text {
+	if a, b := retrieve(100000, -1), retrieve(100000, 30); a.Text != b.Text {
 		t.Error("TailWords cut passages that all fitted")
 	}
 }
@@ -223,7 +226,7 @@ func TestRetrieve_TailWordsEmbedsNothing(t *testing.T) {
 		}
 		return pc
 	}
-	off := retrieve(0)
+	off := retrieve(-1)
 	for _, tail := range []int{30, 60} {
 		on := retrieve(tail)
 		if len(off.Citations) < 4 || len(on.Citations) <= len(off.Citations) {

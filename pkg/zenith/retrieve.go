@@ -35,6 +35,7 @@ const (
 	defaultSentenceTrim  = 10
 	defaultMaxSentences  = 256 // the smallest of 64, 128, 256 that kept 7 of 9 on both long-fact sets
 	tailHead             = 3   // passages TailWords leaves whole
+	defaultTailWords     = 60  // better than off on restic, SciFact and NFCorpus; 40 to 80 measured alike
 	siblingsRead         = 3   // passages of one source the sentence step chooses among
 )
 
@@ -138,15 +139,15 @@ type RetrieveOptions struct {
 	// default, and does nothing otherwise, or with WithMinMaxFusion, or when
 	// WithIdentBoost matched something. 0, the default, is off. Experimental.
 	FileTerms float64
-	// TailWords, when positive, fits more sources into the same context: after
+	// TailWords fits more sources into the same context: after
 	// the third passage each is cut to this many words, around the same words
 	// or sentence as PassageWords cuts around, and the budget is what the
 	// context without TailWords used, so it never grows. Which passages are
 	// ranked where does not change, and a context that already holds every
 	// passage is returned as it is. It embeds nothing more: a passage is cut
 	// around the sentence SentenceTrim or SentenceRank found in it, else around
-	// its best stored sentence group, else around the query's words. 0, the
-	// default, is off. Experimental.
+	// its best stored sentence group, else around the query's words. 0 means
+	// 60; a negative value cuts nothing further.
 	TailWords int
 }
 
@@ -228,6 +229,9 @@ func (db *DB) Retrieve(ctx context.Context, query string, ro RetrieveOptions, op
 	}
 	if ro.FloorFrom == 0 {
 		ro.FloorFrom = defaultFloorFrom
+	}
+	if ro.TailWords == 0 {
+		ro.TailWords = defaultTailWords
 	}
 	if ro.SentenceTrim == 0 {
 		ro.SentenceTrim = defaultSentenceTrim
