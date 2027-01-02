@@ -1234,6 +1234,15 @@ func buildExplained(terms []string, hits []index.ExplainHit, raw []index.SearchR
 			signals[id] = h
 		}
 	}
+	// A hit matched only by a word's beginning or sound has no whole word to
+	// report, and without meaning search nothing else either. It is a result all
+	// the same: it follows those with evidence, in ranked order.
+	for _, r := range buildResults(raw, 0) {
+		if _, seen := signals[r.ID]; !seen {
+			order = append(order, r.ID)
+			signals[r.ID] = index.ExplainHit{ID: r.best}
+		}
+	}
 	out := make([]Result, 0, len(order))
 	for _, id := range order {
 		h := signals[id]

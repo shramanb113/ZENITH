@@ -71,6 +71,12 @@ func Parse(filters map[string]any) (zenith.Filter, bool, error) {
 				return zero, false, errorf("filter on %q: unknown operator %q; use a value, a list, or {gte, lte, not, exists}", field, k)
 			}
 		}
+		_, gte := v["gte"]
+		_, lte := v["lte"]
+		if (gte || lte) && rng["min"] == nil && rng["max"] == nil {
+			// A range with no bounds would match every number.
+			return zero, false, errorf("filter on %q: gte and lte are empty; give a number", field)
+		}
 		if len(rng) > 2 {
 			all = append(all, rng)
 		}
