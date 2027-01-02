@@ -149,9 +149,15 @@ func dropEmpty(path string, c *openCollection) {
 	}
 	files, _ := filepath.Glob(path + "*")
 	for _, f := range files {
-		_ = os.Remove(f)
+		// A name may hold dots, so "a.zdb-copy.zdb" shares the prefix of "a.zdb".
+		if sidecar.MatchString(strings.TrimPrefix(f, path)) {
+			_ = os.Remove(f)
+		}
 	}
 }
+
+// sidecar matches what follows an index's path in the names of its own files.
+var sidecar = regexp.MustCompile(`^(\.(wal(\.old-\d+|\.damaged-\d+|\.repair)?|lock|ann(\.tmp)?|tmp|fst|seg-\d+(\.tmp)?|export-tmp\d+))?$`)
 
 // model names the choice of model, to tell when an open collection has to be
 // reopened. The API key is not part of it.

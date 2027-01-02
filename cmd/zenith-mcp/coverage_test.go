@@ -87,7 +87,7 @@ func TestIndexAddress_SaysWhatFailed(t *testing.T) {
 		}
 	}
 	// git appends the host and its own command; # leaves them out.
-	t.Setenv("GIT_SSH_COMMAND", "git upload-pack '"+filepath.ToSlash(up)+"' #")
+	t.Setenv("GIT_SSH_COMMAND", "git upload-pack '"+strings.ReplaceAll(filepath.ToSlash(up), "'", `'\''`)+"' #")
 	t.Setenv("GIT_SSH_VARIANT", "simple")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -123,5 +123,13 @@ func TestInstallAllowRemote(t *testing.T) {
 		if err != nil || strings.Contains(string(b), `"--allow-remote"`) != want {
 			t.Errorf("allow-remote %v: %s %v", want, b, err)
 		}
+	}
+	// Reinstalling with =false turns it off again.
+	if code := runInstall([]string{"--client", "claude-code", "--no-instructions", "--allow-remote=false"}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	b, err := os.ReadFile(filepath.Join(project, ".mcp.json"))
+	if err != nil || strings.Contains(string(b), `"--allow-remote"`) || !strings.Contains(string(b), `"--allow-remote=false"`) {
+		t.Errorf("turning allow-remote off: %s %v", b, err)
 	}
 }
