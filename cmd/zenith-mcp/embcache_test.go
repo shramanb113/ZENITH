@@ -18,8 +18,12 @@ import (
 func startRemoteAgent(t *testing.T, dir, url string) (*agent, func()) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), "ZENITH_MCP_TEST_ARGS=--collections-dir "+dir+
-		" --embedder ollama --embed-model m --embed-url "+url)
+	args, err := json.Marshal([]string{"--collections-dir", dir,
+		"--embedder", "ollama", "--embed-model", "m", "--embed-url", url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Env = append(os.Environ(), "ZENITH_MCP_TEST_ARGS="+string(args))
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

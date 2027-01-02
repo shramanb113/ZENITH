@@ -47,3 +47,26 @@ func TestWithWindow512(t *testing.T) {
 		t.Fatal("a short text embeds differently under a wider window")
 	}
 }
+
+// A wider window reads more of a long text, so its cached vector must not be
+// handed to the default one; texts that fit both share it.
+func TestCacheIdentityForTellsWindowsApart(t *testing.T) {
+	e, err := New()
+	if err != nil {
+		t.Skip(err)
+	}
+	wide, err := e.WithWindow(512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("ledger ", 400)
+	if e.CacheIdentityFor("ledger") != e.Name() || wide.CacheIdentityFor("ledger") != e.Name() {
+		t.Error("a short text must share one cache entry")
+	}
+	if e.CacheIdentityFor(long) != e.Name() {
+		t.Error("the default window keeps its cache entries")
+	}
+	if wide.CacheIdentityFor(long) == e.Name() {
+		t.Error("a long text read whole must not share a cut vector")
+	}
+}

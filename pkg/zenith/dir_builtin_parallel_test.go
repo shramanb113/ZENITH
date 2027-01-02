@@ -148,3 +148,19 @@ func TestDirWorkers(t *testing.T) {
 		t.Errorf("default model (semantic %v): %d, %v", db.Semantic(), n, ordered)
 	}
 }
+
+// A callback that panics on a file still waiting its turn fails that file, as it
+// does when files are added one by one; it does not end the process.
+func TestAddDirSurvivesAPanickingHeldCallback(t *testing.T) {
+	db, _ := asBuiltIn(t)
+	calls := 0
+	ctx := ContextWithProgress(context.Background(), func(int, int) {
+		if calls++; calls > 1 {
+			panic("progress callback")
+		}
+	})
+	rep, err := db.AddDir(ctx, textFiles(t, 8), FileMaxNew(100))
+	if err == nil && len(rep.Failed) == 0 {
+		t.Fatalf("rep = %+v, want the panic reported", rep)
+	}
+}

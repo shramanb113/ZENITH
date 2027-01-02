@@ -20,12 +20,21 @@ func TestMain(m *testing.M) {
 		return
 	}
 	if a := os.Getenv("ZENITH_MCP_TEST_ARGS"); a != "" {
-		os.Args = append([]string{"zenith-mcp"}, strings.Fields(a)...)
+		os.Args = append([]string{"zenith-mcp"}, testArgs(a)...)
 		main()
 		return
 	}
 	// Servers keep vectors on disk: never in the user's own cache from a test.
 	os.Exit(runWithOwnCache(m))
+}
+
+// testArgs reads a JSON list, which keeps a path with spaces whole.
+func testArgs(a string) []string {
+	var args []string
+	if err := json.Unmarshal([]byte(a), &args); err != nil {
+		panic(err)
+	}
+	return args
 }
 
 func runWithOwnCache(m *testing.M) int {

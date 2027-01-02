@@ -39,7 +39,7 @@ type Knobs struct {
 	SentenceRank      int     // RetrieveOptions.SentenceRank; 0 = as shipped, negative = off
 	MaxSentences      int     // RetrieveOptions.MaxSentences; 0 = as shipped
 	FileTerms         float64 // RetrieveOptions.FileTerms; 0 = off
-	TailWords         int     // RetrieveOptions.TailWords; 0 = off
+	TailWords         int     // RetrieveOptions.TailWords; 0 = the default of 60, negative = off
 }
 
 // BindKnobs adds one flag per knob to fs, filling k when fs is parsed.
@@ -122,6 +122,9 @@ func (k Knobs) check(configs []config) error {
 	}
 	if k.MinRelevance != 0 && !slices.ContainsFunc(configs, func(c config) bool { return c.retrieve }) {
 		return fmt.Errorf("-min-relevance needs the retrieve or longfact config")
+	}
+	if k.FileTerms > 0 && k.MaxPerSource != 0 && k.MaxPerSource != 1 {
+		return fmt.Errorf("-file-terms is read only with one passage per source: drop -max-per-source")
 	}
 	if k.MaxPerSource != 0 && !slices.ContainsFunc(configs, func(c config) bool { return c.retrieve }) {
 		return fmt.Errorf("-max-per-source needs the retrieve or longfact config")

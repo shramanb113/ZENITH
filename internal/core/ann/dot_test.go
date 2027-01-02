@@ -34,6 +34,8 @@ func checkClose(t *testing.T, what string, got, want, abs float64, n int) {
 		if got != want {
 			t.Errorf("%s: got %v, want %v", what, got, want)
 		}
+	case math.IsNaN(got):
+		t.Errorf("%s: got NaN, want %v", what, want)
 	case math.Abs(got-want) > float64(n)*0x1p-52*abs:
 		t.Errorf("%s: got %v, want %v", what, got, want)
 	}

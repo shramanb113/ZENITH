@@ -62,6 +62,9 @@ func run() error {
 	seed := flag.Uint64("seed", 1, "seed of the check.csv sample")
 	sample := flag.Int("sample", 50, "queries in check.csv")
 	flag.Parse()
+	if *lang != "go" && *lang != "python" {
+		return fmt.Errorf("-lang must be go or python, not %q", *lang)
+	}
 	snaps := strings.Split(*tags, ",")
 	if *repo == "" || *api == "" || *out == "" || len(snaps) < 3 {
 		return fmt.Errorf("-repo, -api, -out and at least 3 -tags are required")

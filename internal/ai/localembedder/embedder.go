@@ -211,6 +211,19 @@ func (e *Embedder) embedOne(text string) ([]float32, error) {
 	return e.embed(text, e.model.infer)
 }
 
+// CacheIdentityFor is what the vector of text is cached under. A text longer
+// than the default window gets another vector from another window, so it has an
+// entry per window; every other text shares one with all of them.
+func (e *Embedder) CacheIdentityFor(text string) string {
+	if e.window != defaultWindow {
+		shared := min(e.window, defaultWindow)
+		if len(e.tok.encodeIDs(e.spec.QueryPrefix+text, shared+1)) > shared {
+			return fmt.Sprintf("%s|w%d", e.Name(), e.window)
+		}
+	}
+	return e.Name()
+}
+
 type inferFunc func(inputIDs, attnMask, typeIDs []int64, batchSize, seqLen, hiddenSize int) ([]float32, error)
 
 func (e *Embedder) embed(text string, infer inferFunc) ([]float32, error) {

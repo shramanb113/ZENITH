@@ -70,6 +70,10 @@ func (c *CachingEmbedder) persistentKey(domain byte, text string) []byte {
 	if i, ok := c.base.(interface{ CacheIdentity() string }); ok {
 		name = i.CacheIdentity()
 	}
+	// A model whose vector for some texts depends on how it is set up says so.
+	if i, ok := c.base.(interface{ CacheIdentityFor(string) string }); ok {
+		name = i.CacheIdentityFor(text)
+	}
 	key := make([]byte, 0, len(name)+1+1+16)
 	key = append(key, []byte(name)...)
 	key = append(key, 0)

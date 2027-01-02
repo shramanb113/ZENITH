@@ -240,6 +240,13 @@ func newRemote(provider string, cfg RemoteConfig) (*Remote, error) {
 		name += fmt.Sprintf("+doc:%x", sum[:4])
 	}
 
+	identity := name + "|q:" + query
+	// Two Ollama servers can hold different weights under one tag. The usual
+	// local one is left out, so its cached vectors stay.
+	if provider == ProviderOllama && u.Host != "localhost:11434" && u.Host != "127.0.0.1:11434" {
+		identity += "|at:" + u.String()
+	}
+
 	budget := remoteTokenBudget
 	if strings.Contains(strings.ToLower(cfg.Model), "all-minilm") {
 		budget = 254
@@ -250,7 +257,7 @@ func newRemote(provider string, cfg RemoteConfig) (*Remote, error) {
 		model:    cfg.Model,
 		endpoint: u.String(),
 		name:     name,
-		identity: name + "|q:" + query,
+		identity: identity,
 		queryPre: query,
 		docPre:   document,
 		batch:    max(cfg.BatchSize, 1),

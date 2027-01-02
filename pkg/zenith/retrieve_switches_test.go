@@ -248,10 +248,10 @@ func TestTailFocus(t *testing.T) {
 	stored := []storedRead{group, {ok: true, whole: true}, group, group, {}}
 	read := map[string][2]int{"a#c0": {12, 20}, "c": {12, 20}}
 	got := tailFocus(hits, stored, read, 2)
-	if want := map[string][2]int{"a#c0": {12, 20}, "a#c1": {10, 40}}; !maps.Equal(got, want) {
+	if want := map[string][2]int{"a#c0": {12, 20}, "a#c1": {10, 40}, "c": {12, 20}}; !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
-	if got := tailFocus(hits, stored, read, -1); len(got) != 0 {
-		t.Errorf("SentenceTrim off: %v", got)
+	if got := tailFocus(hits, stored, read, -1); !maps.Equal(got, read) {
+		t.Errorf("SentenceTrim off: %v, want the sentences read", got)
 	}
 }

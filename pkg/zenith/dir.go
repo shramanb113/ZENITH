@@ -231,7 +231,15 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 			}
 			n, err := db.AddFile(fctx, path, add...)
 			if t != nil {
-				t.wait()
+				// Callbacks AddFile left held run here, outside its recover.
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							err = db.poisoned(r)
+						}
+					}()
+					t.wait()
+				}()
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -338,10 +346,12 @@ type turn struct {
 // file's own goroutine calls it, report and end.
 func (t *turn) wait() {
 	<-t.prev
-	for _, f := range t.held {
+	// Taken first, so that a callback that panics is not run a second time.
+	held := t.held
+	t.held = nil
+	for _, f := range held {
 		t.run(f)
 	}
-	t.held = nil
 }
 
 // run calls f, unless the folder stopped before this file: added one by one, it

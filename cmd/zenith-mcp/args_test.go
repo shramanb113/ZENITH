@@ -20,7 +20,7 @@ func TestUnknownToolArgumentIsAnError(t *testing.T) {
 
 func TestUnknownCommandDoesNotStartTheServer(t *testing.T) {
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), "ZENITH_MCP_TEST_ARGS=bogus")
+	cmd.Env = append(os.Environ(), `ZENITH_MCP_TEST_ARGS=["bogus"]`)
 	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), `"bogus"`) {
 		t.Fatalf("err=%v out=%s", err, out)

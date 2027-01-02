@@ -827,7 +827,8 @@ func (e *Engine) rankAndFuse(
 	if w.Group != nil {
 		name = memoNames(name)
 		kwRank, vScores, bm25ByID, ident, members = e.groupScores(w, scorer, kwRank, bm25ByID, vScores, ident, name)
-		if w.FileList > 0 && w.FilePath != nil && len(ident.docs) == 0 {
+		_, minMax := scorer.(ranking.MinMaxFuser)
+		if w.FileList > 0 && w.FilePath != nil && len(ident.docs) == 0 && !minMax {
 			ident = e.fileList(query, w, kwRank, vScores, members, name)
 		}
 	}

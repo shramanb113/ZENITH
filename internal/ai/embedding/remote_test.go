@@ -336,6 +336,19 @@ func TestRemoteIdentity(t *testing.T) {
 	if q != prefixed || qc == pc {
 		t.Error("a query prefix changes cached query vectors, not the index")
 	}
+	at := func(url string) string {
+		r, err := NewOllama(RemoteConfig{URL: url, Model: "my-model"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.CacheIdentity()
+	}
+	if at("http://gpu-a:11434") == at("http://gpu-b:11434") {
+		t.Error("two Ollama servers must not share cached vectors")
+	}
+	if at("") != "ollama:my-model|q:" {
+		t.Errorf("the local server's identity changed: %q", at(""))
+	}
 	o, err := NewOllama(RemoteConfig{Model: "my-model"})
 	if err != nil || o.Name() != "ollama:my-model" {
 		t.Errorf("Name = %q, %v", o.Name(), err)

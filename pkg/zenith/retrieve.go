@@ -328,14 +328,18 @@ func tailFocus(hits []retrieval.Hit, stored []storedRead, read map[string][2]int
 	out := map[string][2]int{}
 	sources := map[string]bool{}
 	for i, h := range hits {
+		// A sentence that was read is used whichever source it is in.
+		if at, ok := read[h.ID]; ok {
+			out[h.ID] = at
+		}
 		if !sources[h.Source] {
 			if len(sources) >= trim {
 				continue
 			}
 			sources[h.Source] = true
 		}
-		if at, ok := read[h.ID]; ok {
-			out[h.ID] = at
+		if _, ok := read[h.ID]; ok {
+			continue
 		} else if i < len(stored) && stored[i].ok && !stored[i].whole {
 			out[h.ID] = stored[i].span
 		}

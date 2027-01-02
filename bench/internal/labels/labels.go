@@ -64,6 +64,9 @@ func PythonAnswers(changed []string) []string {
 			strings.HasSuffix(base, "_test.py"),
 			base == "conftest.py",
 			strings.Contains(dirs, "/tests/"),
+			strings.Contains(dirs, "/test/"),
+			strings.Contains(dirs, "/vendor/"),
+			strings.Contains(dirs, "/node_modules/"),
 			strings.Contains(dirs, "/docs/"),
 			strings.Contains(dirs, "/examples/"):
 		default:
