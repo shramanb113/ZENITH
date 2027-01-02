@@ -30,7 +30,7 @@ function place(s) {
 }
 
 async function searchFiles(query) {
-  const { sources } = await search({ collection, query, topK: 5 });
+  const { sources } = await search({ collection, query, topK: 5, minRelevance: 0.5 });
   return sources.map((s) => {
     cited.push(`[${cited.length + 1}] ${place(s)}`);
     return `[${cited.length}] ${place(s)} (relevance ${s.relevance.toFixed(2)})\n${s.text}`;
