@@ -32,10 +32,13 @@ func TestCollectionIndex_URL(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Cleanup(func() { _ = closeCollections() })
-	call := func(args map[string]any) (map[string]any, error) {
+	method := func(name string, args map[string]any) (any, error) {
 		args["dir"], args["embedder"] = home, "keyword"
 		b, _ := json.Marshal(args)
-		out, err := callCollection(context.Background(), "collection_index", string(b))
+		return callCollection(context.Background(), name, string(b))
+	}
+	call := func(args map[string]any) (map[string]any, error) {
+		out, err := method("collection_index", args)
 		m, _ := out.(map[string]any)
 		return m, err
 	}
@@ -55,5 +58,9 @@ func TestCollectionIndex_URL(t *testing.T) {
 	}
 	if _, err := call(map[string]any{"collection": "c", "path": up, "ref": "main"}); err == nil {
 		t.Error("ref was accepted for a folder")
+	}
+	// The returned path is what remove takes for a fetched address.
+	if removed, err := method("collection_remove", map[string]any{"collection": "c", "path": dir}); err != nil || removed != true {
+		t.Errorf("remove of the copy: %v %v", removed, err)
 	}
 }

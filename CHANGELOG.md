@@ -4,6 +4,19 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 
 ## Unreleased
 
+- New: index a git repository or a bucket by address: `zenith index https://github.com/owner/repo`
+  (`--ref` picks a branch or tag), `s3://`, `gs://` or Azure blob storage. In Go it is `db.AddURL`; the Python and
+  Node packages take the address as `path`. Your own git, aws, gsutil or azcopy copies it with your login; ZENITH
+  never reads or stores a key. The MCP server does not fetch addresses.
+- Faster: `Retrieve` runs the model less, keyword and vector search do less work, and folders are embedded several
+  files at once with the built-in model. The MCP server, `zenith serve` and the Python and Node packages now use the
+  same on-disk vector cache as the CLI.
+- Behaviour change: when a context is full, `Retrieve` now cuts passages after the third to 60 words, so more sources
+  fit in the same budget. In Go, a negative `TailWords` turns it off. Code files also keep the passage the search
+  ranked. An experimental `FileTerms` option (Go, off by default) ranks files by the rare words of a query.
+- Fix: a crash on a background goroutine or in a server request is now returned as an error instead of ending the
+  process.
+- Fix: `zenith search` failed while an old journal was waiting to be imported.
 - Fix: a pasted error message or bug report with double quotes in it often found nothing. Quoted words are
   now a required phrase only in a one-line search with at most eight words outside the quotes; in a longer
   or multi-line query they are ordinary words.

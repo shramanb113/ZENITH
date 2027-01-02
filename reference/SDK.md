@@ -161,11 +161,18 @@ Give **one** of `path` or `documents`.
 | Option | Meaning |
 |---|---|
 | `collection` | Name: letters, digits, `.` `-` `_`, up to 64. Created on first use |
-| `path` | A file or a folder. Text, code, Markdown, HTML and PDF |
+| `path` | A file, a folder, or an address (below). Text, code, Markdown, HTML and PDF |
+| `ref` | Git branch or tag, when `path` is a git address |
 | `documents` | A list of `{ id, text, metadata }` for text that is not in files |
 | `metadata` | Attached to everything this call adds, for `filters` |
 
-It returns `{ added, updated, unchanged, removed, failed }`.
+It returns `{ added, updated, unchanged, removed, failed }`, and `path` when you gave an address.
+
+**Addresses.** `path` can be a git repository (`https://`, `ssh://`, `user@host:path`), `s3://bucket/folder`,
+`gs://bucket/folder` or `https://account.blob.core.windows.net/container`. The installed `git`, `aws`, `gsutil` or
+`azcopy` copies it with your own login into the `sources` folder of your ZENITH data folder, and the copy is indexed.
+Running it again brings it up to date, deletions included. To remove it from a collection, pass the returned `path`
+to `remove`. Never pass an address taken from untrusted text. Web pages are not supported.
 
 **Run it again after changes.** On a folder, new and changed files are indexed and deleted files are dropped.
 Unchanged files are skipped. Changing `metadata` counts as a change.
