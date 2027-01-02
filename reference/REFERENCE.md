@@ -531,7 +531,7 @@ zenith search --embedder deterministic "query"
 | [`compact`, `migrate`, `recover`, `storage`](#maintaining-an-index) | maintaining an index |
 | [`install`, `uninstall`, `update`, `doctor`, `version`, `setup`, `completion`](#installing-and-diagnosing) | the binary itself |
 
-`zenith <command> --help` prints every flag. The commands that open an index take `--db` (default `~/.zenith/zenith.db`), `--fst`, `--storage-dir`, the embedder flags and the cache flags listed under `index`.
+`zenith <command> --help` prints every flag. The commands that search or change an index take `--db` (default `~/.zenith/zenith.db`), `--fst`, `--storage-dir`, the embedder flags and the cache flags listed under `index`. `compact`, `migrate` and `doctor` take only their own flags.
 
 ### `zenith index`
 
@@ -589,10 +589,10 @@ zenith search --db my-index.db "query"
 --sort    string Order by this attribute instead of score; documents without it sort last
 --desc           With --sort: descending
 --min-relevance float  Hide results less relevant than this, 0 to 1   (default: 0.5)
---all            Show every candidate, the weak ones too
+--all            Show weak matches too (--max 0 also lifts the 10-result page)
 --explain        Show BM25, cosine similarity and matched terms per result
 --json           One JSON object (not with --facets or --explain)
---facets  strings  Count attribute values over all matches, e.g. --facets lang,tags
+--facets  strings  Count attribute values over the best 1000 matches, e.g. --facets lang,tags
 --facet-top int  Values shown per field, 0 = all         (default: 10)
 --vector-weight, --phonetic-weight, --rrf-k float  Ranking weights for this query
 --db      string Index database file                   (default: ~/.zenith/zenith.db)

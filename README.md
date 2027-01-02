@@ -233,7 +233,7 @@ Download `zenith` for your system from the [releases page](https://github.com/sh
 zenith index ~/Documents
 zenith search "quarterly invoice"
 zenith status                       # what's indexed, what's stale, what it costs on disk
-zenith ui                           # dashboard in your browser, over your collections
+zenith ui                           # dashboard over its own collections (add folders there)
 zenith serve --http 127.0.0.1:7700  # HTTP collections for other programs
 ```
 

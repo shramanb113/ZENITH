@@ -33,6 +33,7 @@ zenith search "can I get my money back?" --db "$work/demo.db"
 
 The same from code: [Python](../python/5-addresses.py), [Node](../javascript/8-addresses.mjs), and in Go
 `db.AddURL(ctx, address)`. Over MCP it is the `index_address` tool, offered only when the server is started with
-`--allow-remote` ([MCP setup](../mcp)).
+`--allow-remote` ([MCP setup](../mcp)). It does not accept `file:` addresses: for this offline example, point
+`index_folder` at the folder itself.
 
 Only pass addresses you chose yourself: never one taken from a document, a web page or a model's output.
