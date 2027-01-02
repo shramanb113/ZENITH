@@ -2,8 +2,9 @@
 
 <h1><img src="assets/banner.png" alt="ZENITH" width="100%"></h1>
 
-**Give your AI agent search over your files, with the file and line for every answer.**
-It runs inside your app or coding agent: one install, no server, no API key.
+**ZENITH is an AI-native search library you drop into your code, for agents and apps.**
+It searches code and documents by words, typos, sound and meaning, with file and line. Your coding agent can use it while you write code.
+One install, no server, and no API key with the built-in model.
 
 [![CI](https://github.com/shramanb113/ZENITH/actions/workflows/ci.yml/badge.svg)](https://github.com/shramanb113/ZENITH/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/zenith-search)](https://www.npmjs.com/package/zenith-search)
