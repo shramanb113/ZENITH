@@ -39,6 +39,8 @@ Every release is also on the [releases page](https://github.com/shramanb113/ZENI
 - Fix: a search with `Explain()` left out results that matched only by the beginning or sound of a word.
 - Fix (Windows): while a file was being indexed, deleting or renaming it could fail with "used by another
   process". A program that saves by moving a new file over the old one can still be refused for that moment.
+- Fixed: on Windows, two programs sharing an index (two agents, or an agent beside the dashboard) could fail a
+  call with "Access is denied" while the other was closing it or saving a collection's details. They now wait.
 
 ## 0.3.2
 
