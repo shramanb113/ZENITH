@@ -30,7 +30,8 @@ type collectionArgs struct {
 	RequireSemantic bool `json:"require_semantic"`
 
 	// index, remove
-	Path      string               `json:"path"`
+	Path      string               `json:"path"` // a file, a folder, or an address for AddURL
+	Ref       string               `json:"ref"`  // index: git branch or tag of an address
 	Documents []collectionDocument `json:"documents"`
 	Metadata  zenith.Attrs         `json:"metadata"`
 	ID        string               `json:"id"`
@@ -92,7 +93,11 @@ func callCollection(ctx context.Context, method, optsJSON string) (any, error) {
 		if (a.Path == "") == (a.Documents == nil) {
 			return nil, badArg("give either path or documents")
 		}
-		if a.Path != "" {
+		isURL := a.Path != "" && zenith.IsURL(a.Path)
+		if a.Ref != "" && !isURL {
+			return nil, badArg("ref applies to a git address")
+		}
+		if a.Path != "" && !isURL {
 			if _, err := os.Stat(a.Path); errors.Is(err, os.ErrNotExist) {
 				return nil, fmt.Errorf("%w: %s", errNotFound, a.Path)
 			}
@@ -344,6 +349,19 @@ func (a *collectionArgs) index(ctx context.Context, db *zenith.DB) (any, error) 
 		return out, nil
 	}
 
+	if zenith.IsURL(a.Path) {
+		opts := []zenith.FileOption{zenith.FileAttrs(a.Metadata), zenith.FileRef(a.Ref)}
+		if a.Dir != "" {
+			opts = append(opts, zenith.FileCacheDir(filepath.Join(a.Dir, "sources")))
+		}
+		rep, err := db.AddURL(ctx, a.Path, opts...)
+		if err != nil {
+			return nil, err
+		}
+		dirCounts(out, rep)
+		out["path"] = rep.Dir
+		return out, nil
+	}
 	info, err := os.Stat(a.Path)
 	if err != nil {
 		return nil, fmt.Errorf("zenith: %w", err)
@@ -353,10 +371,7 @@ func (a *collectionArgs) index(ctx context.Context, db *zenith.DB) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		out["added"], out["updated"], out["unchanged"], out["removed"] = rep.Added, rep.Updated, rep.Unchanged, rep.Removed
-		if len(rep.Failed) > 0 {
-			out["failed"] = rep.Failed
-		}
+		dirCounts(out, rep)
 		return out, nil
 	}
 	abs, err := filepath.Abs(a.Path)
@@ -373,6 +388,14 @@ func (a *collectionArgs) index(ctx context.Context, db *zenith.DB) (any, error) 
 		out["added"] = 1
 	}
 	return out, nil
+}
+
+// dirCounts puts a folder's report into an index reply.
+func dirCounts(out map[string]any, rep zenith.DirReport) {
+	out["added"], out["updated"], out["unchanged"], out["removed"] = rep.Added, rep.Updated, rep.Unchanged, rep.Removed
+	if len(rep.Failed) > 0 {
+		out["failed"] = rep.Failed
+	}
 }
 
 // filterSpec turns the simple filter form into a ZENITH filter; see

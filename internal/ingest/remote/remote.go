@@ -1,5 +1,5 @@
-// Package remote keeps a local copy of a source named by address, so that it
-// can be indexed like any other folder. The copy is made by the user's own
+// Package remote keeps a local copy of a source named by address (a git
+// repository or a bucket), so that it can be indexed like any other folder. The copy is made by the user's own
 // tools with their own login: ZENITH never asks for, reads or stores a key.
 //
 // Everything is written inside the copy's folder below Options.Root, and
@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 )
 
 // ErrAddress marks an address or ref that is not accepted.
@@ -43,9 +45,10 @@ func DefaultRoot() (string, error) {
 
 // source is an address taken apart.
 type source struct {
-	kind     string   // "git"
+	kind     string   // "git", "s3", "gs" or "azure"
 	url      string   // what the tool is given
 	protocol string   // git: the one transport it may use
+	secret   string   // azure: the SAS token, never printed
 	segments []string // the copy's folder below the root
 }
 
@@ -99,7 +102,26 @@ func Fetch(ctx context.Context, arg string, o Options) (string, error) {
 		return "", err
 	}
 	dir := filepath.Join(append([]string{root}, src.segments...)...)
-	return dir, fetchGit(ctx, src, root, dir, o.Ref)
+	// One fetch into a folder at a time.
+	l, _ := locks.LoadOrStore(dir, &sync.Mutex{})
+	l.(*sync.Mutex).Lock()
+	defer l.(*sync.Mutex).Unlock()
+	if src.kind == "git" {
+		return dir, fetchGit(ctx, src, root, dir, o.Ref)
+	}
+	if o.Ref != "" {
+		return "", refuse("a branch or tag applies to git addresses only")
+	}
+	return dir, fetchBucket(ctx, src, dir)
+}
+
+var locks sync.Map // by folder
+
+// run is CombinedOutput that does not wait for ever on a process the tool left
+// behind after it was cancelled.
+func run(cmd *exec.Cmd) ([]byte, error) {
+	cmd.WaitDelay = 5 * time.Second
+	return cmd.CombinedOutput()
 }
 
 func refuse(format string, args ...any) error {
@@ -120,6 +142,9 @@ func parse(arg string) (source, error) {
 			return src, refuse("not a valid address")
 		}
 		_, hasPassword := u.User.Password()
+		if u.Scheme == "s3" || u.Scheme == "gs" || u.Scheme == "https" && azureHost.MatchString(u.Host) {
+			return parseBucket(u)
+		}
 		switch u.Scheme {
 		case "https":
 			if u.User != nil {
@@ -134,7 +159,7 @@ func parse(arg string) (source, error) {
 			}
 		case "file":
 		default:
-			return src, refuse("only git addresses (https://, ssh://, file://, user@host:path) are supported, not web pages")
+			return src, refuse("supported addresses are git (https://, ssh://, file://, user@host:path), s3://, gs:// and Azure blob storage; web pages are not")
 		}
 		if u.RawQuery != "" || u.Fragment != "" {
 			return src, refuse("remove the ? or # part; a branch or tag is chosen separately")

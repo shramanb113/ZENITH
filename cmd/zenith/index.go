@@ -25,15 +25,19 @@ var indexFlags struct {
 }
 
 var indexCmd = &cobra.Command{
-	Use:   "index <directory | git URL>",
-	Short: "Bulk-index all supported files in a directory or git repository",
+	Use:   "index <directory | URL>",
+	Short: "Bulk-index all supported files in a directory, git repository or bucket",
 	Long: `Recursively walks <directory>, extracts text from each supported file,
 and adds it to the local index (zenith.db). Running index twice on the same
 directory is safe — documents are re-indexed idempotently.
 
-A git URL (https://, ssh://, file:// or user@host:path) is fetched into
-~/.zenith/sources with your installed git and then indexed the same way. Running
-it again fetches the latest version; --ref picks a branch or tag.
+An address is first copied into ~/.zenith/sources by your own tool, with your
+own login, and then indexed the same way. Running it again brings the copy up to
+date, deletions included.
+  https://, ssh://, user@host:path       git (--ref picks a branch or tag)
+  s3://bucket/folder                     aws
+  gs://bucket/folder                     gsutil
+  https://ACCOUNT.blob.core.windows.net/CONTAINER   azcopy
 
 Supported formats:
   .txt .md .log .csv .json .yaml .yml  — raw text

@@ -65,7 +65,7 @@ func fetchGit(ctx context.Context, src source, root, dir, ref string) error {
 		}, args...)
 		cmd := exec.CommandContext(ctx, "git", all...)
 		cmd.Dir, cmd.Env = dir, env
-		out, err := cmd.CombinedOutput()
+		out, err := run(cmd)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()

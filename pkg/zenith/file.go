@@ -31,6 +31,8 @@ type fileOptions struct {
 	// replaceDoc also drops a document stored under the file's id itself.
 	replaceDoc bool
 	progress   func(done, total int)
+	ref        string // see FileRef
+	cacheDir   string // see FileCacheDir
 }
 
 // FileID names the file inside the index. The default is its absolute path.

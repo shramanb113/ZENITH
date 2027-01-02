@@ -309,7 +309,8 @@ function flatten(md, prefix = '', out = {}, depth = 0) {
 }
 
 async function index(o) {
-  const { onProgress, signal, ...a } = options('index', o, ['collection', 'path', 'documents', 'metadata', 'onProgress', 'signal']);
+  const { onProgress, signal, ...a } = options('index', o, ['collection', 'path', 'ref', 'documents', 'metadata', 'onProgress', 'signal']);
+  if (a.ref !== undefined) text('ref', a.ref);
   if (a.metadata !== undefined) a.metadata = attrs(flatten(a.metadata)) || undefined;
   if (a.documents !== undefined) {
     a.documents = Array.from(a.documents, (d, i) => {

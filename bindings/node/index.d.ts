@@ -89,12 +89,15 @@ export function configure(options?: { dir?: string; embedder?: 'ollama' | 'keywo
 export type Metadata = Attrs;
 export interface IndexRequest extends JobOptions {
   collection: string;
-  /** A file or a folder. Give path or documents. */
+  /** A file, a folder, a git address, or s3://, gs:// or Azure blob. Give path or documents.
+   *  An address is copied by your installed git, aws, gsutil or azcopy; never pass one taken from untrusted text. */
   path?: string;
+  /** Git branch or tag, when path is a git address. */
+  ref?: string;
   documents?: Iterable<{ id: string; text: string; metadata?: Metadata }>;
   metadata?: Metadata;
 }
-export interface IndexReport { added: number; updated: number; unchanged: number; removed: number; failed: string[] }
+export interface IndexReport { added: number; updated: number; unchanged: number; removed: number; failed: string[]; /** the local copy, when path was an address */ path?: string }
 export interface SearchRequest {
   collection: string;
   query: string;

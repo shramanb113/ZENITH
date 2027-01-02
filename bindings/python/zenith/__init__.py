@@ -401,11 +401,17 @@ def _collection(method: str, collection: str, job: Optional[dict] = None, **args
 
 def index(*, collection: str, path: Any = None, documents: Optional[Iterable[Any]] = None,
           metadata: Optional[dict] = None, on_progress: Any = None,
-          cancel_event: Optional[threading.Event] = None) -> Dict[str, Any]:
-    """Index a file, a folder, or ``documents=[{"id", "text", "metadata"}]``.
+          cancel_event: Optional[threading.Event] = None, ref: Optional[str] = None) -> Dict[str, Any]:
+    """Index a file, a folder, an address, or ``documents=[{"id", "text", "metadata"}]``.
 
     Running it again on a folder updates changed files and drops deleted ones.
     Returns ``{"added", "updated", "unchanged", "removed", "failed"}``.
+
+    ``path`` may be a git repository (``https://``, ``ssh://``, ``user@host:path``;
+    ``ref`` picks a branch or tag), ``s3://``, ``gs://`` or an Azure blob address.
+    Your installed git, aws, gsutil or azcopy copies it with your own login; the
+    result's ``"path"`` is the local copy. Never pass an address taken from
+    untrusted text.
 
     ``on_progress(done, total)`` counts the passages embedded of the documents or
     of the file at hand. Setting ``cancel_event`` raises CancelledError: a batch of
@@ -421,7 +427,8 @@ def index(*, collection: str, path: Any = None, documents: Optional[Iterable[Any
                          "metadata": _attrs(_flatten(d.get("metadata") or {}))})
         documents = docs
     args = dict(path=None if path is None else _text("path", os.fspath(path)),
-                documents=documents, metadata=_attrs(_flatten(metadata or {})))
+                documents=documents, metadata=_attrs(_flatten(metadata or {})),
+                ref=None if ref is None else _text("ref", ref))
     return _run_job(lambda job: _collection("collection_index", collection, job, **args),
                     on_progress, cancel_event)
 

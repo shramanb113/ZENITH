@@ -28,6 +28,8 @@ type DirReport struct {
 	// Skipped holds what was left out, as "path: reason". A hidden, dependency
 	// or ignored folder is listed once, not file by file.
 	Skipped []string
+	// Dir is where AddURL keeps its copy of the source; AddDir leaves it empty.
+	Dir string
 }
 
 // dirStamp is the passage attribute AddDir recognises its own files by.
@@ -72,6 +74,9 @@ func (db *DB) AddDir(ctx context.Context, dir string, opts ...FileOption) (rep D
 	}
 	if o.id != "" || o.source != "" {
 		return rep, fmt.Errorf("zenith: %w: FileID and FileSource name one file", ErrInvalidOption)
+	}
+	if o.ref != "" || o.cacheDir != "" {
+		return rep, fmt.Errorf("zenith: %w: FileRef and FileCacheDir apply to AddURL", ErrInvalidOption)
 	}
 	root, err := filepath.Abs(dir)
 	if err != nil {

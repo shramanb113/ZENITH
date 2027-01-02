@@ -42,6 +42,8 @@ Add a file, a folder, or text you already have.
 ```ts
 await index({ collection: 'engineering', path: './services/auth', metadata: { service: 'authentication' } });
 await index({ collection: 'engineering', path: './services/billing', metadata: { service: 'billing' } });
+await index({ collection: 'engineering', path: 'https://github.com/owner/repo', ref: 'main' });
+await index({ collection: 'engineering', path: 's3://your-bucket/docs' });
 
 await index({
   collection: 'engineering',
@@ -51,6 +53,15 @@ await index({
   ],
 });
 ```
+
+`path` can also be an address. It is copied to your machine by a tool you already have, with your own login, and then indexed; running it again brings it up to date, deletions included.
+
+| Address | Needs |
+|---|---|
+| `https://github.com/owner/repo`, `git@host:owner/repo` | `git` |
+| `s3://bucket/folder` | AWS CLI (`aws`) |
+| `gs://bucket/folder` | Google Cloud SDK (`gsutil`) |
+| `https://account.blob.core.windows.net/container` | `azcopy` |
 
 | Option | Meaning |
 |---|---|
