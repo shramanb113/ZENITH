@@ -95,8 +95,8 @@ import zenith
 zenith.configure(dir="./collections")                     # optional, before the first call
 zenith.index(collection="docs", path="./docs")            # a file, a folder, an address, or documents=[...]
 found = zenith.search(collection="docs", query="can I get my money back?")
-first = found["sources"][0]
-print(zenith.read(collection="docs", file=first["file"], start_line=1, end_line=5)["text"])
+for first in found["sources"][:1]:                        # none when nothing matches
+    print(zenith.read(collection="docs", file=first["file"], start_line=1, end_line=5)["text"])
 print(zenith.status(collection="docs")["count"])
 zenith.remove(collection="docs", path="./docs")           # or id="..."
 with zenith.ui() as dashboard:                            # 127.0.0.1 only; the URL holds a per-run secret

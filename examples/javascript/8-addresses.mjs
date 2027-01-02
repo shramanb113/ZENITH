@@ -26,7 +26,8 @@ function demoRepository() {
 const db = open(); // in memory
 const report = await db.addUrl(process.argv[2] ?? demoRepository(), { cacheDir: join(work, 'copies') }); // { ref: 'v1.2.0' } picks a tag
 console.log('added', report.added, 'updated', report.updated, 'removed', report.removed);
-const [hit] = db.search('can I get my money back?', { limit: 1 });
-console.log(hit.relevance.toFixed(2), hit.attrs.source);
+for (const hit of db.search('can I get my money back?', { limit: 1 })) {
+  console.log(hit.relevance.toFixed(2), hit.attrs.source);
+}
 db.close();
 rmSync(work, { recursive: true, force: true });

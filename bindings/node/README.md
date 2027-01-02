@@ -328,8 +328,8 @@ import { configure, index, search, read, remove, status, ui, close } from 'zenit
 configure({ dir: './collections' });                      // optional, before the first call
 await index({ collection: 'docs', path: './docs' });      // a file, a folder, an address, or documents: [...]
 const found = await search({ collection: 'docs', query: 'can I get my money back?' });
-const first = found.sources[0];
-console.log((await read({ collection: 'docs', file: first.file, startLine: 1, endLine: 5 })).text);
+const first = found.sources[0];                          // none when nothing matches
+if (first) console.log((await read({ collection: 'docs', file: first.file, startLine: 1, endLine: 5 })).text);
 console.log((await status({ collection: 'docs' })).count);
 await remove({ collection: 'docs', path: './docs' });     // or id: '...'
 const dashboard = await ui();                             // 127.0.0.1 only; the URL holds a per-run secret

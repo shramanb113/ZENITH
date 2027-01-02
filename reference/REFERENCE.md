@@ -318,14 +318,22 @@ fmt.Println(ui.URL) // holds a secret made for this run
 
 ### A remote server from Go
 
-`zenith.Client` calls the [persistent collections](#persistent-collections-v1collections) of a `zenith serve --http`:
+`zenith.Client` calls the [persistent collections](#persistent-collections-v1collections) of a `zenith serve --http 127.0.0.1:7700`:
 
 ```go
 c := zenith.NewClient("http://127.0.0.1:7700", os.Getenv("ZENITH_KEY"))
 _, key, err := c.CreateCollection(ctx, "handbook", zenith.CreateCollectionOptions{})
-// key is the collection's own key, returned once
-_, err = c.UpsertDocuments(ctx, "handbook", []zenith.Document{{ID: "a", Text: "Refunds take five days."}})
+if err != nil {
+    return err
+}
+fmt.Println("collection key, returned once:", key)
+if _, err := c.UpsertDocuments(ctx, "handbook", []zenith.Document{{ID: "a", Text: "Refunds take five days."}}); err != nil {
+    return err
+}
 res, err := c.Search(ctx, "handbook", []zenith.SearchQuery{{ID: "q", Text: "refnds"}}, zenith.WithSearchLimit(5))
+if err != nil {
+    return err
+}
 for _, h := range res["q"].Hits {
     fmt.Println(h.ID, h.Relevance, h.Text)
 }

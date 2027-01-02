@@ -108,7 +108,8 @@ for (const s of evidence.sources) {
 Read around the first result:
 
 ```ts
-const hit = evidence.sources[0];
+const hit = evidence.sources[0]; // undefined when nothing matches
+if (!hit) process.exit(0);
 const around = await read({
   collection: 'engineering',
   file: hit.file!,
@@ -144,6 +145,8 @@ for s in evidence["sources"]:
 ```
 
 ```python
+if not evidence["sources"]:
+    raise SystemExit("nothing matched")
 hit = evidence["sources"][0]
 around = zenith.read(
     collection="engineering",

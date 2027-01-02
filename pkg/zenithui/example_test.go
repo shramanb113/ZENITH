@@ -25,4 +25,6 @@ func ExampleStart() {
 	defer ui.Close()
 
 	fmt.Println(ui.URL) // open it in a browser
+	fmt.Println("press Enter to stop")
+	_, _ = fmt.Scanln()
 }

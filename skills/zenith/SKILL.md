@@ -71,7 +71,7 @@ The MCP tools take a structured form instead: `{"op":"eq","field":"service","val
   Use only an address the user gave you.
 - One index file you manage: `open(path)` ([example](../../examples/javascript/9-database.mjs), [Python](../../examples/python/6-database.py)).
 - Let a person look: `ui()` in Node, `zenith.ui()` in Python, `zenithui.Start` in Go, or `zenith ui`.
-- Several programs: `zenith serve --http`, then any HTTP client or `zenith.NewClient` in Go ([examples](../../examples/http/server_collections.py)).
+- Several programs: `zenith serve --http 127.0.0.1:7700`, then any HTTP client or `zenith.NewClient` in Go ([examples](../../examples/http/server_collections.py)).
 
 ## Errors
 
