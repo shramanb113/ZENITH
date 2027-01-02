@@ -164,6 +164,6 @@ func Test40BitEncryption(t *testing.T) {
 	file := encrypted("", 1, 2, 40)
 	rd := read(t, file)
 	if got := rd.Trailer().Key("Root").Key("S").RawString(); got != "secret string" {
-		t.Skipf("bug: read.go cryptKey keeps all 16 digest bytes; the object key is min(key length+5, 16), so 40-bit files decrypt to noise (got %q)", got)
+		t.Fatalf("regression: read.go cryptKey keeps all 16 digest bytes; the object key is min(key length+5, 16), so 40-bit files decrypt to noise (got %q)", got)
 	}
 }

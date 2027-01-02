@@ -476,7 +476,6 @@ func TestOpen(t *testing.T) {
 }
 
 func TestDoubleQuoteOperatorShowsText(t *testing.T) {
-	t.Skip(`bug: page.go GetPlainText and walkTextBlocks fall through from the " case into the ' argument check, so a valid 'aw ac (text) "' always fails`)
 	r := read(t, onePage(`BT 1 1 (hi) " ET`, ""))
 	if s, err := r.Page(1).GetPlainText(nil); err != nil || strings.TrimSpace(s) != "hi" {
 		t.Errorf("text = %q, %v", s, err)
@@ -484,7 +483,6 @@ func TestDoubleQuoteOperatorShowsText(t *testing.T) {
 }
 
 func TestRowsReportBadContent(t *testing.T) {
-	t.Skip("bug: page.go GetTextByRow and GetTextByColumn have unnamed results, so a recovered panic returns no rows and a nil error")
 	r := read(t, onePage("BT 1 Tf ET", ""))
 	if _, err := r.Page(1).GetTextByRow(); err == nil {
 		t.Error("no error")
@@ -492,7 +490,6 @@ func TestRowsReportBadContent(t *testing.T) {
 }
 
 func TestPrevCycleIsRejected(t *testing.T) {
-	t.Skip("bug: read.go readXrefStream and readXrefTable follow /Prev without noting visited offsets, so a file whose /Prev points back at itself loops forever")
 	var out bytes.Buffer
 	out.WriteString("%PDF-1.7\n")
 	at := out.Len()

@@ -5,10 +5,20 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/shramanb113/ZENITH/pkg/zenith"
 )
 
 // The demo runs, and its premise holds: no document contains the query's words.
 func TestDemoRuns(t *testing.T) {
+	// The demo needs the embedding model, which a build without CGo lacks.
+	db, err := zenith.Open(":memory:", zenith.WithRequireSemantic())
+	if err != nil {
+		t.Skip(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	old := os.Stdout
 	defer func() { os.Stdout = old }()
 	r, w, err := os.Pipe()

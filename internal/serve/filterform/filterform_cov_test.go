@@ -78,7 +78,6 @@ func TestParseErrors(t *testing.T) {
 }
 
 func TestEmptyConditionIsRefused(t *testing.T) {
-	t.Skip("bug: filterform.go says an empty object stays a range the filter parser refuses, but a range with no bounds is accepted and matches every number")
 	if _, _, err := Parse(map[string]any{"year": map[string]any{}}); err == nil {
 		t.Error("accepted")
 	}
