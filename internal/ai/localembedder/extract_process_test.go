@@ -7,8 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
+
+	"github.com/shramanb113/ZENITH/internal/ai/assetfetch"
 )
 
 const extractChildEnv = "ZENITH_TEST_EXTRACT_CHILD"
@@ -58,7 +61,13 @@ func TestNew_ProcessesShareOneRuntimeLibrary(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(tmp, "*")); len(left) != 0 {
 		t.Errorf("left in the temp directory: %v", left)
 	}
-	if libs, _ := filepath.Glob(filepath.Join(cache, "*")); len(libs) != 1 {
-		t.Errorf("want one extracted library, got %v", libs)
+	// Only a library compiled into the binary is extracted; a build without it
+	// loads the one in ~/.zenith where it is.
+	want := 0
+	if embeddedAsset(assetfetch.LibName(runtime.GOOS)) != nil {
+		want = 1
+	}
+	if libs, _ := filepath.Glob(filepath.Join(cache, "*")); len(libs) != want {
+		t.Errorf("want %d extracted libraries, got %v", want, libs)
 	}
 }
