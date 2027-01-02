@@ -600,6 +600,10 @@ func (p Page) GetPlainText(fonts map[string]*Font) (result string, err error) {
 			if len(args) != 1 {
 				panic("bad ' operator")
 			}
+			// Keep the words apart, without a second break after BT or T*.
+			if b := textBuilder.Bytes(); len(b) > 0 && b[len(b)-1] != '\n' {
+				showText("\n")
+			}
 			fallthrough
 		case "Tj": // show text
 			if len(args) != 1 {

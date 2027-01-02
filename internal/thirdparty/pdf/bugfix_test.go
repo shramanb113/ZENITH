@@ -291,3 +291,21 @@ func TestFixRowsAndColumnsReportErrors(t *testing.T) {
 		t.Error("columns: no error")
 	}
 }
+
+// ' and " start a new line, so the words around them must not run together.
+func TestFixQuoteOperatorsBreakTheLine(t *testing.T) {
+	for content, want := range map[string]string{
+		`BT 20 TL (first) Tj 0 0 (second) " ET`: "\nfirst\nsecond",
+		`BT 20 TL (first) Tj (second) ' ET`:     "\nfirst\nsecond",
+		`BT (first) ' ET`:                       "\nfirst",
+		`(first) '`:                             "first",
+	} {
+		r, err := fxOpen(fxPage(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.Page(1).GetPlainText(nil); err != nil || got != want {
+			t.Errorf("%s: text = %q, %v, want %q", content, got, err, want)
+		}
+	}
+}

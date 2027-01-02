@@ -75,12 +75,19 @@ func TestBM25ScoreBlendsAndCaps(t *testing.T) {
 	if got[0].ID != "d12" || math.Abs(got[0].Score-0.6) > 1e-9 {
 		t.Errorf("first = %+v", got[0])
 	}
+	found := false
 	for _, r := range got {
 		if r.ID == "d13" {
 			t.Error("a document with no score was returned")
 		}
-		if r.ID == "d01" && math.Abs(r.Score-0.45) > 1e-9 {
-			t.Errorf("d01 = %v", r.Score)
+		if r.ID == "d01" {
+			found = true
+			if math.Abs(r.Score-0.45) > 1e-9 {
+				t.Errorf("d01 = %v", r.Score)
+			}
 		}
+	}
+	if !found {
+		t.Errorf("d01 was dropped: %+v", got)
 	}
 }
