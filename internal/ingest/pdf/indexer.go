@@ -12,6 +12,7 @@ import (
 
 	"github.com/shramanb113/ZENITH/internal/core/index"
 	"github.com/shramanb113/ZENITH/internal/ingest/chunk"
+	"github.com/shramanb113/ZENITH/internal/ingest/sharedfile"
 	"github.com/shramanb113/ZENITH/internal/serve/activitylog"
 	lpdf "github.com/shramanb113/ZENITH/internal/thirdparty/pdf"
 )
@@ -171,11 +172,15 @@ func ExtractChunks(filePath string, split func(page string) []chunk.Chunk) ([]Ch
 			return chunk.Split(page, chunk.Options{MaxTokens: defaultChunkTokens, NoContext: true})
 		}
 	}
-	f, r, err := lpdf.Open(filePath)
+	f, size, err := sharedfile.OpenSized(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("pdf: open %s: %w", filePath, err)
 	}
 	defer f.Close()
+	r, err := lpdf.NewReader(f, size)
+	if err != nil {
+		return nil, fmt.Errorf("pdf: open %s: %w", filePath, err)
+	}
 
 	var chunks []Chunk
 	for pageNum := 1; pageNum <= r.NumPage(); pageNum++ {

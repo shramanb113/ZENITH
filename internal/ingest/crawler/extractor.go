@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/shramanb113/ZENITH/internal/ingest/sharedfile"
 	"golang.org/x/net/html"
 )
 
@@ -82,7 +83,7 @@ var ErrNotIndexable = errors.New("not indexable")
 const maxPlainBytes = 32 << 20
 
 func extractRaw(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := sharedfile.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("extractor: read %s: %w", path, err)
 	}
@@ -117,7 +118,7 @@ func looksBinary(data []byte) bool {
 // extractHTML strips HTML tags and returns the visible text content.
 // Uses golang.org/x/net/html which is already a transitive dependency via gRPC.
 func extractHTML(path string) (string, error) {
-	data, err := os.ReadFile(path)
+	data, err := sharedfile.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("extractor: read %s: %w", path, err)
 	}
@@ -158,7 +159,12 @@ func extractHTML(path string) (string, error) {
 // tiny file cannot expand into gigabytes. A file that is not a readable
 // .docx is skipped with a reason (ErrNotIndexable), not indexed as garbage.
 func extractDocx(path string) (string, error) {
-	r, err := zip.OpenReader(path)
+	f, size, err := sharedfile.OpenSized(path)
+	var r *zip.Reader
+	if err == nil {
+		defer f.Close()
+		r, err = zip.NewReader(f, size)
+	}
 	if err != nil {
 		// A file that cannot be opened (missing, locked, no permission) is
 		// a read failure, not empty content: callers drop indexed passages
@@ -169,7 +175,6 @@ func extractDocx(path string) (string, error) {
 		}
 		return "", fmt.Errorf("%w: not a readable .docx file: %v", ErrNotIndexable, err)
 	}
-	defer r.Close()
 
 	var doc *zip.File
 	for _, f := range r.File {
